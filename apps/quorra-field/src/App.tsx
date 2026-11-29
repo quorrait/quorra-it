@@ -28,6 +28,7 @@ import Timesheets from "./pages/Timesheets";
 import Reports from "./pages/Reports";
 import { useData } from "./lib/app";
 import { isManager, ROUTE_FEATURE, type Feature } from "./lib/access";
+import { guardDecision } from "./lib/accessGate";
 import type { GatedFeature } from "./lib/plans";
 import UpgradePrompt from "./components/UpgradePrompt";
 import Templates from "./pages/Templates";
@@ -54,20 +55,26 @@ function IosSignupGate({ path, children }: { path: string; children: JSX.Element
 }
 
 function Guard({ path, anyOf, children }: { path?: string; anyOf?: Feature[]; children: JSX.Element }) {
-  const { can, loading } = useData();
+  const { can, roleReady } = useData();
   const needed = anyOf ?? (path && ROUTE_FEATURE[path] ? [ROUTE_FEATURE[path]] : []);
-  if (loading || needed.length === 0 || needed.some((f) => can(f))) return children;
+  const allowed = needed.length === 0 || needed.some((f) => can(f));
+  const decision = guardDecision(roleReady, allowed);
+  if (decision === "wait") return <Spinner />;
+  if (decision === "allow") return children;
   return <Navigate to="/" replace />;
 }
 
 function ManagerGuard({ children }: { children: JSX.Element }) {
-  const { me, loading } = useData();
-  if (loading || isManager(me.role)) return children;
+  const { me, roleReady } = useData();
+  const decision = guardDecision(roleReady, isManager(me.role));
+  if (decision === "wait") return <Spinner />;
+  if (decision === "allow") return children;
   return <Navigate to="/" replace />;
 }
 
 function PlanGate({ feature, children }: { feature: GatedFeature; children: JSX.Element }) {
-  const { allows, loading } = useData();
+  const { allows, loading, roleReady } = useData();
+  if (!roleReady) return <Spinner />;
   if (loading || allows(feature)) return children;
   return <div className="upgrade-screen"><UpgradePrompt feature={feature} /></div>;
 }

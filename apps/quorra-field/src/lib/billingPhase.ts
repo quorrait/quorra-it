@@ -24,3 +24,14 @@ export function reviewerEndsAt(pastDueSince: string | null, now = Date.now()): D
   const since = pastDueSince ? new Date(pastDueSince).getTime() : now;
   return new Date(since + 37 * DAY);
 }
+
+export const EXPORT_BILLING_NOTE = "Paying restores the ability to make changes.";
+
+/** Export-page billing warning. Active, trial, and complimentary accounts are "ok" and stay quiet.
+ * Grace, read-only reviewer, closed, and other unpaid phases explain how to restore changes.
+ * The native iOS app never links out to web billing.
+ */
+export function exportBillingNotice(phase: BillingPhase, ios = false): boolean {
+  if (ios) return false;
+  return phase !== "ok";
+}
