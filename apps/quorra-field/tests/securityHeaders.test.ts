@@ -8,7 +8,7 @@ function headersFor(path: string) {
   return response.headers;
 }
 
-test("the app and the test copy get the CSP, and the landing page does not", () => {
+test("the app keeps its CSP, and marketing pages get fonts, video, and frame protection", () => {
   for (const path of ["/app/", "/app/jobs", "/app/quote", "/test/", "/test/billing"]) {
     assert.equal(isAppPath(path), true);
     const headers = headersFor(path);
@@ -23,17 +23,26 @@ test("the app and the test copy get the CSP, and the landing page does not", () 
     assert.match(headers.get("Permissions-Policy") ?? "", /camera=\(\)/);
   }
 
-  for (const path of ["/", "/privacy/", "/media/poster.jpg"]) {
+  for (const path of ["/", "/privacy/", "/about/", "/hvac-software/", "/media/poster.jpg"]) {
     assert.equal(isAppPath(path), false);
     const headers = headersFor(path);
-    assert.equal(headers.get("Content-Security-Policy"), null);
-    assert.equal(headers.get("X-Frame-Options"), null);
+    const csp = headers.get("Content-Security-Policy") ?? "";
+    assert.match(csp, /https:\/\/fonts\.googleapis\.com/);
+    assert.match(csp, /https:\/\/fonts\.gstatic\.com/);
+    assert.match(csp, /script-src 'self' 'unsafe-inline'/);
+    assert.match(csp, /media-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(csp, /js\.stripe\.com/);
+    assert.equal(headers.get("X-Frame-Options"), "DENY");
     assert.equal(headers.get("X-Content-Type-Options"), "nosniff");
     assert.match(headers.get("Strict-Transport-Security") ?? "", /includeSubDomains/);
+    assert.equal(headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+    assert.match(headers.get("Permissions-Policy") ?? "", /camera=\(\)/);
+    assert.match(headers.get("Permissions-Policy") ?? "", /payment=\(\)/);
   }
 });
 
-test("noindex covers /app and pages.dev, and leaves /test and the public site alone", () => {
+test("noindex covers /app, /test, and pages.dev, and leaves the public site alone", () => {
   assert.equal(shouldNoindex("/app/", "https://quorradispatch.com/app/"), true);
   assert.equal(shouldNoindex("/app/plans", "https://quorradispatch.com/app/plans"), true);
   assert.equal(shouldNoindex("/app", "https://quorradispatch.com/app"), true);
@@ -43,10 +52,14 @@ test("noindex covers /app and pages.dev, and leaves /test and the public site al
   assert.equal(shouldNoindex("/jobber-alternative/", "https://abc123.quorradispatch.pages.dev/jobber-alternative/"), true);
   assert.equal(shouldNoindex("/test/", "https://quorradispatch.pages.dev/test/"), true);
 
-  assert.equal(shouldNoindex("/test/", "https://quorradispatch.com/test/"), false);
+  assert.equal(shouldNoindex("/test/", "https://quorradispatch.com/test/"), true);
+  assert.equal(shouldNoindex("/test", "https://quorradispatch.com/test"), true);
+  assert.equal(shouldNoindex("/test/billing", "https://quorradispatch.com/test/billing"), true);
+  assert.equal(headersFor("/test/").get("X-Robots-Tag"), "noindex");
+
   assert.equal(shouldNoindex("/", "https://quorradispatch.com/"), false);
   assert.equal(shouldNoindex("/privacy/", "https://www.quorradispatch.com/privacy/"), false);
-  assert.equal(headersFor("/test/").get("X-Robots-Tag"), null);
+  assert.equal(shouldNoindex("/about/", "https://quorradispatch.com/about/"), false);
   assert.equal(headersFor("/").get("X-Robots-Tag"), null);
 });
 
