@@ -1,6 +1,7 @@
 // Shared helpers for the Edge Functions (Deno runtime).
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { PUBLIC_APP_URL } from "./publicUrl.ts";
+import { isOwnerOrManager } from "./roles.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -108,6 +109,22 @@ export async function billingOwner(userId: string, roles: readonly string[] = ["
   const { data: tm } = await admin().from("team_members").select("role").eq("id", data.team_member_id).maybeSingle();
   if (roles.includes(String(tm?.role ?? ""))) return data.owner_id as string;
   throw new HttpError(403, roles.includes("Manager") ? "Only an owner or manager can connect Stripe" : "Only the account owner can manage billing");
+}
+
+/** The account owner passes. A team login passes only as Owner or Manager. */
+export async function assertOwnerOrManager(userId: string, ownerId: string, message: string): Promise<void> {
+  let role: string | null = null;
+  if (userId !== ownerId) {
+    const { data: mem, error } = await admin().from("account_members").select("team_member_id").eq("user_id", userId).maybeSingle();
+    if (error) { console.error(error); throw new HttpError(500, "Server error"); }
+    const memberId = mem?.team_member_id as string | undefined;
+    if (memberId) {
+      const { data: tm, error: roleErr } = await admin().from("team_members").select("role").eq("id", memberId).maybeSingle();
+      if (roleErr) { console.error(roleErr); throw new HttpError(500, "Server error"); }
+      role = typeof tm?.role === "string" ? tm.role : null;
+    }
+  }
+  if (!isOwnerOrManager(userId, ownerId, role)) throw new HttpError(403, message);
 }
 
 /** Service-role check of billing_ok_for. Unpaid businesses get 402. */
