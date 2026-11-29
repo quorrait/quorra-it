@@ -7,8 +7,8 @@
 //
 // Pages also ignores a _headers file that Vite copied under /app/, and would
 // publish that file at /app/_headers. Security headers are set here instead.
-// The landing site keeps its own inline scripts and Google Fonts, so it does
-// not get the app Content-Security-Policy.
+// The landing site has its own policy: inline pricing and reel scripts, Google
+// Fonts, same-origin video, and the Cloudflare email decoder and beacon.
 
 const APP_CSP = [
   "default-src 'self'",
@@ -23,6 +23,25 @@ const APP_CSP = [
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
 ].join("; ");
+
+// Marketing HTML uses inline scripts (pricing toggle, reel controls, the demo
+// video's context-menu handler), a style block, Google Fonts, and same-origin
+// video. 'unsafe-inline' is required for those scripts; a hash would turn it off.
+const MARKETING_CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob:",
+  "connect-src 'self' https://cloudflareinsights.com",
+  "form-action 'self' mailto:",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const MARKETING_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=()";
 
 export function isAppPath(pathname) {
   return pathname === "/app" || pathname.startsWith("/app/") || pathname === "/test" || pathname.startsWith("/test/");
@@ -41,26 +60,31 @@ function requestHost(requestUrl) {
   return "";
 }
 
-/** /app is a thin shell. *.pages.dev is the duplicate host.
- *  /test/ stays Disallow in robots.txt and is not marked noindex on the public domain. */
+/** /app and /test are thin shells. *.pages.dev is the duplicate host. */
 export function shouldNoindex(pathname, requestUrl) {
   if (pathname === "/app" || pathname.startsWith("/app/")) return true;
+  if (pathname === "/test" || pathname.startsWith("/test/")) return true;
   return requestHost(requestUrl).endsWith(".pages.dev");
 }
 
-/** HSTS and nosniff on every response. The app CSP only on /app and /test.
+/** HSTS and nosniff on every response. The app CSP on /app and /test.
+ *  Marketing pages get their own CSP, frame denial, and permissions policy.
  *  Pages does not apply _headers to responses this worker returns, so the
  *  noindex rules in the root _headers file are repeated here. */
 export function applySecurityHeaders(response, pathname, requestUrl) {
   const headers = new Headers(response.headers);
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (shouldNoindex(pathname, requestUrl)) headers.set("X-Robots-Tag", "noindex");
   if (isAppPath(pathname)) {
     headers.set("Content-Security-Policy", APP_CSP);
-    headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     headers.set("X-Frame-Options", "DENY");
     headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(self \"https://js.stripe.com\")");
+  } else {
+    headers.set("Content-Security-Policy", MARKETING_CSP);
+    headers.set("X-Frame-Options", "DENY");
+    headers.set("Permissions-Policy", MARKETING_PERMISSIONS);
   }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

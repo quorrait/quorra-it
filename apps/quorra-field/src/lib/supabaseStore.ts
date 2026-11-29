@@ -27,8 +27,16 @@ async function list<T>(table: string, orderBy: string, ascending = false): Promi
 
 async function upsert<T>(table: string, row: object): Promise<T> {
   const { data, error } = await sb().from(table).upsert(row).select().single();
-  if (error) throw error;
-  return data as T;
+  if (!error) return data as T;
+  // Scheduling a job also files a lead. A technician may insert that lead and
+  // still not be allowed to read the pipeline. Asking for the new row rolls
+  // the write back, so save it once more without reading it.
+  if (error.code === "42501") {
+    const retry = await sb().from(table).upsert(row);
+    if (!retry.error) return row as T;
+    throw retry.error;
+  }
+  throw error;
 }
 
 const DEFAULT_BUSINESS: Business = {
