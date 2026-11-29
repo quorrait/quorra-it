@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { applyStatusBar } from "./lib/native";
+import { IOS_ACCOUNT_ATTENTION, isIOSNative, isIosBlockedSignupPath } from "./lib/platform";
 import { AuthProvider, DataProvider, useAuth } from "./lib/app";
 import { exitDemo, leaveDemoForTrial } from "./lib/demoMode";
 import { demoMode } from "./lib/supabase";
@@ -26,7 +27,7 @@ import Team from "./pages/Team";
 import Timesheets from "./pages/Timesheets";
 import Reports from "./pages/Reports";
 import { useData } from "./lib/app";
-import { ROUTE_FEATURE } from "./lib/access";
+import { isManager, ROUTE_FEATURE, type Feature } from "./lib/access";
 import type { GatedFeature } from "./lib/plans";
 import UpgradePrompt from "./components/UpgradePrompt";
 import Templates from "./pages/Templates";
@@ -46,10 +47,22 @@ function BillingPlansRedirect() {
   return <Navigate to={`/billing${search}`} replace />;
 }
 
-function Guard({ path, children }: { path: string; children: JSX.Element }) {
+/** Native iOS has no business signup and no plan picker. Those links open sign-in. */
+function IosSignupGate({ path, children }: { path: string; children: JSX.Element }) {
+  if (isIOSNative() && isIosBlockedSignupPath(path)) return <Navigate to="/" replace />;
+  return children;
+}
+
+function Guard({ path, anyOf, children }: { path?: string; anyOf?: Feature[]; children: JSX.Element }) {
   const { can, loading } = useData();
-  const f = ROUTE_FEATURE[path];
-  if (loading || !f || can(f)) return children;
+  const needed = anyOf ?? (path && ROUTE_FEATURE[path] ? [ROUTE_FEATURE[path]] : []);
+  if (loading || needed.length === 0 || needed.some((f) => can(f))) return children;
+  return <Navigate to="/" replace />;
+}
+
+function ManagerGuard({ children }: { children: JSX.Element }) {
+  const { me, loading } = useData();
+  if (loading || isManager(me.role)) return children;
   return <Navigate to="/" replace />;
 }
 
@@ -62,7 +75,7 @@ function PlanGate({ feature, children }: { feature: GatedFeature; children: JSX.
 function Locked({ children }: { children: JSX.Element }) {
   const { locked, me, loading } = useData();
   if (loading || !locked) return children;
-  if (!me.isOwner) return <div className="auth"><div className="auth-card stack"><h1>Plan not active</h1><p className="muted">Your company's Quorra Dispatch plan is not active. Ask the account owner to restart it under Billing.</p></div></div>;
+  if (!me.isOwner) return <div className="auth"><div className="auth-card stack"><h1>{isIOSNative() ? "Account" : "Plan not active"}</h1><p className="muted">{isIOSNative() ? IOS_ACCOUNT_ATTENTION : "Your company's Quorra Dispatch plan is not active. Ask the account owner to restart it under Billing."}</p></div></div>;
   return <LockedOwner>{children}</LockedOwner>;
 }
 
@@ -76,13 +89,14 @@ function LockedOwner({ children }: { children: JSX.Element }) {
 /** Someone already signed in opens the "Start free trial" link: say so, and let them sign out to start a new account. */
 function AlreadySignedIn() {
   const { email, signOut } = useAuth();
+  const nav = useNavigate();
   useEffect(() => { void applyStatusBar("login"); }, []);
   return (
     <div className="auth"><div className="auth-card stack">
       <h1>You are already signed in</h1>
       <p className="muted" style={{ margin: 0 }}>You are signed in as {email}. To start a new free trial with a different account, sign out first.</p>
-      <a className="btn primary block" href="#/">Go to my dashboard</a>
-      <button className="btn block" onClick={() => void signOut().then(() => { location.hash = "#/start"; })}>Sign out and start a new trial</button>
+      <Link className="btn primary block" to="/">Go to my dashboard</Link>
+      <button className="btn block" onClick={() => { void signOut().then(() => nav("/start", { replace: true })); }}>Sign out and start a new trial</button>
     </div></div>
   );
 }
@@ -90,7 +104,7 @@ function AlreadySignedIn() {
 function DemoBanner() {
   return (
     <div className="demo-banner" role="status">
-      <button type="button" onClick={leaveDemoForTrial}>Demo — start free trial</button>
+      {!isIOSNative() && <button type="button" onClick={leaveDemoForTrial}>Demo — start free trial</button>}
       <button type="button" className="demo-exit" onClick={exitDemo}>Exit</button>
     </div>
   );
@@ -105,9 +119,10 @@ function Gate() {
   else if (!email) body = (
     <div className="pub">
     <Routes>
-      <Route path="plans" element={<Plans />} />
+      <Route path="plans" element={<IosSignupGate path="plans"><Plans /></IosSignupGate>} />
       <Route path="contact" element={<Contact />} />
-      <Route path="start" element={<Start />} />
+      <Route path="start" element={<IosSignupGate path="start"><Start /></IosSignupGate>} />
+      <Route path="signup" element={<Login />} />
       <Route path="join" element={<Login />} />
       <Route path="*" element={<Login />} />
     </Routes>
@@ -119,12 +134,13 @@ function Gate() {
       <Locked>
       <Routes>
         <Route path="contact" element={<Contact />} />
-        <Route path="start" element={<AlreadySignedIn />} />
+        <Route path="start" element={<IosSignupGate path="start"><AlreadySignedIn /></IosSignupGate>} />
+        <Route path="signup" element={<Navigate to="/" replace />} />
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
-          <Route path="calendar" element={<Calendar />} />
-          <Route path="jobs" element={<Jobs />} />
-          <Route path="jobs/:id" element={<JobDetail />} />
+          <Route path="calendar" element={<Guard path="/calendar"><Calendar /></Guard>} />
+          <Route path="jobs" element={<Guard path="/jobs"><Jobs /></Guard>} />
+          <Route path="jobs/:id" element={<Guard anyOf={["jobs", "calendar"]}><JobDetail /></Guard>} />
           <Route path="invoices" element={<Guard path="/invoices"><Invoices /></Guard>} />
           <Route path="invoices/:id" element={<Guard path="/invoices"><InvoiceDetail /></Guard>} />
           <Route path="customers" element={<Guard path="/customers"><Customers /></Guard>} />
@@ -135,7 +151,7 @@ function Gate() {
           <Route path="templates" element={<Guard path="/templates"><Templates /></Guard>} />
           <Route path="import" element={<Guard path="/import"><Import /></Guard>} />
           <Route path="service-plans" element={<Guard path="/service-plans"><PlanGate feature="service_plans"><ServicePlans /></PlanGate></Guard>} />
-          <Route path="plans" element={<BillingPlansRedirect />} />
+          <Route path="plans" element={<IosSignupGate path="plans"><BillingPlansRedirect /></IosSignupGate>} />
           <Route path="purchase-orders" element={<Guard path="/purchase-orders"><PlanGate feature="purchase_orders"><PurchaseOrders /></PlanGate></Guard>} />
           <Route path="team" element={<Guard path="/team"><Team /></Guard>} />
           <Route path="timesheets" element={<Guard path="/timesheets"><PlanGate feature="timesheets"><Timesheets /></PlanGate></Guard>} />
@@ -145,7 +161,7 @@ function Gate() {
           <Route path="support" element={<Support />} />
           <Route path="integrations" element={<Guard path="/integrations"><Integrations /></Guard>} />
           <Route path="billing" element={<Guard path="/billing"><Billing /></Guard>} />
-          <Route path="export" element={<ExportData />} />
+          <Route path="export" element={<ManagerGuard><ExportData /></ManagerGuard>} />
           <Route path="join" element={<Join />} />
           <Route path="more" element={<More />} />
           <Route path="*" element={<Navigate to="/" replace />} />

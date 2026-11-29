@@ -1,5 +1,5 @@
 // Signed-in export of the business tables. Verify JWT ON.
-import { accountOwner, admin, handler, HttpError, json, requireUser } from "../_shared/util.ts";
+import { accountOwner, admin, assertOwnerOrManager, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 
 const TABLES = ["customers", "jobs", "invoices", "estimates", "time_entries", "purchase_orders", "service_plans"] as const;
 
@@ -17,6 +17,7 @@ handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
   const user = await requireUser(req);
   const owner = await accountOwner(user.id);
+  await assertOwnerOrManager(user.id, owner, "Only an owner or manager can export company data");
   const db = admin();
   const { data: phase, error } = await db.rpc("billing_phase", { p_owner: owner });
   if (error) throw new HttpError(500, "Server error");
