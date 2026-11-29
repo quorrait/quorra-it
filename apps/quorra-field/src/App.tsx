@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { applyStatusBar } from "./lib/native";
 import { IOS_ACCOUNT_ATTENTION, isIOSNative, isIosBlockedSignupPath } from "./lib/platform";
 import { AuthProvider, DataProvider, useAuth } from "./lib/app";
@@ -27,7 +27,7 @@ import Team from "./pages/Team";
 import Timesheets from "./pages/Timesheets";
 import Reports from "./pages/Reports";
 import { useData } from "./lib/app";
-import { ROUTE_FEATURE } from "./lib/access";
+import { isManager, ROUTE_FEATURE, type Feature } from "./lib/access";
 import type { GatedFeature } from "./lib/plans";
 import UpgradePrompt from "./components/UpgradePrompt";
 import Templates from "./pages/Templates";
@@ -53,10 +53,16 @@ function IosSignupGate({ path, children }: { path: string; children: JSX.Element
   return children;
 }
 
-function Guard({ path, children }: { path: string; children: JSX.Element }) {
+function Guard({ path, anyOf, children }: { path?: string; anyOf?: Feature[]; children: JSX.Element }) {
   const { can, loading } = useData();
-  const f = ROUTE_FEATURE[path];
-  if (loading || !f || can(f)) return children;
+  const needed = anyOf ?? (path && ROUTE_FEATURE[path] ? [ROUTE_FEATURE[path]] : []);
+  if (loading || needed.length === 0 || needed.some((f) => can(f))) return children;
+  return <Navigate to="/" replace />;
+}
+
+function ManagerGuard({ children }: { children: JSX.Element }) {
+  const { me, loading } = useData();
+  if (loading || isManager(me.role)) return children;
   return <Navigate to="/" replace />;
 }
 
@@ -83,13 +89,14 @@ function LockedOwner({ children }: { children: JSX.Element }) {
 /** Someone already signed in opens the "Start free trial" link: say so, and let them sign out to start a new account. */
 function AlreadySignedIn() {
   const { email, signOut } = useAuth();
+  const nav = useNavigate();
   useEffect(() => { void applyStatusBar("login"); }, []);
   return (
     <div className="auth"><div className="auth-card stack">
       <h1>You are already signed in</h1>
       <p className="muted" style={{ margin: 0 }}>You are signed in as {email}. To start a new free trial with a different account, sign out first.</p>
-      <a className="btn primary block" href="#/">Go to my dashboard</a>
-      <button className="btn block" onClick={() => void signOut().then(() => { location.hash = "#/start"; })}>Sign out and start a new trial</button>
+      <Link className="btn primary block" to="/">Go to my dashboard</Link>
+      <button className="btn block" onClick={() => { void signOut().then(() => nav("/start", { replace: true })); }}>Sign out and start a new trial</button>
     </div></div>
   );
 }
@@ -131,9 +138,9 @@ function Gate() {
         <Route path="signup" element={<Navigate to="/" replace />} />
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
-          <Route path="calendar" element={<Calendar />} />
-          <Route path="jobs" element={<Jobs />} />
-          <Route path="jobs/:id" element={<JobDetail />} />
+          <Route path="calendar" element={<Guard path="/calendar"><Calendar /></Guard>} />
+          <Route path="jobs" element={<Guard path="/jobs"><Jobs /></Guard>} />
+          <Route path="jobs/:id" element={<Guard anyOf={["jobs", "calendar"]}><JobDetail /></Guard>} />
           <Route path="invoices" element={<Guard path="/invoices"><Invoices /></Guard>} />
           <Route path="invoices/:id" element={<Guard path="/invoices"><InvoiceDetail /></Guard>} />
           <Route path="customers" element={<Guard path="/customers"><Customers /></Guard>} />
@@ -154,7 +161,7 @@ function Gate() {
           <Route path="support" element={<Support />} />
           <Route path="integrations" element={<Guard path="/integrations"><Integrations /></Guard>} />
           <Route path="billing" element={<Guard path="/billing"><Billing /></Guard>} />
-          <Route path="export" element={<ExportData />} />
+          <Route path="export" element={<ManagerGuard><ExportData /></ManagerGuard>} />
           <Route path="join" element={<Join />} />
           <Route path="more" element={<More />} />
           <Route path="*" element={<Navigate to="/" replace />} />
