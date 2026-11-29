@@ -12,6 +12,7 @@ import { STATE_NAMES } from "../lib/priceGuide";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth, useData } from "../lib/app";
+import { sidebarRoleLine } from "../lib/accessGate";
 import { Field, Icon, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import { leadFormUrl } from "../lib/publicLinks";
 import { APP_NAME } from "../lib/config";
@@ -24,7 +25,7 @@ import { SaveAllProvider, useRegisterSave } from "../lib/saveAll";
 
 export function More() {
   const { email, signOut } = useAuth();
-  const { can, allows, me, viewAs, team, store } = useData();
+  const { can, allows, me, viewAs, team, store, roleReady } = useData();
   const hubAdmin = useHubAdmin();
   return (
     <div className="stack">
@@ -51,7 +52,7 @@ export function More() {
         </div>
       </div>
       <div className="card stack">
-        <div><div className="bold">{me.name}</div><div className="small muted">{me.role} · {email}</div></div>
+        <div><div className="bold">{me.name}</div><div className="small muted">{sidebarRoleLine(roleReady, me.role, email ?? "")}</div></div>
         {store.mode === "demo" && (
           <select className="select" value={me.id ?? ""} onChange={(e) => viewAs(e.target.value)} aria-label="View as">
             {team.filter((t) => t.active).map((t) => <option key={t.id} value={t.id}>Demo: view as {t.name} ({t.role})</option>)}

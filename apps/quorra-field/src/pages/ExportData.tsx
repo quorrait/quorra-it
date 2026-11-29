@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useToast } from "../components/ui";
+import { useData } from "../lib/app";
+import { EXPORT_BILLING_NOTE, exportBillingNotice } from "../lib/billingPhase";
 import { errMsg } from "../lib/errors";
 import { supabase } from "../lib/supabase";
 import { isIOSNative } from "../lib/platform";
@@ -8,6 +10,8 @@ import { isIOSNative } from "../lib/platform";
 /** Download the business tables as CSV files. Works during reviewer mode. */
 export default function ExportData() {
   const toast = useToast();
+  const { phase, billingReady } = useData();
+  const notice = billingReady && exportBillingNotice(phase, isIOSNative());
   const [busy, setBusy] = useState(false);
   async function run() {
     if (!supabase) return toast("Export is available on a live account.");
@@ -39,9 +43,9 @@ export default function ExportData() {
   return (
     <div className="stack">
       <h1 className="page-title">Export</h1>
-      <p className="muted">Download customers, jobs, invoices, estimates, timesheets, purchase orders, and service plans as CSV files.{isIOSNative() ? "" : " Paying restores the ability to make changes."}</p>
+      <p className="muted">Download customers, jobs, invoices, estimates, timesheets, purchase orders, and service plans as CSV files.{notice ? ` ${EXPORT_BILLING_NOTE}` : ""}</p>
       <button className="btn primary" disabled={busy} onClick={() => void run()}>{busy ? "Preparing..." : "Download CSV files"}</button>
-      {!isIOSNative() && <Link to="/billing">Update billing</Link>}
+      {notice && <Link to="/billing">Update billing</Link>}
     </div>
   );
 }

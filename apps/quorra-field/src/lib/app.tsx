@@ -7,6 +7,7 @@ import type { Business, Customer, Estimate, Invoice, Job, Lead, Payment, PriceIt
 import { acceptInvite, pendingInviteCode, rememberInvite } from "./team";
 import type { Store } from "./store";
 import { canAccess, type Feature, type RoleAccess } from "./access";
+import { accessReady } from "./accessGate";
 import { createDemoStore, resetDemoData } from "./demoStore";
 import { createSupabaseStore, setStoreWritesBlocked } from "./supabaseStore";
 import { demoMode, hasSupabase, supabase } from "./supabase";
@@ -185,6 +186,10 @@ interface DataCtx {
   viewAs(memberId: string): void;
   store: Store;
   loading: boolean;
+  /** False until this member's role is safe to enforce. Owner-only UI must not render before this. */
+  roleReady: boolean;
+  /** False until the subscription row has been read. Export billing copy stays quiet until then. */
+  billingReady: boolean;
   error: string | null;
   business: Business;
   customers: Customer[];
@@ -222,6 +227,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [asId, setAsId] = useState<string | null>(() => { try { return localStorage.getItem("qf-view-as"); } catch { return null; } });
   const store = useMemo<Store>(() => (hasSupabase ? createSupabaseStore() : createDemoStore()), []);
   const [loading, setLoading] = useState(true);
+  const [roleReady, setRoleReady] = useState(false);
+  const [billingReady, setBillingReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [business, setBusiness] = useState<Business>(EMPTY_BUSINESS);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -249,6 +256,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [demoOff, setDemoOff] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("qd-demo-login-off") || "[]"); } catch { return []; } });
 
   const refresh = useCallback(async () => {
+    let staff = false;
     try {
       // Someone who opened an invite link joins that business before anything loads.
       if (hasSupabase && supabase) {
@@ -275,10 +283,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
           supabase.rpc("is_platform_admin"),
           supabase.from("account_members").select("team_member_id, active"),
         ]);
+        staff = Boolean(mem.data);
         setMyRole(typeof rol.data === "string" ? rol.data : null);
-        setIsStaff(Boolean(mem.data));
+        setIsStaff(staff);
         setMyMemberId((mem.data?.team_member_id as string | null | undefined) ?? null);
         setSubscription((sub.data as Subscription | null) ?? null);
+        setBillingReady(true);
+        // Owners have no custom access list, so guarded screens can open before the directory loads.
+        if (accessReady({ live: true, membershipSettled: true, directorySettled: false, isStaff: staff })) setRoleReady(true);
         setRequireSub(Boolean(set.data?.require_subscription));
         setPlatformStaff(staffRes.data === true);
         if (typeof planRes.data === "string" && (planRes.data === "basic" || planRes.data === "essentials" || planRes.data === "enterprise")) setServerPlan(planRes.data);
@@ -298,6 +310,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
       } else {
         setSubscription({ status: "active", plan: "Quorra Dispatch", amount_cents: 19000, billing_interval: "month", current_period_end: new Date(Date.now() + 19 * 86400_000).toISOString(), cancel_at_period_end: false, comped: false });
+        setBillingReady(true);
       }
       // Load every list on its own so one missing table or column cannot blank the whole app,
       // and say exactly which one failed.
@@ -334,8 +347,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setPurchaseOrders(po);
       setDocTemplates(dt);
       setError(failed.length ? `Could not load some data. ${failed.join("; ")}` : null);
+      // Staff and offline sessions can enforce access only after role_access and the team directory are in.
+      if (accessReady({ live: hasSupabase, membershipSettled: hasSupabase, directorySettled: true, isStaff: staff })) setRoleReady(true);
     } catch (e) {
       setError(errMsg(e, "Could not load data"));
+      // The lookup failed (offline). Stop waiting so guarded screens are not stuck on a spinner.
+      // Leave billingReady false when the subscription never loaded, so a missing row is not treated as unpaid.
+      setRoleReady(true);
     } finally {
       setLoading(false);
     }
@@ -419,10 +437,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       activeLogins,
       loginDisabled: (id) => (hasSupabase ? loginFlags[id] === false : demoOff.includes(id)),
       setLoginActive,
-      can: (f) => canAccess(me.role, f, business.role_access as RoleAccess | null | undefined, meMember?.access as Feature[] | null | undefined),
+      can: (f) => roleReady && canAccess(me.role, f, business.role_access as RoleAccess | null | undefined, meMember?.access as Feature[] | null | undefined),
       viewAs(id) { try { localStorage.setItem("qf-view-as", id); } catch { /* ignore */ } setAsId(id); },
       store,
       loading,
+      roleReady,
+      billingReady,
       error,
       business,
       customers,
@@ -444,7 +464,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, team, timeEntries, purchaseOrders, docTemplates, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, team, timeEntries, purchaseOrders, docTemplates, refresh, me.id, me.role, me.name, visibleJobs],
   );
 
   if (loginOff) {

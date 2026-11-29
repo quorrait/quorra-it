@@ -13,6 +13,7 @@ import { useData, useAuth } from "../lib/app";
 import { graceDaysLeft, reviewerEndsAt } from "../lib/billingPhase";
 import { IOS_ACCOUNT_ATTENTION, isIOSNative } from "../lib/platform";
 import { isManager, type Feature } from "../lib/access";
+import { showNavItem, sidebarRoleLine } from "../lib/accessGate";
 import type { GatedFeature } from "../lib/plans";
 import type { ReactNode } from "react";
 
@@ -53,7 +54,7 @@ export const GROUPS: { title: string; links: NavItem[] }[] = [
 ];
 
 export default function Layout() {
-  const { store, business, error, can, allows, me, viewAs, team, leads, locked, loading, phase, subscription } = useData();
+  const { store, business, error, can, allows, me, viewAs, team, leads, locked, loading, roleReady, phase, subscription } = useData();
   const { signOut } = useAuth();
   const nav = useNavigate();
   const ask = useConfirm();
@@ -82,7 +83,15 @@ export default function Layout() {
   const hubAdmin = useHubAdmin();
   const newLeads = leads.filter((l) => l.stage === "new").length;
   // Wait for the role to load before showing any menu, so the wrong menu never flashes.
-  const mine = (l: NavItem) => (loading ? false : locked ? l.f === "billing" : l.manager ? isManager(me.role) : !l.f || can(l.f));
+  const mine = (l: NavItem) => showNavItem({
+    roleReady,
+    loading,
+    locked,
+    managerOnly: Boolean(l.manager),
+    isManager: isManager(me.role),
+    feature: l.f,
+    allowed: l.f ? can(l.f) : true,
+  });
   const planLocked = (l: NavItem) => Boolean(l.gate && !allows(l.gate));
   return (
     <div className="shell">
@@ -108,7 +117,7 @@ export default function Layout() {
         {store.mode === "demo" && !isIOSNative() && <a className="side-link" href={PUBLIC_SITE_URL}>‹ Back to website</a>}
         <div className="side-foot">
           <div style={{ color: "#fff", fontWeight: 800, fontSize: 14 }}>{me.name}</div>
-          <div>{me.role}{me.email ? ` · ${me.email}` : ""}</div>
+          <div>{sidebarRoleLine(roleReady, me.role, me.email)}</div>
           <div style={{ marginTop: 2 }}>{business.name}</div>
           {store.mode === "demo" && (
             <select className="select" style={{ marginTop: 8, height: 34, fontSize: 12 }} value={me.id ?? ""} onChange={(e) => viewAs(e.target.value)} aria-label="View as">
