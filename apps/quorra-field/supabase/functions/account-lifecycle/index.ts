@@ -10,7 +10,7 @@ import { supportEmail } from "../_shared/publicUrl.ts";
 
 const DAY = 86400000;
 const REVIEW_EMAIL = "appreview@quorrait.com";
-const TABLES = ["qbo_connections", "payments", "time_entries", "purchase_orders", "service_plans", "estimates", "invoices", "jobs", "leads", "doc_templates", "price_items", "notifications", "message_log", "customers", "team_members", "invites", "account_members", "cancel_requests", "business"];
+const TABLES = ["qbo_connections", "payments", "time_entries", "purchase_orders", "service_plans", "estimates", "invoices", "jobs", "leads", "doc_templates", "price_items", "notifications", "message_log", "customers", "team_members", "invites", "account_members", "cancel_requests", "business", "activity_log"];
 
 handler(async (req) => {
   const secret = Deno.env.get("CRON_SECRET");
