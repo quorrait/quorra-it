@@ -1,4 +1,5 @@
 import type { Business, CollectionName, Collections, Customer, Invoice, Job, New, Payment } from "./types";
+import { quoConnectedFromRpc } from "./integrationCard";
 import type { Store } from "./store";
 import { IOS_ACCOUNT_ATTENTION, isIOSNative } from "./platform";
 import { supabase } from "./supabase";
@@ -62,13 +63,16 @@ async function invoke<T>(fn: string, body: object): Promise<T> {
   return data as T;
 }
 
-/** Connected Quo number, if the migration has been applied. Never includes the API key. */
+/** Connected Quo number, if the migration has been applied. Never includes the API key. Re-reads quo_public_status on every business load. */
 async function quoStatus(): Promise<Pick<Business, "quo_connected" | "quo_phone_number">> {
-  const { data, error } = await sb().rpc("quo_public_status");
-  if (error) return { quo_connected: false, quo_phone_number: "" };
-  const row = (Array.isArray(data) ? data[0] : data) as { phone_number?: string } | null | undefined;
-  const phone = row?.phone_number ? String(row.phone_number) : "";
-  return { quo_connected: Boolean(phone), quo_phone_number: phone };
+  const rpc = await sb().rpc("quo_public_status");
+  if (!rpc.error) return quoConnectedFromRpc(rpc.data);
+  // The connect action already succeeded through the edge function. Use that status if the SQL function is not in the API cache yet.
+  const { data, error } = await sb().functions.invoke("quo-connect", { body: { action: "status" } });
+  if (error || !data || typeof data !== "object") return { quo_connected: false, quo_phone_number: "" };
+  const body = data as { connected?: unknown; phoneNumber?: unknown };
+  const phone = typeof body.phoneNumber === "string" ? body.phoneNumber.trim() : "";
+  return { quo_connected: Boolean(body.connected && phone), quo_phone_number: body.connected && phone ? phone : "" };
 }
 
 export function createSupabaseStore(): Store {

@@ -11,6 +11,7 @@ import { TapToPayOnboarding } from "../components/TapToPayOnboarding";
 import { tapToPayOffer } from "../lib/tapToPay";
 import { isManager } from "../lib/access";
 import { invokeEdge } from "../lib/edge";
+import { integrationCardClass } from "../lib/integrationCard";
 
 interface Item { id: string; name: string; what: string; color: string; mark: string; live: boolean; slug?: string; cat: string }
 
@@ -29,7 +30,7 @@ const ITEMS: Item[] = [
   { id: "adp", name: "ADP", what: "Payroll sync for timesheets and overtime.", color: "#d0271d", mark: "ADP", live: false, slug: "adp", cat: "Payroll" },
   { id: "mailchimp", name: "Mailchimp", what: "Add customers to email campaigns.", color: "#ffe01b", mark: "M", live: false, slug: "mailchimp", cat: "Marketing" },
   { id: "sheets", name: "Google Sheets", what: "Export customers, jobs and invoices automatically.", color: "#0f9d58", mark: "Sh", live: false, slug: "googlesheets", cat: "Reporting" },
-  { id: "quo", name: "Quo", what: "Text customers from your Quo business number.", color: "#111827", mark: "Q", live: true, cat: "Texting" },
+  { id: "quo", name: "Quo", what: "Text customers from your Quo business number.", color: "#5B4DFF", mark: "Q", live: true, cat: "Texting" },
 ];
 
 /** Every app Quorra Dispatch connects to, as a grid. Tap a card to connect it. */
@@ -88,15 +89,18 @@ export default function Integrations() {
   if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];
-  const card = (i: Item) => (
-    <button key={i.id} className={`int-card${i.live ? "" : " soon"}`} disabled={!i.live} onClick={() => i.live && setOpen(i)}>
-      <span className="int-cat">{i.cat}</span>
-      <span className="int-logo"><Logo item={i} /></span>
-      <span className="int-name">{i.name}</span>
-      <span className="int-what">{i.what}</span>
-      {i.live ? <span className={`int-cta${connected(i.id) ? " on" : ""}`}>{connected(i.id) ? "Connected" : "Set up"}</span> : <span className="int-cta soon">Coming soon</span>}
-    </button>
-  );
+  const card = (i: Item) => {
+    const isConnected = connected(i.id);
+    return (
+      <button key={i.id} className={integrationCardClass(i.live, isConnected)} disabled={!i.live} onClick={() => i.live && setOpen(i)}>
+        <span className="int-cat">{i.cat}</span>
+        <span className="int-logo"><Logo item={i} /></span>
+        <span className="int-name">{i.name}</span>
+        <span className="int-what">{i.what}</span>
+        {i.live ? <span className={`int-cta${isConnected ? " on" : ""}`}>{isConnected ? "Connected" : "Set up"}</span> : <span className="int-cta soon">Coming soon</span>}
+      </button>
+    );
+  };
 
   return (
     <div className="stack">
@@ -192,8 +196,20 @@ function QuoPanel({ manager }: { manager: boolean }) {
 
 function Logo({ item }: { item: Item }) {
   const [bad, setBad] = useState(!item.slug);
+  if (item.id === "quo") return <QuoMark />;
   if (bad) return <span style={{ color: item.color, fontWeight: 800, fontSize: 24 }}>{item.mark}</span>;
   return <img src={`https://cdn.simpleicons.org/${item.slug}`} alt={item.name} width={36} height={36} onError={() => setBad(true)} />;
+}
+
+/** Quo has no Simple Icons mark. This stays full color on the live card; coming-soon cards are the ones grayscale filters. */
+function QuoMark() {
+  return (
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+      <rect width="40" height="40" rx="12" fill="#5B4DFF" />
+      <circle cx="19" cy="18" r="7.5" fill="none" stroke="#fff" strokeWidth="3" />
+      <path d="M23.2 23.2 L29 30" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 function RequestSheet({ onClose }: { onClose(): void }) {

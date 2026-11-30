@@ -569,9 +569,11 @@ div:focus, section:focus, li:focus, h1:focus, h2:focus, main:focus { outline: no
 .int-card:not(:disabled):hover { transform: translateY(-2px); border-color: #f97316; box-shadow: 0 8px 22px rgba(15,23,42,.10); }
 .int-card:disabled { cursor: default; }
 .int-card.soon { background: #f8fafc; }
+.int-card.on { border-color: #a7f3d0; box-shadow: 0 0 0 3px #ecfdf5; }
 .int-cat { position: absolute; top: 12px; left: 14px; font-size: 11px; font-weight: 700; color: #94a3b8; }
 .int-logo { width: 76px; height: 76px; border-radius: 20px; display: grid; place-items: center; background: #fff; border: 1px solid #e2e8f0; box-shadow: 0 2px 8px rgba(15,23,42,.06); margin-top: 8px; }
 .int-card.soon .int-logo { filter: grayscale(1); opacity: .75; }
+.int-card.on .int-logo { filter: none; opacity: 1; }
 .int-name { font-weight: 800; font-size: 17px; }
 .int-what { font-size: 13px; line-height: 1.45; color: #64748b; min-height: 56px; }
 .int-cta { margin-top: 4px; padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }

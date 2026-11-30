@@ -254,8 +254,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [activeLogins, setActiveLogins] = useState(1);
   const [loginFlags, setLoginFlags] = useState<Record<string, boolean>>({});
   const [demoOff, setDemoOff] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("qd-demo-login-off") || "[]"); } catch { return []; } });
+  const refreshSeq = useRef(0);
 
   const refresh = useCallback(async () => {
+    const mine = ++refreshSeq.current;
     let staff = false;
     try {
       // Someone who opened an invite link joins that business before anything loads.
@@ -319,7 +321,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const part = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
         p.catch((e) => { failed.push(`${label}: ${errMsg(e, "failed")}`); return fallback; });
       const [b, c, j, i, p, pi, es, ld, sp, tm, te, po, dt] = await Promise.all([
-        store.getBusiness(),
+        store.getBusiness(), // includes a fresh quo_public_status() read
         part("customers", store.listCustomers(), [] as Customer[]),
         part("jobs", store.listJobs(), [] as Job[]),
         part("invoices", store.listInvoices(), [] as Invoice[]),
@@ -333,6 +335,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         part("purchase orders", store.listRows("purchase_orders"), [] as PurchaseOrder[]),
         store.listRows("doc_templates").catch(() => [] as DocTemplate[]), // table may not exist until migration 0004 is run
       ]);
+      if (mine !== refreshSeq.current) return;
       setBusiness(b);
       setCustomers(c);
       setJobs(j);
@@ -351,6 +354,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // Staff and offline sessions can enforce access only after role_access and the team directory are in.
       if (accessReady({ live: hasSupabase, membershipSettled: hasSupabase, directorySettled: true, isStaff: staff })) setRoleReady(true);
     } catch (e) {
+      if (mine !== refreshSeq.current) return;
       setError(errMsg(e, "Could not load data"));
       // The lookup failed (offline). Stop waiting so guarded screens are not stuck on a spinner.
       // Leave billingReady false when the subscription never loaded, so a missing row is not treated as unpaid.
