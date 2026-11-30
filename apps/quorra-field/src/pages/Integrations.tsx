@@ -12,6 +12,7 @@ import { tapToPayOffer } from "../lib/tapToPay";
 import { isManager } from "../lib/access";
 import { invokeEdge } from "../lib/edge";
 import { integrationCardClass } from "../lib/integrationCard";
+import quoIcon from "../assets/quo-icon.png";
 
 interface Item { id: string; name: string; what: string; color: string; mark: string; live: boolean; slug?: string; cat: string }
 
@@ -196,20 +197,9 @@ function QuoPanel({ manager }: { manager: boolean }) {
 
 function Logo({ item }: { item: Item }) {
   const [bad, setBad] = useState(!item.slug);
-  if (item.id === "quo") return <QuoMark />;
+  if (item.id === "quo") return <img src={quoIcon} alt="Quo" width={36} height={36} />;
   if (bad) return <span style={{ color: item.color, fontWeight: 800, fontSize: 24 }}>{item.mark}</span>;
   return <img src={`https://cdn.simpleicons.org/${item.slug}`} alt={item.name} width={36} height={36} onError={() => setBad(true)} />;
-}
-
-/** Quo has no Simple Icons mark. This stays full color on the live card; coming-soon cards are the ones grayscale filters. */
-function QuoMark() {
-  return (
-    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-      <rect width="40" height="40" rx="12" fill="#5B4DFF" />
-      <circle cx="19" cy="18" r="7.5" fill="none" stroke="#fff" strokeWidth="3" />
-      <path d="M23.2 23.2 L29 30" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
-    </svg>
-  );
 }
 
 function RequestSheet({ onClose }: { onClose(): void }) {
