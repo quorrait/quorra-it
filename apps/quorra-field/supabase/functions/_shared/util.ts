@@ -87,11 +87,17 @@ export const lineCents = (qty: number, unit: number) => {
   const neg = qty < 0 !== unit < 0;
   return roundRatio((neg ? -1n : 1n) * scaled(qty, 4) * BigInt(Math.trunc(Math.abs(unit))), 10000n);
 };
+/** Same rule as src/lib/money.ts taxPercent: null, blank, and non-numeric are no tax. 0 is no tax. */
+function taxPercent(rate: unknown): number {
+  if (rate == null || rate === "") return 0;
+  const n = typeof rate === "number" ? rate : Number(String(rate).trim());
+  return Number.isFinite(n) ? n : 0;
+}
 export const invoiceTotalCents = (items: LineItem[], taxRate: number) => {
   const subtotal = items.reduce((s, li) => s + lineCents(Number(li.qty), Number(li.unit_cents)), 0);
-  const rate = Number(taxRate);
-  const neg = subtotal < 0 !== rate < 0;
-  const tax = roundRatio((neg ? -1n : 1n) * BigInt(Math.trunc(Math.abs(subtotal))) * scaled(rate, 2), 10000n);
+  const pct = taxPercent(taxRate);
+  const neg = subtotal < 0 !== pct < 0;
+  const tax = roundRatio((neg ? -1n : 1n) * BigInt(Math.trunc(Math.abs(subtotal))) * scaled(pct, 2), 10000n);
   return subtotal + tax;
 };
 

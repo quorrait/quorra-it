@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import type { Business, Customer, LineItem } from "./types";
-import { invoiceTotals, lineTotal, money } from "./money";
+import { invoiceTotals, lineTotal, money, taxPercent } from "./money";
 import { docSettings, hexToRgb, readableOn } from "./docSettings";
 import { renderTemplate } from "./customHtml";
 
@@ -10,7 +10,7 @@ export interface DocInput {
   business: Business;
   customer?: Customer;
   items: LineItem[];
-  tax_rate: number;
+  tax_rate: number | null;
   issued: string;
   dateLabel: string; // "Due" or "Valid until"
   dateValue: string;
@@ -124,7 +124,7 @@ export function buildPdf(o: DocInput): jsPDF {
     y += 16;
   };
   row("Subtotal", money(t.subtotal));
-  row(`Tax (${o.tax_rate}%)`, money(t.tax));
+  row(`Tax (${taxPercent(o.tax_rate)}%)`, money(t.tax));
   row("Total", money(t.total));
   if (paid) row("Paid", `-${money(paid)}`);
   if (o.kind === "Invoice") {

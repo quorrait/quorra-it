@@ -34,7 +34,7 @@ export interface DocData {
   business: Business;
   customer?: Customer;
   items: LineItem[];
-  tax_rate: number;
+  tax_rate: number | null;
   issued: string;
   dateLabel: string;
   dateValue: string;

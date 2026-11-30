@@ -30,15 +30,26 @@ export function lineTotal(li: Pick<LineItem, "qty" | "unit_cents">): number {
   return roundRatio((neg ? -1n : 1n) * qty * unit, 10000n);
 }
 
-/** Tax in cents. rate is a percent such as 7.75. */
-export function taxCents(subtotalCents: number, taxRate: number): number {
-  const rate = scaled(taxRate, 2);
-  const neg = subtotalCents < 0 !== taxRate < 0;
+/**
+ * A sales-tax percent. Null, blank, and anything that is not a number are no tax.
+ * Zero is no tax too: it must not be treated as "missing".
+ */
+export function taxPercent(rate: unknown): number {
+  if (rate == null || rate === "") return 0;
+  const n = typeof rate === "number" ? rate : Number(String(rate).trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Tax in cents. rate is a percent such as 7.75. 0 and null add nothing. */
+export function taxCents(subtotalCents: number, taxRate: unknown): number {
+  const pct = taxPercent(taxRate);
+  const rate = scaled(pct, 2);
+  const neg = subtotalCents < 0 !== pct < 0;
   const sub = BigInt(Math.trunc(Math.abs(subtotalCents)));
   return roundRatio((neg ? -1n : 1n) * sub * rate, 10000n);
 }
 
-export function invoiceTotals(inv: Pick<Invoice, "items" | "tax_rate">) {
+export function invoiceTotals(inv: { items: Pick<LineItem, "qty" | "unit_cents">[]; tax_rate: unknown }) {
   const subtotal = inv.items.reduce((s, li) => s + lineTotal(li), 0);
   const tax = taxCents(subtotal, inv.tax_rate);
   return { subtotal, tax, total: subtotal + tax };

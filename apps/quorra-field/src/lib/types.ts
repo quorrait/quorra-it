@@ -8,7 +8,7 @@ export interface Business {
   name: string;
   phone: string;
   email: string;
-  tax_rate: number; // percent, e.g. 7.75
+  tax_rate: number | null; // percent, e.g. 7.75. Null and 0 both mean no sales tax.
   qbo_connected: boolean;
   qbo_company: string | null;
   qbo_deposit_account?: string | null; // QuickBooks account payments are deposited into (blank = Undeposited Funds)

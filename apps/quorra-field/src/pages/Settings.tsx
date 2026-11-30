@@ -2,7 +2,8 @@ import { takeTourTab } from "../lib/tourBus";
 import { useHubAdmin } from "../lib/hub";
 import EmailTemplatesCard from "../components/EmailTemplatesCard";
 import RoleAccessCard from "../components/RoleAccessCard";
-import { STATE_TAX } from "../lib/stateTax";
+import { STATE_TAX, taxRateAfterStateChange } from "../lib/stateTax";
+import { taxPercent } from "../lib/money";
 import { errMsg } from "../lib/errors";
 import LeadFormCard from "../components/LeadFormCard";
 import { HoursCard, NotifyCard, VendorsCard } from "../components/BusinessSetupCards";
@@ -103,7 +104,7 @@ function SettingsInner() {
   }
 
   useEffect(() => {
-    setF({ name: business.name, phone: business.phone, email: business.email, tax_rate: String(business.tax_rate), text_number: business.text_number ?? "", state: business.state ?? "", address: business.address ?? "", review_url: business.review_url ?? "", yelp_url: business.yelp_url ?? "" });
+    setF({ name: business.name, phone: business.phone, email: business.email, tax_rate: String(taxPercent(business.tax_rate)), text_number: business.text_number ?? "", state: business.state ?? "", address: business.address ?? "", review_url: business.review_url ?? "", yelp_url: business.yelp_url ?? "" });
     // Only when the saved values really change. The background refresh hands over a fresh object every few seconds,
     // and resetting on that would wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,8 +122,9 @@ function SettingsInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const bizDirty = f.name !== business.name || f.phone !== business.phone || f.email !== business.email || (parseFloat(f.tax_rate) || 0) !== business.tax_rate || f.text_number.trim() !== (business.text_number ?? "") || (f.state || "") !== (business.state ?? "") || f.address !== (business.address ?? "") || f.review_url.trim() !== (business.review_url ?? "") || f.yelp_url.trim() !== (business.yelp_url ?? "");
-  useRegisterSave("business", !loading && bizDirty, () => run("save", async () => { await store.saveBusiness({ name: f.name, phone: f.phone, email: f.email, tax_rate: parseFloat(f.tax_rate) || 0, state: f.state || null, text_number: f.text_number.trim(), address: f.address, review_url: f.review_url.trim(), yelp_url: f.yelp_url.trim() }); }, "Business details saved"));
+  const draftTax = taxPercent(f.tax_rate);
+  const bizDirty = f.name !== business.name || f.phone !== business.phone || f.email !== business.email || draftTax !== taxPercent(business.tax_rate) || f.text_number.trim() !== (business.text_number ?? "") || (f.state || "") !== (business.state ?? "") || f.address !== (business.address ?? "") || f.review_url.trim() !== (business.review_url ?? "") || f.yelp_url.trim() !== (business.yelp_url ?? "");
+  useRegisterSave("business", !loading && bizDirty, () => run("save", async () => { await store.saveBusiness({ name: f.name, phone: f.phone, email: f.email, tax_rate: draftTax, state: f.state || null, text_number: f.text_number.trim(), address: f.address, review_url: f.review_url.trim(), yelp_url: f.yelp_url.trim() }); }, "Business details saved"));
 
   if (loading) return <Spinner />;
 
@@ -168,10 +170,10 @@ function SettingsInner() {
             <div className="small muted" style={{ marginTop: 4 }}>The number you text customers from. It shows on the send screen. Sending from it automatically comes later.</div></Field>
           <Field label="Default sales tax %">
             <input className="input" inputMode="decimal" value={f.tax_rate} onChange={(e) => setF({ ...f, tax_rate: e.target.value })} />
-            {!(parseFloat(f.tax_rate) > 0) && STATE_TAX[f.state] !== undefined && <div className="small muted" style={{ marginTop: 4 }}>Left at 0, new estimates and invoices use your state's base rate of {STATE_TAX[f.state]}%. Enter your full local rate to override it.</div>}
+            {draftTax === 0 && <div className="small muted" style={{ marginTop: 4 }}>No sales tax. New estimates and invoices start at 0%. You can still set a rate on one estimate or invoice.{STATE_TAX[f.state.toUpperCase()] > 0 ? ` ${STATE_NAMES[f.state.toUpperCase()] ?? f.state}'s base rate is ${STATE_TAX[f.state.toUpperCase()]}% if you charge sales tax — type it here to use it.` : ""}</div>}
           </Field>
           <Field label="State you work in (for the price guide)">
-            <select className="select" value={f.state} onChange={(e) => { const ns = e.target.value; const cur = parseFloat(f.tax_rate) || 0; const auto = !(cur > 0) || cur === (STATE_TAX[f.state] ?? -1); setF({ ...f, state: ns, tax_rate: auto && STATE_TAX[ns] !== undefined ? String(STATE_TAX[ns]) : f.tax_rate }); }}>
+            <select className="select" value={f.state} onChange={(e) => { const ns = e.target.value; const next = taxRateAfterStateChange(f.tax_rate, f.state, ns); setF({ ...f, state: ns, tax_rate: next === draftTax ? f.tax_rate : String(next) }); }}>
               <option value="">Not set</option>
               {Object.entries(STATE_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
