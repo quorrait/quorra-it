@@ -75,6 +75,14 @@ export interface LineItem {
   unit_cents: number;
 }
 
+export type TierId = "good" | "better" | "best";
+/** One priced option on a Good / Better / Best estimate. */
+export interface Tier {
+  id: TierId;
+  summary: string; // short line under the option name, like "Standard 14 SEER unit"
+  items: LineItem[];
+}
+
 export interface Invoice {
   id: string;
   number: number;
@@ -119,6 +127,8 @@ export interface Estimate {
   invoice_id: string | null;
   duration_min?: number; // how long the job takes; 0 or empty = business default
   schedule_nudges?: number; // how many times the business nudged an accepted quote to schedule
+  tiers?: Tier[] | null; // Good / Better / Best options; empty means a normal single-price estimate
+  chosen_tier?: TierId | null; // which option was picked; items then holds that option
   public_token?: string; // lets the customer open and accept the quote from a link (live mode)
 }
 

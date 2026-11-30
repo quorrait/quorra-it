@@ -10,6 +10,7 @@ import { fmtDate, fmtTime } from "../lib/dates";
 import { Field, Icon, JobBadge, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import { centsToStr, strToCents } from "../components/LineItems";
 import EstimateForm from "../components/EstimateForm";
+import HouseView from "../components/HouseView";
 import JobForm from "../components/JobForm";
 import type { Lead, LeadStage } from "../lib/types";
 import { stageAfterBuildQuote } from "../lib/leadStage";
@@ -58,6 +59,7 @@ function LeadForm({ lead, onClose, onBuildQuote }: { lead?: Lead; onClose(): voi
           <Field label="Email"><input className="input" type="email" value={f.email} onChange={set("email")} /></Field>
         </div>
         <Field label="Address"><input className="input" value={f.address} onChange={set("address")} /></Field>
+        <HouseView address={f.address} />
         <Field label="Service requested"><input className="input" value={f.service} onChange={set("service")} placeholder="e.g. AC replacement, panel upgrade" /></Field>
         <div className="grid2 stack-sm">
           <Field label="Est. value ($)"><input className="input" inputMode="decimal" value={f.value} onChange={set("value")} /></Field>

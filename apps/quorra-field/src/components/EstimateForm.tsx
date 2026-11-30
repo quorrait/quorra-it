@@ -3,7 +3,8 @@ import { errMsg } from "../lib/errors";
 import { useState } from "react";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
-import type { Estimate } from "../lib/types";
+import type { Estimate, TierId } from "../lib/types";
+import { TIER_IDS, TIER_LABEL, newTiers, validTiers } from "../lib/tiers";
 import { addDays, fromDateInput, toDateInput } from "../lib/dates";
 import { invoiceTotals, money } from "../lib/money";
 import TemplatePicker from "./TemplatePicker";
@@ -31,8 +32,26 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   const [notes, setNotes] = useState(estimate?.notes ?? "");
   const [hours, setHours] = useState(estimate?.duration_min ? String(+(estimate.duration_min / 60).toFixed(4)) : "");
   const [busy, setBusy] = useState(false);
+  // Good / Better / Best: three priced options the customer picks from. Off by default.
+  const existing = validTiers(estimate?.tiers);
+  const [tierOn, setTierOn] = useState(!!existing);
+  const [active, setActive] = useState<TierId>("good");
+  const [tierRows, setTierRows] = useState<Record<TierId, Row[]>>(() => ({
+    good: (existing?.[0].items ?? []).map(toRow), better: (existing?.[1].items ?? []).map(toRow), best: (existing?.[2].items ?? []).map(toRow),
+  }));
+  const [tierNote, setTierNote] = useState<Record<TierId, string>>({ good: existing?.[0].summary ?? "", better: existing?.[1].summary ?? "", best: existing?.[2].summary ?? "" });
+  const canTiers = !estimate || ((estimate.status === "draft" || estimate.status === "sent") && !estimate.chosen_tier);
+  function toggleTiers(on: boolean) {
+    if (on) {
+      const base = rowsToItems(rows);
+      const t = newTiers(base.length ? base : [{ description: "", qty: 1, unit_cents: 0 }]);
+      setTierRows({ good: t[0].items.map(toRow), better: t[1].items.map(toRow), best: t[2].items.map(toRow) });
+      setActive("good");
+    } else setRows(tierRows.good.length ? tierRows.good : rows);
+    setTierOn(on);
+  }
 
-  const items = rowsToItems(rows);
+  const items = rowsToItems(tierOn ? tierRows[active] : rows);
   const totals = invoiceTotals({ items, tax_rate: parseFloat(taxRate) || 0 });
 
   const guard = useBlockedGuard();
@@ -41,18 +60,24 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     if (!estimate && !(await guard(customers.find((x) => x.id === cust)))) return;
     if (cust === "__new__" && !newName.trim()) return toast("Add the customer's name");
     if (!title.trim()) return toast("Give the estimate a title");
-    if (items.length === 0) return toast("Add at least one line item");
+    if (!tierOn && items.length === 0) return toast("Add at least one line item");
+    if (tierOn && TIER_IDS.some((id) => rowsToItems(tierRows[id]).length === 0)) return toast("Each option needs at least one line item");
     setBusy(true);
     try {
       let cid = cust;
       if (cid === "__new__") cid = (await store.saveCustomer({ name: newName.trim(), phone: newPhone.trim(), email: "", address: "", notes: "" })).id;
+      const tiers = tierOn ? TIER_IDS.map((id) => ({ id, summary: tierNote[id].trim(), items: rowsToItems(tierRows[id]) })) : null;
+      // Waiting on a choice, the estimate shows the Good price. Once chosen, items already holds the pick.
+      const saveItems = tiers ? (estimate?.chosen_tier ? estimate.items : tiers[0].items) : items;
       const saved = await store.saveRow("estimates", {
+        // Only touched when options are on or being turned off, so older databases keep working.
+        ...(tiers || estimate?.tiers ? { tiers, chosen_tier: estimate?.chosen_tier ?? null } : {}),
         id: estimate?.id,
         number: estimate?.number ?? Math.max(2000, ...estimates.map((e) => e.number)) + 1,
         customer_id: cid,
         title: title.trim(),
         status: estimate?.status ?? "draft",
-        items,
+        items: saveItems,
         tax_rate: parseFloat(taxRate) || 0,
         issued_at: estimate?.issued_at ?? new Date().toISOString(),
         valid_until: fromDateInput(valid),
@@ -94,7 +119,25 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         <Field label="Title">
           <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Replace 3-ton AC condenser" />
         </Field>
-        <LineItemsEditor rows={rows} setRows={setRows} />
+        {canTiers && (
+          <label className="row" style={{ gap: 8 }}>
+            <input type="checkbox" checked={tierOn} onChange={(e) => toggleTiers(e.target.checked)} />
+            <span><b>Offer Good / Better / Best options</b><span className="small muted"> The customer picks one when they accept.</span></span>
+          </label>
+        )}
+        {tierOn ? (
+          <>
+            <div className="chips">
+              {TIER_IDS.map((id) => <button key={id} type="button" className={`chip${active === id ? " on" : ""}`} onClick={() => setActive(id)}>{TIER_LABEL[id]} · {money(invoiceTotals({ items: rowsToItems(tierRows[id]), tax_rate: parseFloat(taxRate) || 0 }).total)}</button>)}
+            </div>
+            <Field label={`${TIER_LABEL[active]} option: short description`}>
+              <input className="input" value={tierNote[active]} onChange={(e) => setTierNote({ ...tierNote, [active]: e.target.value })} placeholder={active === "good" ? "Repair the problem" : active === "better" ? "Repair plus upgraded parts" : "Full replacement with warranty"} />
+            </Field>
+            <LineItemsEditor rows={tierRows[active]} setRows={(r) => setTierRows({ ...tierRows, [active]: r })} />
+          </>
+        ) : (
+          <LineItemsEditor rows={rows} setRows={setRows} />
+        )}
         <DurationField label="How long will the job take? (used for online booking)" value={hours} onChange={setHours} />
         <PriceGuide title={title} items={items} estimateId={estimate?.id} />
         <div className="grid2 stack-sm">
@@ -107,7 +150,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         <div className="totals" style={{ marginTop: 0 }}>
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax</span><span className="num">{money(totals.tax)}</span></div>
-          <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
+          <div className="t grand"><span>{tierOn ? `Total (${TIER_LABEL[active]})` : "Total"}</span><span className="num">{money(totals.total)}</span></div>
         </div>
         <button className="btn primary block" onClick={save} disabled={busy}>{busy ? "Saving..." : estimate ? "Save estimate" : "Create estimate"}</button>
       </div>

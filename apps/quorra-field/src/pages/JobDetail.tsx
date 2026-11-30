@@ -1,4 +1,5 @@
 import { useState } from "react";
+import HouseView from "../components/HouseView";
 import { supabase } from "../lib/supabase";
 import { errMsg } from "../lib/errors";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -158,6 +159,7 @@ export default function JobDetail() {
           <div className="bold" style={{ fontSize: 18 }}>{customer?.name}</div>
           <div className="small muted copy">{job.address}</div>
         </div>
+        <HouseView address={job.address ?? ""} />
         <div className="grid2">
           <a className="btn" href={`tel:${customer?.phone ?? ""}`}>{Icon.phone} Call</a>
           <a className="btn" href={maps} target="_blank" rel="noopener">{Icon.pin} Navigate</a>

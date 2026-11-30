@@ -34,7 +34,11 @@ handler(async (req) => {
   if (action === "accept") {
     if (est.status === "approved") return json({ ok: true, status: "approved" });
     if (est.status !== "sent") throw new HttpError(409, "This quote is not ready yet");
-    await db.from("estimates").update({ status: "approved" }).eq("id", est.id);
+    // Good / Better / Best: the customer must pick one, and that option becomes the quote.
+    const tiers = Array.isArray(est.tiers) && est.tiers.length === 3 ? est.tiers as { id: string; items: unknown[] }[] : null;
+    const picked = tiers && !est.chosen_tier ? tiers.find((x) => x.id === b.tier) : null;
+    if (tiers && !est.chosen_tier && !picked) throw new HttpError(400, "Please choose an option first.");
+    await db.from("estimates").update(picked ? { status: "approved", items: picked.items, chosen_tier: picked.id } : { status: "approved" }).eq("id", est.id);
     // The lead stays in the pipeline until a time is actually booked; then it becomes a work order.
     const back = typeof b.return_to === "string" && allowedAppUrl(b.return_to, appUrl()) ? b.return_to.split("?")[0] : "";
     const quoteLink = back ? `${back}?t=${encodeURIComponent(t)}&api=${encodeURIComponent(API_BASE)}` : null;
@@ -43,7 +47,7 @@ handler(async (req) => {
     // Every accepted quote shows up in Leads until a time is booked, even if it was never built from a lead.
     if (lead) { if (lead.stage !== "work_order" && lead.stage !== "completed") await db.from("leads").update({ stage: "quote_sent" }).eq("id", lead.id); }
     else await db.from("leads").insert({ owner_id: est.owner_id, name: c2?.name ?? "Customer", phone: c2?.phone ?? "", email: c2?.email ?? "", address: c2?.address ?? "", service: est.title, notes: "", source: "Quote", stage: "quote_sent", value_cents: 0, customer_id: est.customer_id, estimate_id: est.id });
-    await notifyAccount(db, est.owner_id, { title: `Quote accepted: ${est.title}`, body: `${c2?.name ?? "A customer"} accepted the quote. They have not picked a time yet; we will remind them.`, link: `/estimates/${est.id}` });
+    await notifyAccount(db, est.owner_id, { title: `Quote accepted: ${est.title}`, body: `${c2?.name ?? "A customer"} accepted the quote${picked ? ` (${picked.id} option)` : ""}. They have not picked a time yet; we will remind them.`, link: `/estimates/${est.id}` });
     return json({ ok: true, status: "approved" });
   }
 

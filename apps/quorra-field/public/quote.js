@@ -31,12 +31,25 @@
     var h = '<div class="card"><header>' + (logo ? '<img src="' + logo + '" alt="">' : "") +
       '<div><h1>' + esc(b.name) + '</h1><div class="muted">' + esc([b.phone, b.email].filter(Boolean).join(" · ")) + "</div></div></header></div>";
     h += '<div class="card"><div class="muted">Quote #' + esc(d.number) + " for " + esc(d.customer) + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:6px\">" + esc(d.title) + "</h1>";
-    d.items.forEach(function (li) {
-      h += '<div class="li"><div>' + esc(li.description || "Item") + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
-    });
-    h += '<div class="tot muted"><span>Subtotal</span><span>' + esc(money(d.subtotal_cents)) + "</span></div>";
-    h += '<div class="tot muted"><span>Tax (' + esc(d.tax_rate) + '%)</span><span>' + esc(money(d.total_cents - d.subtotal_cents)) + "</span></div>";
-    h += '<div class="tot g"><span>Total</span><span>' + esc(money(d.total_cents)) + "</span></div>";
+    var choosing = d.tiers && d.status === "sent";
+    if (choosing) {
+      var names = { good: "Good", better: "Better", best: "Best" };
+      h += '<div class="muted" style="margin:8px 0">Choose the option you want. Prices include tax.</div>';
+      d.tiers.forEach(function (t) {
+        h += '<div class="opt" data-tier="' + esc(t.id) + '" role="button" tabindex="0" style="border:2px solid #ddd;border-radius:12px;padding:12px;margin:10px 0;cursor:pointer">' +
+          '<div style="display:flex;justify-content:space-between"><b>' + esc(names[t.id] || t.id) + '</b><b>' + esc(money(t.total_cents)) + "</b></div>" +
+          (t.summary ? '<div class="muted">' + esc(t.summary) + "</div>" : "");
+        t.items.forEach(function (li) { h += '<div class="muted" style="margin-top:4px">' + esc(li.description || "Item") + "</div>"; });
+        h += "</div>";
+      });
+    } else {
+      d.items.forEach(function (li) {
+        h += '<div class="li"><div>' + esc(li.description || "Item") + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
+      });
+      h += '<div class="tot muted"><span>Subtotal</span><span>' + esc(money(d.subtotal_cents)) + "</span></div>";
+      h += '<div class="tot muted"><span>Tax (' + esc(d.tax_rate) + '%)</span><span>' + esc(money(d.total_cents - d.subtotal_cents)) + "</span></div>";
+      h += '<div class="tot g"><span>Total</span><span>' + esc(money(d.total_cents)) + "</span></div>";
+    }
     if (d.notes) h += '<p class="muted" style="white-space:pre-wrap;margin-top:12px">' + esc(d.notes) + "</p>";
     h += "</div>";
 
@@ -61,7 +74,7 @@
       h += '<div class="card"><div class="msg">This quote was declined. If you change your mind, please contact us.</div></div>';
     } else if (d.status === "sent") {
       h += '<div class="card actions"><b>Accept this quote</b><div class="muted">Next you will choose a time that works for you.</div>' +
-        '<button class="accept" id="acc">Accept quote</button>' +
+        '<button class="accept" id="acc"' + (choosing ? " disabled" : "") + ">" + (choosing ? "Choose an option above" : "Accept quote") + "</button>" +
         '<details><summary>Decline this quote</summary><label>Reason (optional)<select id="why"><option value="">Select a reason</option><option>Price too high</option><option>Went with someone else</option><option>Not ready yet</option><option>Other</option></select></label><label id="whyo" style="display:none">Tell us more<input id="whyt" type="text" maxlength="150" placeholder="Type your reason"></label><button class="decline" id="dec">Decline quote</button></details>' +
         '<div id="out" role="status"></div></div>';
     } else {
@@ -71,9 +84,19 @@
 
     var out = function (cls, m) { var o = document.getElementById("out"); if (o) { o.className = "msg " + cls; o.textContent = m; } };
     var acc = document.getElementById("acc");
+    var pick = "";
+    document.querySelectorAll(".opt").forEach(function (el) {
+      var choose = function () {
+        pick = el.getAttribute("data-tier");
+        document.querySelectorAll(".opt").forEach(function (o) { o.style.borderColor = o === el ? "#e8590c" : "#ddd"; o.style.background = o === el ? "#fff6f0" : ""; });
+        if (acc) { acc.disabled = false; acc.textContent = "Accept " + el.querySelector("b").textContent + " option"; }
+      };
+      el.onclick = choose;
+      el.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } };
+    });
     if (acc) acc.onclick = function () {
       acc.disabled = true;
-      post({ action: "accept", return_to: location.href.split("?")[0], api: api }).then(function () { return load(); }).catch(function (e) { acc.disabled = false; out("err", e.message); });
+      post({ action: "accept", tier: pick || undefined, return_to: location.href.split("?")[0], api: api }).then(function () { return load(); }).catch(function (e) { acc.disabled = false; out("err", e.message); });
     };
     var icsBtn = document.getElementById("ics");
     if (icsBtn) {

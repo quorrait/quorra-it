@@ -14,7 +14,8 @@ import { openPrintable, renderTemplate } from "../lib/customHtml";
 import { quoteUrl } from "../lib/publicLinks";
 import SendSheet from "../components/SendSheet";
 import PrintHeader from "../components/PrintHeader";
-import type { EstimateStatus } from "../lib/types";
+import type { EstimateStatus, TierId } from "../lib/types";
+import { TIER_IDS, TIER_LABEL, needsChoice, tierTotal, validTiers, withChoice } from "../lib/tiers";
 
 export default function EstimateDetail() {
   const { id } = useParams();
@@ -34,6 +35,8 @@ export default function EstimateDetail() {
 
   const customer = customerById(est.customer_id);
   const totals = invoiceTotals(est);
+  const tiers = validTiers(est.tiers);
+  const waiting = needsChoice(est); // Good / Better / Best with no pick yet
 
   async function setStatus(status: EstimateStatus, msg: string) {
     setBusy(true);
@@ -45,6 +48,19 @@ export default function EstimateDetail() {
       if (lead && stage) await store.saveRow("leads", { ...lead, stage });
       await refresh();
       toast(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approveWith(id: TierId) {
+    setBusy(true);
+    try {
+      await store.saveRow("estimates", { ...withChoice(est!, id), status: "approved" as EstimateStatus });
+      const lead = leads.find((l) => l.estimate_id === est!.id);
+      if (lead) await store.saveRow("leads", { ...lead, stage: "work_order" });
+      await refresh();
+      toast(`Approved: ${TIER_LABEL[id]} option`);
     } finally {
       setBusy(false);
     }
@@ -77,7 +93,7 @@ export default function EstimateDetail() {
   const first = customer?.name.split(" ")[0] ?? "there";
   const subject = `Estimate #${est.number} from ${business.name}`;
   const body = `Hi ${first},\n\nYour estimate for ${est.title} is attached: ${money(totals.total)}, valid until ${fmtDate(est.valid_until)}.${link ? `\n\nView and accept it online: ${link}` : "\n\nReply to approve and we will schedule your service."}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
-  const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: est.items, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: est.notes });
+  const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: est.items, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: waiting && tiers ? `${est.notes ? est.notes + "\n\n" : ""}This page shows the Good option (${money(tierTotal(tiers[0], est.tax_rate))}). Better is ${money(tierTotal(tiers[1], est.tax_rate))} and Best is ${money(tierTotal(tiers[2], est.tax_rate))}.${link ? ` See all options and choose one: ${link}` : ""}` : est.notes });
 
   return (
     <div className="stack">
@@ -92,8 +108,23 @@ export default function EstimateDetail() {
       </div>
 
       <div className="card">
-        <div className="card-title">Scope &amp; pricing</div>
-        {est.items.map((li, i) => (
+        <div className="card-title">Scope &amp; pricing{tiers && est.chosen_tier ? ` · ${TIER_LABEL[est.chosen_tier]} option chosen` : ""}</div>
+        {waiting && tiers && (
+          <div className="stack">
+            <div className="notice">The customer picks one of these options when they accept.</div>
+            {tiers.map((t) => (
+              <div key={t.id} className="card" style={{ margin: 0 }}>
+                <div className="row between"><b>{TIER_LABEL[t.id]}</b><b className="num">{money(tierTotal(t, est.tax_rate))}</b></div>
+                {t.summary && <div className="small muted">{t.summary}</div>}
+                {t.items.map((li, i) => (
+                  <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span></span><span className="num">{money(lineTotal(li))}</span></div>
+                ))}
+              </div>
+            ))}
+            <div className="small muted">Prices include {est.tax_rate}% tax.</div>
+          </div>
+        )}
+        {!waiting && est.items.map((li, i) => (
           <div key={i} className="row between" style={{ padding: "8px 0", borderTop: i ? "1px solid var(--line)" : 0 }}>
             <div className="grow">
               <div className="bold">{li.description || "Item"}</div>
@@ -102,11 +133,11 @@ export default function EstimateDetail() {
             <div className="bold num">{money(lineTotal(li))}</div>
           </div>
         ))}
-        <div className="totals">
+        {!waiting && <div className="totals">
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax ({est.tax_rate}%)</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
-        </div>
+        </div>}
         {est.notes && <p className="small" style={{ marginTop: 12, whiteSpace: "pre-wrap" }}>{est.notes}</p>}
       </div>
 
@@ -121,7 +152,9 @@ export default function EstimateDetail() {
           <>
             <div className="card-title" style={{ margin: 0 }}>Customer's answer</div>
             <div className="row wrap answer-actions">
-              <button className="btn good grow" disabled={busy} onClick={() => setStatus("approved", "Estimate approved")}>{Icon.check} Approved</button>
+              {waiting && tiers
+                ? TIER_IDS.map((id) => <button key={id} className="btn good grow" disabled={busy} onClick={() => void approveWith(id)}>{Icon.check} {TIER_LABEL[id]} · {money(tierTotal(tiers.find((t) => t.id === id)!, est.tax_rate))}</button>)
+                : <button className="btn good grow" disabled={busy} onClick={() => setStatus("approved", "Estimate approved")}>{Icon.check} Approved</button>}
               <button className="btn danger grow" disabled={busy} onClick={() => setStatus("declined", "Marked declined")}>Declined</button>
               <button className="btn grow" onClick={() => setSendOpen(true)}>Resend</button>
             </div>
