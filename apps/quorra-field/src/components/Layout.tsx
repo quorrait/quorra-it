@@ -1,4 +1,5 @@
 import { useHubAdmin } from "../lib/hub";
+import AnnouncementBanner from "./AnnouncementBanner";
 import FreeTimeNotice from "./FreeTimeNotice";
 import Tour from "./Tour";
 import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
@@ -156,6 +157,7 @@ export default function Layout() {
           <NotificationBell />
         </header>
         <main className="main">
+          <AnnouncementBanner />
           {(phase === "grace" || phase === "reviewer") && isIOSNative() && <div className="error-banner">{IOS_ACCOUNT_ATTENTION}</div>}
           {phase === "grace" && !isIOSNative() && <div className="error-banner">Payment failed. You have {graceDaysLeft(subscription?.past_due_since ?? null)} days of full access left, then 30 days to view and export, then the account is deleted. <Link to="/billing">Update billing</Link>.</div>}
           {phase === "reviewer" && !isIOSNative() && <div className="error-banner">You can view and export your data until {reviewerEndsAt(subscription?.past_due_since ?? null).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}. Then the account and its data will be deleted. Pay to restore full access. <Link to="/billing">Update billing</Link>{isManager(me.role) && <> · <Link to="/export">Export</Link></>}.</div>}
