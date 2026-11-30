@@ -20,6 +20,27 @@ import type { ReactNode } from "react";
 
 interface NavItem { to: string; label: string; icon: ReactNode; end?: boolean; f?: Feature; gate?: GatedFeature; manager?: boolean }
 
+/** Top bar only. The side menu keeps the Quorra mark. Blank until the business record loads, so the product logo does not flash first. */
+function AppBarBrand({ loading, name, logo }: { loading: boolean; name: string; logo: string | null | undefined }) {
+  if (loading) return <div className="appbar-brand" aria-hidden="true"><span className="appbar-brand-slot" /></div>;
+  const label = name.trim();
+  const mark = (logo ?? "").trim();
+  if (!label && !mark) {
+    return (
+      <div className="appbar-brand">
+        <img className="logo-mark" src={`${import.meta.env.BASE_URL}logo-mark-v2.png`} alt="" />
+        <span>{APP_NAME}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="appbar-brand">
+      {mark ? <img className="appbar-logo" src={mark} alt={label ? "" : "Business logo"} /> : null}
+      {label ? <span title={label}>{label}</span> : null}
+    </div>
+  );
+}
+
 const LINKS: NavItem[] = [
   { to: "/", label: "Home", icon: Icon.home, end: true },
   { f: "calendar", to: "/calendar", label: "Calendar", icon: Icon.cal },
@@ -131,10 +152,7 @@ export default function Layout() {
 
       <div className="stage">
         <header className="appbar">
-          <div className="appbar-brand">
-            <img className="logo-mark" src={`${import.meta.env.BASE_URL}logo-mark-v2.png`} alt="" />
-            <span>{APP_NAME}</span>
-          </div>
+          <AppBarBrand loading={loading} name={business.name} logo={business.logo} />
           <NotificationBell />
         </header>
         <main className="main">

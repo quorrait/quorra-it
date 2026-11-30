@@ -58,8 +58,10 @@ h1, h2, h3, p { margin: 0; }
   padding: calc(var(--sat) + 6px) max(12px, var(--sar)) 8px max(12px, var(--sal));
   background: #fff; color: var(--ink); border-bottom: 1px solid var(--line);
 }
-.appbar-brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 800; font-size: 17px; letter-spacing: -.01em; }
-.appbar-brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appbar-brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; font-weight: 800; font-size: 17px; letter-spacing: -.01em; }
+.appbar-brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.appbar-brand-slot { width: 36px; height: 36px; flex: none; }
+.appbar-logo { height: 36px; width: auto; max-width: min(148px, 46vw); max-height: 36px; object-fit: contain; flex-shrink: 0; display: block; }
 .main {
   flex: 1; min-height: 0; width: 100%; max-width: 980px; margin: 0 auto;
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; -webkit-overflow-scrolling: touch;
