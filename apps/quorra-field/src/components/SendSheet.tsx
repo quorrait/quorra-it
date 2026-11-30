@@ -6,6 +6,7 @@ import { hasSupabase, supabase } from "../lib/supabase";
 import { invokeEdge } from "../lib/edge";
 import { savePdf } from "../lib/pdf";
 import { sendDoc } from "../lib/sendDoc";
+import { customerDocLink, quoPdfText } from "../lib/quoPdf";
 
 type Mode = "portal" | "plain" | "pdf";
 
@@ -25,6 +26,8 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
   const plain = `${body}${amount ? `\n\nTotal: ${amount}` : ""}`;
   const portalText = `${subject}${amount ? ` (${amount})` : ""}: ${portalLink ?? ""}`.trim();
   const message = mode === "portal" ? portalText : mode === "plain" ? plain : `${subject}. PDF attached.`;
+  const pdfLink = customerDocLink(portalLink);
+  const quoPdfMessage = pdfLink ? quoPdfText({ kind, title: docTitle, amount, link: pdfLink }) : "";
 
   async function sent(what: string) {
     try { if (onConfirm) await onConfirm(); } catch { /* the message already went */ }
@@ -61,11 +64,16 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
     setProblem(null);
     if (!phone) return setProblem("No phone on file for this customer.");
     if (!hasSupabase || !supabase) return toast("Demo mode: nothing is sent.");
+    if (mode === "pdf" && !pdfLink) return setProblem(`This ${noun} does not have a customer link yet, so it cannot be texted from Quo.`);
     setBusy("quo");
     try {
       const data = await invokeEdge<{ text?: { sent?: boolean; reason?: string } }>("send-document", {
-        kind, to: toAddr, phone, link: mode === "portal" ? portalLink : undefined, subject, doc_title: docTitle, amount, valid_until: validUntil,
-        channels: { email: false, text: true }, text_body: message, filename,
+        kind, to: toAddr, phone,
+        link: mode === "pdf" ? pdfLink ?? undefined : mode === "portal" ? portalLink : undefined,
+        subject, doc_title: docTitle, amount, valid_until: validUntil,
+        channels: { email: false, text: true },
+        text_body: mode === "pdf" ? quoPdfMessage : message,
+        filename,
       });
       if (!data.text?.sent) throw new Error(data.text?.reason ?? "Text did not send");
       await sent("Text sent from your Quo number. Marked as sent");
@@ -98,19 +106,20 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
         ) : (
           <>
             <button className="btn" onClick={() => setMode(null)} style={{ alignSelf: "flex-start" }}>Back</button>
-            <div className="small muted">{modes.find((m) => m.id === mode)?.label}: {mode === "pdf" ? "email it, or save it to share." : "copy it, text it, or email it."}</div>
+            <div className="small muted">{modes.find((m) => m.id === mode)?.label}: {mode === "pdf" ? (quoOn ? "email it, text a link from Quo, or send the file from this phone." : "email it, or save it to share.") : "copy it, text it, or email it."}</div>
             {mode !== "pdf" && <div className="small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word", padding: 10, border: "1px solid var(--line, #ddd)", borderRadius: 8 }}>{message}</div>}
+            {mode === "pdf" && quoOn && quoPdfMessage && <div className="small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word", padding: 10, border: "1px solid var(--line, #ddd)", borderRadius: 8 }}>{quoPdfMessage}</div>}
             {mode !== "pdf" && quoOn && <div className="small muted">From Quo sends from {business.quo_phone_number}. From my phone uses this phone's own number.</div>}
             {mode !== "pdf" && !quoOn && business.text_number && <div className="small muted">Texting from {business.text_number}: tap Copy, then paste it into your Quo app. "Text from my phone" uses this phone's own number.</div>}
-            {mode === "pdf" && quoOn && <div className="small muted">A PDF goes out from this phone. Quo sends the words of a text, not the file.</div>}
+            {mode === "pdf" && quoOn && <div className="small muted">From Quo texts a link to this {noun}. Quo cannot attach the PDF. From my phone sends the file from this phone.</div>}
             {problem && <div className="error-banner" style={{ margin: 0 }}>{problem}</div>}
             <div className="grid2 stack-sm">
               <button className="btn" onClick={() => void copy()}>{mode === "pdf" ? "Download" : mode === "portal" ? "Copy link" : "Copy text"}</button>
               {mode === "pdf"
-                ? <button className="btn" onClick={() => void shareOrText()}>Share or text</button>
+                ? <button className="btn" onClick={() => void shareOrText()}>{quoOn ? "From my phone" : "Share or text"}</button>
                 : <a className="btn" href={`sms:${phone ?? ""}?&body=${enc(message)}`} onClick={() => void sent("Messages opened. Marked as sent")}>{quoOn ? "From my phone" : "Text from my phone"}</a>}
             </div>
-            {mode !== "pdf" && quoOn && <button className="btn primary block" disabled={busy !== ""} onClick={() => void textFromQuo()}>{busy === "quo" ? "Sending..." : "From Quo"}</button>}
+            {quoOn && <button className="btn primary block" disabled={busy !== ""} onClick={() => void textFromQuo()}>{busy === "quo" ? "Sending..." : "From Quo"}</button>}
             <button className="btn primary block" disabled={busy !== "" || !toAddr} onClick={() => void email()}>{busy === "email" ? "Sending..." : toAddr ? `Email to ${toAddr}` : "No email on file"}</button>
             {onConfirm && <button className="btn block" style={{ background: "#16a34a", color: "#fff", borderColor: "#16a34a" }} onClick={() => void sent("Marked as sent")}>I sent it another way</button>}
           </>

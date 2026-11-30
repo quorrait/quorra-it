@@ -61,12 +61,13 @@ handler(async (req) => {
     });
   }
   if (wantText) {
+    // Quo API 2026-03-30 accepts text only, so a PDF is sent as the secure document link in text_body.
     const shown = clip(b.text_body, 1600);
     const smsBody = shown || `Hi ${first}, ${bizName} sent your ${noun} for ${title}${amount ? ` (${amount})` : ""}: ${link}`;
     // The person tapped From Quo. Do not fall back to the shared number.
     out.text = await sendSms({ to: phone, body: smsBody, ownerId: owner, route: "quo" });
   }
-  const textProvider = (out.text as { provider?: string } | undefined)?.provider ?? null;
+  const textProvider = wantText ? ((out.text as { provider?: string } | undefined)?.provider ?? "quo") : null;
   const logged = [...(wantEmail ? [{ owner_id: owner, kind: "email", provider: null }] : []), ...(wantText ? [{ owner_id: owner, kind: "text", provider: textProvider }] : [])];
   if (logged.length) await db.from("message_log").insert(logged);
   return json(out);
