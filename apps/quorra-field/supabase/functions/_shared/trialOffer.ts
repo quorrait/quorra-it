@@ -91,3 +91,87 @@ export function prorationForPlanChange(status: string, upgrade: boolean): "none"
   if (upgrade) return "always_invoice";
   return "schedule";
 }
+
+export type LocalSubStatus = "active" | "past_due" | "canceled" | "incomplete";
+
+/** Stripe's status, stored in the form the app understands. A trial is an active plan. Never "none". */
+export function localStatusForStripe(stripeStatus: string): LocalSubStatus {
+  if (stripeStatus === "active" || stripeStatus === "trialing") return "active";
+  if (stripeStatus === "past_due") return "past_due";
+  if (stripeStatus === "canceled" || stripeStatus === "unpaid" || stripeStatus === "incomplete_expired") return "canceled";
+  return "incomplete";
+}
+
+/**
+ * A plan change must not take away a plan the customer already has.
+ * Stripe can send `incomplete` while the new price is being confirmed. That event
+ * keeps the previous active or past_due row. A real cancel still wins.
+ * "none" is only the default for someone who has never subscribed, and is never written here.
+ */
+export function statusAfterBillingEvent(previous: string | null | undefined, stripeStatus: string): LocalSubStatus {
+  const next = localStatusForStripe(stripeStatus);
+  if (next === "incomplete" && (previous === "active" || previous === "past_due")) return previous;
+  return next;
+}
+
+/**
+ * The one trial is used once a subscription exists.
+ * An abandoned first checkout (incomplete, and they were never on a plan) does not use it.
+ * A timestamp that is already stored is kept, so a later upgrade cannot clear it.
+ */
+export function nextTrialUsedAt(input: {
+  previous: string | null | undefined;
+  previousStatus?: string | null;
+  stripeStatus: string;
+  hasSubscriptionId: boolean;
+  now: string;
+}): string | null {
+  if (input.previous) return input.previous;
+  const lived = input.previousStatus === "active" || input.previousStatus === "past_due" || input.previousStatus === "canceled";
+  if (lived) return input.now;
+  if (!input.hasSubscriptionId) return null;
+  if (input.stripeStatus === "incomplete" || input.stripeStatus === "incomplete_expired") return null;
+  return input.now;
+}
+
+export interface PlanChangeSnapshot {
+  status?: string | null;
+  trial_used_at?: string | null;
+  comped?: boolean | null;
+  trialing?: boolean | null;
+}
+
+/**
+ * What to write after a plan change. Complimentary accounts are left alone.
+ * A downgrade that starts next period passes applyPlanNow false, so the current plan name stays.
+ */
+export function subscriptionPatchAfterPlanChange(input: {
+  previous: PlanChangeSnapshot | null;
+  stripeStatus: string;
+  plan: string;
+  trialing: boolean;
+  subscriptionId: string;
+  applyPlanNow: boolean;
+  now: string;
+}): Record<string, unknown> | null {
+  if (input.previous?.comped) return null;
+  const next = localStatusForStripe(input.stripeStatus);
+  const status = statusAfterBillingEvent(input.previous?.status, input.stripeStatus);
+  const keepCurrent = next === "incomplete" && (status === "active" || status === "past_due");
+  const patch: Record<string, unknown> = {
+    status,
+    trialing: keepCurrent ? Boolean(input.previous?.trialing) : input.trialing,
+    stripe_subscription_id: input.subscriptionId,
+    trial_used_at: nextTrialUsedAt({
+      previous: input.previous?.trial_used_at,
+      previousStatus: input.previous?.status,
+      stripeStatus: input.stripeStatus,
+      hasSubscriptionId: true,
+      now: input.now,
+    }),
+    updated_at: input.now,
+  };
+  if (input.applyPlanNow && input.plan) patch.plan = input.plan;
+  if (input.applyPlanNow) patch.cancel_at_period_end = false;
+  return patch;
+}

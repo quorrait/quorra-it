@@ -276,6 +276,8 @@ export interface Subscription {
   comped: boolean;
   past_due_since?: string | null;
   trialing?: boolean; // still in the 14-day free trial
+  trial_used_at?: string | null; // set once a trial or subscription has been used
+  stripe_subscription_id?: string | null;
 }
 
 export interface Invite {

@@ -3,7 +3,7 @@
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { accountOwner, billingOwner, admin, env, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import { activeLogins, downgradeLoginMessage } from "../_shared/plan.ts";
-import { monthlyPromoCoupon, prorationForPlanChange } from "../_shared/trialOffer.ts";
+import { monthlyPromoCoupon, prorationForPlanChange, subscriptionPatchAfterPlanChange } from "../_shared/trialOffer.ts";
 import { replaceTrialPlan } from "../_shared/trialSchedule.ts";
 
 /** Launch coupons that apply to monthly prices only. Annual prices already include 10% off. */
@@ -48,6 +48,35 @@ function discountUpdate(sub: Stripe.Subscription, yearly: boolean): { discounts:
   return { discounts: discounts.length ? discounts : "" };
 }
 
+const PLAN_LABEL: Record<string, string> = { basic: "Basic", essentials: "Essentials", enterprise: "Enterprise" };
+
+/**
+ * Record that this account has used its trial, and keep a live plan live.
+ * Uses update, not upsert, so unspecified columns (including status) are not cleared.
+ */
+async function stampPlanChange(owner: string, email: string | undefined, stripe: Stripe, id: string, planLabel: string | null) {
+  const db = admin();
+  const live = await stripe.subscriptions.retrieve(id);
+  const { data: prev } = await db.from("subscriptions").select("status, trial_used_at, comped, trialing, stripe_customer_id").eq("owner_id", owner).maybeSingle();
+  const patch = subscriptionPatchAfterPlanChange({
+    previous: prev,
+    stripeStatus: live.status,
+    plan: planLabel ?? "",
+    trialing: live.status === "trialing",
+    subscriptionId: live.id,
+    applyPlanNow: Boolean(planLabel),
+    now: new Date().toISOString(),
+  });
+  if (patch) {
+    const { error } = await db.from("subscriptions").update(patch).eq("owner_id", owner);
+    if (error) console.error("subscription stamp", error);
+  }
+  const customer = String(live.customer || prev?.stripe_customer_id || "");
+  if (!customer) return;
+  const { error } = await db.rpc("claim_trial", { p_email: email ?? "", p_card: null, p_customer: customer });
+  if (error) console.error("trial ledger", error);
+}
+
 async function loadSub(stripe: Stripe, id: string): Promise<Stripe.Subscription> {
   try {
     return await stripe.subscriptions.retrieve(id, { expand: ["discounts"] });
@@ -90,7 +119,10 @@ handler(async (req) => {
     const item = cur.items.data[0];
     const yearly = (p: Stripe.Price) => (p.unit_amount ?? 0) * (p.recurring?.interval === "year" ? 1 : 12);
     const next = await stripe.prices.retrieve(priceId);
-    if (next.id === item.price.id) return json({ ok: true, mode: "same" });
+    if (next.id === item.price.id) {
+      try { await stampPlanChange(owner, user.email, stripe, id, null); } catch (e) { console.error("trial stamp", e); }
+      return json({ ok: true, mode: "same" });
+    }
     const toYear = b.interval === "year";
     const change = prorationForPlanChange(cur.status, yearly(next) > yearly(item.price));
     if (change === "none") {
@@ -99,6 +131,7 @@ handler(async (req) => {
       const promo = monthlyPromoCoupon(toYear ? "year" : "month", Deno.env.get("STRIPE_PROMO_COUPON"));
       if (typeof cur.trial_end === "number" && cur.trial_end * 1000 > Date.now()) {
         await replaceTrialPlan(stripe, cur, priceId, toYear ? "year" : "month", promo);
+        try { await stampPlanChange(owner, user.email, stripe, id, PLAN_LABEL[plan] ?? null); } catch (e) { console.error("trial stamp", e); }
         return json({ ok: true, mode: "trial_plan_change", trial_end: cur.trial_end });
       }
       if (cur.schedule) {
@@ -112,6 +145,7 @@ handler(async (req) => {
         cancel_at_period_end: false,
         ...discounts,
       });
+      try { await stampPlanChange(owner, user.email, stripe, id, PLAN_LABEL[plan] ?? null); } catch (e) { console.error("trial stamp", e); }
       return json({ ok: true, mode: "trial_plan_change", trial_end: cur.trial_end ?? null });
     }
     // An earlier scheduled downgrade would block a direct change, so drop it first.
@@ -125,6 +159,7 @@ handler(async (req) => {
         cancel_at_period_end: false,
         ...discountUpdate(cur, toYear),
       });
+      try { await stampPlanChange(owner, user.email, stripe, id, PLAN_LABEL[plan] ?? null); } catch (e) { console.error("trial stamp", e); }
       return json({ ok: true, mode: "upgrade" });
     }
     // Downgrade: no refund, the new plan starts at the next billing date. The current phase keeps its discount; an annual phase does not keep the monthly coupon.
@@ -138,6 +173,7 @@ handler(async (req) => {
         { items: [{ price: priceId, quantity: 1 }], discounts: keptDiscounts(cur as SubWithDiscounts, toYear) },
       ],
     });
+    try { await stampPlanChange(owner, user.email, stripe, id, null); } catch (e) { console.error("trial stamp", e); }
     return json({ ok: true, mode: "downgrade", effective: ph.end_date });
   }
   throw new HttpError(400, "Unknown action");

@@ -276,6 +276,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
         setLoginOff(false);
         const [sub, set, rol, planRes, staffRes, members] = await Promise.all([
+          // Includes trial_used_at and stripe_subscription_id so a used trial is not offered again.
           supabase.from("subscriptions").select("*").maybeSingle(),
           supabase.from("platform_settings").select("require_subscription").maybeSingle(),
           supabase.rpc("my_role"),

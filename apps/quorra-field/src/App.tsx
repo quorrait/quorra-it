@@ -86,14 +86,14 @@ function Locked({ children }: { children: JSX.Element }) {
   return <LockedOwner>{children}</LockedOwner>;
 }
 
-/** Owner of a business with no active plan: every screen except Billing sends them to Billing to start the trial. */
+/** Owner of a business with no active plan: every screen except Billing sends them to Billing. */
 function LockedOwner({ children }: { children: JSX.Element }) {
   const { pathname } = useLocation();
   if (pathname !== "/billing") return <Navigate to="/billing" replace />;
   return children;
 }
 
-/** Someone already signed in opens the "Start free trial" link: say so, and let them sign out to start a new account. */
+/** Someone already signed in opens the public signup link. Do not offer them another free trial. */
 function AlreadySignedIn() {
   const { email, signOut } = useAuth();
   const nav = useNavigate();
@@ -101,9 +101,9 @@ function AlreadySignedIn() {
   return (
     <div className="auth"><div className="auth-card stack">
       <h1>You are already signed in</h1>
-      <p className="muted" style={{ margin: 0 }}>You are signed in as {email}. To start a new free trial with a different account, sign out first.</p>
+      <p className="muted" style={{ margin: 0 }}>You are signed in as {email}. Sign out if you want to use a different account.</p>
       <Link className="btn primary block" to="/">Go to my dashboard</Link>
-      <button className="btn block" onClick={() => { void signOut().then(() => nav("/start", { replace: true })); }}>Sign out and start a new trial</button>
+      <button className="btn block" onClick={() => { void signOut().then(() => nav("/start", { replace: true })); }}>Sign out</button>
     </div></div>
   );
 }
