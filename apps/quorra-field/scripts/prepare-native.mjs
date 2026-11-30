@@ -60,6 +60,14 @@ export function podspecTexts(fieldRoot) {
   return texts;
 }
 
+/** Writes <key><false/> or <true/>, replacing any existing value for that key. */
+export function upsertPlistBool(xml, key, value) {
+  const tag = value ? "<true/>" : "<false/>";
+  const re = new RegExp(`<key>${key}</key>\\s*<(true|false)/>`);
+  if (re.test(xml)) return xml.replace(re, `<key>${key}</key>\n\t${tag}`);
+  return xml.replace("</dict>\n</plist>", `\t<key>${key}</key>\n\t${tag}\n</dict>\n</plist>`);
+}
+
 const POD_HOOK_MARK = "# quorra: raise pod deployment targets";
 
 /** Ruby helper plus the call that runs it, so no pod is left below the floor (Xcode 27 builds iOS 15 and up). */
@@ -354,6 +362,8 @@ if (runIos) {
       }
       // Written into the generated Info.plist. There is no Info.plist in the repo; Capacitor creates the iOS project on the build machine.
       next = upsertPlistString(next, "NSLocationWhenInUseUsageDescription", "Dispatch uses your location to check you in at job sites and to take a card payment with Tap to Pay on iPhone.");
+      // Export compliance: the app only uses Apple's standard HTTPS, which is exempt. This answers Apple's question so TestFlight review does not stop on it.
+      next = upsertPlistBool(next, "ITSAppUsesNonExemptEncryption", false);
       next = upsertPlistString(next, "NFCReaderUsageDescription", "Dispatch uses NFC so a customer can tap a card on this iPhone.");
       const iphoneOrient = `\t<key>UISupportedInterfaceOrientations</key>
 \t<array>

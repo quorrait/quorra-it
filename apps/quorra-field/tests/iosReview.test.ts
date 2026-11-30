@@ -5,7 +5,7 @@ import { iosTapToPayEntitled, tapToPayOffer } from "../src/lib/tapToPay.ts";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEBUG_ENTITLEMENTS, IOS_BUILD_NUMBER, IOS_DEPLOYMENT_FLOOR, IOS_MARKETING_VERSION, RELEASE_ENTITLEMENTS, ensureWorkspaceContents, highestDeploymentTarget, installSharedAppScheme, nativeAppTargetId, patchInfoVersions, patchIosProject, patchPodfile, sharedAppScheme } from "../scripts/prepare-native.mjs";
+import { DEBUG_ENTITLEMENTS, IOS_BUILD_NUMBER, IOS_DEPLOYMENT_FLOOR, IOS_MARKETING_VERSION, RELEASE_ENTITLEMENTS, ensureWorkspaceContents, highestDeploymentTarget, installSharedAppScheme, nativeAppTargetId, patchInfoVersions, patchIosProject, patchPodfile, upsertPlistBool, sharedAppScheme } from "../scripts/prepare-native.mjs";
 
 test("isIOSNative is only the native iOS platform", () => {
   assert.equal(isIOSNative("ios"), true);
@@ -89,6 +89,13 @@ test("the deployment target stays at 15.0 unless a podspec asks for more", () =>
   assert.equal(capacitor.match(/raise_pod_deployment_targets\(installer, '15\.0'\)/g)?.length, 2);
   assert.equal(patchPodfile(capacitor, "15.0"), capacitor);
   assert.match(patchIosProject("IPHONEOS_DEPLOYMENT_TARGET = 13.0;\nIPHONEOS_DEPLOYMENT_TARGET = 13.0;\n", "15.0"), /IPHONEOS_DEPLOYMENT_TARGET = 15\.0;/g);
+});
+
+test("export compliance is answered in Info.plist, once", () => {
+  const xml = "<plist version=\"1.0\">\n<dict>\n\t<key>A</key>\n\t<string>b</string>\n</dict>\n</plist>";
+  const once = upsertPlistBool(xml, "ITSAppUsesNonExemptEncryption", false);
+  assert.match(once, /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
+  assert.equal(upsertPlistBool(once, "ITSAppUsesNonExemptEncryption", false), once);
 });
 
 test("App Store entitlements omit Tap to Pay and Release does not sign with it", () => {
