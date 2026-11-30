@@ -14,6 +14,7 @@ import HouseView from "../components/HouseView";
 import JobForm from "../components/JobForm";
 import type { Lead, LeadStage } from "../lib/types";
 import { stageAfterBuildQuote } from "../lib/leadStage";
+import { needsChoice } from "../lib/tiers";
 
 export const STAGE_LABEL: Record<LeadStage, string> = {
   new: "New", contacted: "Contacted", send_quote: "Send quote", quote_sent: "Quote sent", work_order: "Work order", declined: "Declined", completed: "Completed",
@@ -121,6 +122,11 @@ export default function Leads() {
     }
     if (stage === "quote_sent") {
       const est = estimates.find((e) => e.id === l.estimate_id);
+      if (est && needsChoice(est)) {
+        toast("Choose Good, Better, or Best on the estimate before sending it.");
+        nav(`/estimates/${est.id}`);
+        return;
+      }
       if (est && est.status === "draft") await store.saveRow("estimates", { ...est, status: "sent" });
       return patch(l, { stage });
     }

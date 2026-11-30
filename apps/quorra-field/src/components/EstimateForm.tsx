@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
 import type { Estimate, TierId } from "../lib/types";
-import { TIER_IDS, TIER_LABEL, newTiers, validTiers } from "../lib/tiers";
+import { TIER_IDS, TIER_LABEL, TIER_SUMMARY, suggestTiers, tierLabel, validTiers } from "../lib/tiers";
 import { addDays, fromDateInput, toDateInput } from "../lib/dates";
 import { invoiceTotals, money } from "../lib/money";
 import TemplatePicker from "./TemplatePicker";
@@ -20,7 +20,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   onClose(): void;
   onSaved?(e: Estimate): void;
 }) {
-  const { store, customers, estimates, business, refresh } = useData();
+  const { store, customers, estimates, business, priceItems, refresh } = useData();
   const toast = useToast();
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -32,22 +32,32 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   const [notes, setNotes] = useState(estimate?.notes ?? "");
   const [hours, setHours] = useState(estimate?.duration_min ? String(+(estimate.duration_min / 60).toFixed(4)) : "");
   const [busy, setBusy] = useState(false);
-  // Good / Better / Best: three priced options the customer picks from. Off by default.
+  // Good / Better / Best stays in the office. The tech reviews three prices, then sends one.
   const existing = validTiers(estimate?.tiers);
   const [tierOn, setTierOn] = useState(!!existing);
-  const [active, setActive] = useState<TierId>("good");
+  const [active, setActive] = useState<TierId>("better");
   const [tierRows, setTierRows] = useState<Record<TierId, Row[]>>(() => ({
     good: (existing?.[0].items ?? []).map(toRow), better: (existing?.[1].items ?? []).map(toRow), best: (existing?.[2].items ?? []).map(toRow),
   }));
+  const [tierName, setTierName] = useState<Record<TierId, string>>({
+    good: existing?.[0].name || TIER_LABEL.good, better: existing?.[1].name || TIER_LABEL.better, best: existing?.[2].name || TIER_LABEL.best,
+  });
   const [tierNote, setTierNote] = useState<Record<TierId, string>>({ good: existing?.[0].summary ?? "", better: existing?.[1].summary ?? "", best: existing?.[2].summary ?? "" });
   const canTiers = !estimate || ((estimate.status === "draft" || estimate.status === "sent") && !estimate.chosen_tier);
+  function applySuggestion(base: ReturnType<typeof rowsToItems>) {
+    const t = suggestTiers({
+      items: base.length ? base : [{ description: "", qty: 1, unit_cents: 0 }],
+      priceBook: priceItems,
+      jobText: `${title} ${notes}`,
+    });
+    setTierRows({ good: t[0].items.map(toRow), better: t[1].items.map(toRow), best: t[2].items.map(toRow) });
+    setTierName({ good: tierLabel(t[0]), better: tierLabel(t[1]), best: tierLabel(t[2]) });
+    setTierNote({ good: t[0].summary, better: t[1].summary, best: t[2].summary });
+    setActive("better");
+  }
   function toggleTiers(on: boolean) {
-    if (on) {
-      const base = rowsToItems(rows);
-      const t = newTiers(base.length ? base : [{ description: "", qty: 1, unit_cents: 0 }]);
-      setTierRows({ good: t[0].items.map(toRow), better: t[1].items.map(toRow), best: t[2].items.map(toRow) });
-      setActive("good");
-    } else setRows(tierRows.good.length ? tierRows.good : rows);
+    if (on) applySuggestion(rowsToItems(rows));
+    else setRows(tierRows.better.length ? tierRows.better : tierRows.good.length ? tierRows.good : rows);
     setTierOn(on);
   }
 
@@ -66,9 +76,12 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     try {
       let cid = cust;
       if (cid === "__new__") cid = (await store.saveCustomer({ name: newName.trim(), phone: newPhone.trim(), email: "", address: "", notes: "" })).id;
-      const tiers = tierOn ? TIER_IDS.map((id) => ({ id, summary: tierNote[id].trim(), items: rowsToItems(tierRows[id]) })) : null;
-      // Waiting on a choice, the estimate shows the Good price. Once chosen, items already holds the pick.
-      const saveItems = tiers ? (estimate?.chosen_tier ? estimate.items : tiers[0].items) : items;
+      const tiers = tierOn ? TIER_IDS.map((id) => ({ id, name: tierName[id].trim() || TIER_LABEL[id], summary: tierNote[id].trim(), items: rowsToItems(tierRows[id]) })) : null;
+      // Until the tech sends one option, the estimate list shows the recommended price.
+      // A quote already sent keeps the price the customer has.
+      const recommended = tiers?.find((t) => t.id === "better")?.items ?? tiers?.[0].items;
+      const locked = Boolean(estimate && (estimate.chosen_tier || estimate.status !== "draft"));
+      const saveItems = !tiers || !recommended ? items : locked && estimate ? estimate.items : recommended;
       const saved = await store.saveRow("estimates", {
         // Only touched when options are on or being turned off, so older databases keep working.
         ...(tiers || estimate?.tiers ? { tiers, chosen_tier: estimate?.chosen_tier ?? null } : {}),
@@ -122,16 +135,20 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         {canTiers && (
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" checked={tierOn} onChange={(e) => toggleTiers(e.target.checked)} />
-            <span><b>Offer Good / Better / Best options</b><span className="small muted"> The customer picks one when they accept.</span></span>
+            <span><b>Offer Good / Better / Best options</b><span className="small muted"> Three prices for you to review. You send one, and the customer only sees that one.</span></span>
           </label>
         )}
         {tierOn ? (
           <>
             <div className="chips">
-              {TIER_IDS.map((id) => <button key={id} type="button" className={`chip${active === id ? " on" : ""}`} onClick={() => setActive(id)}>{TIER_LABEL[id]} · {money(invoiceTotals({ items: rowsToItems(tierRows[id]), tax_rate: parseFloat(taxRate) || 0 }).total)}</button>)}
+              {TIER_IDS.map((id) => <button key={id} type="button" className={`chip${active === id ? " on" : ""}`} onClick={() => setActive(id)}>{tierName[id] || TIER_LABEL[id]} · {money(invoiceTotals({ items: rowsToItems(tierRows[id]), tax_rate: parseFloat(taxRate) || 0 }).total)}</button>)}
             </div>
-            <Field label={`${TIER_LABEL[active]} option: short description`}>
-              <input className="input" value={tierNote[active]} onChange={(e) => setTierNote({ ...tierNote, [active]: e.target.value })} placeholder={active === "good" ? "Repair the problem" : active === "better" ? "Repair plus upgraded parts" : "Full replacement with warranty"} />
+            <button type="button" className="btn sm" onClick={() => applySuggestion(rowsToItems(tierRows.better).length ? rowsToItems(tierRows.better) : rowsToItems(rows))}>Suggest options</button>
+            <Field label={`${TIER_LABEL[active]} name`}>
+              <input className="input" value={tierName[active]} onChange={(e) => setTierName({ ...tierName, [active]: e.target.value })} />
+            </Field>
+            <Field label="Short description">
+              <input className="input" value={tierNote[active]} onChange={(e) => setTierNote({ ...tierNote, [active]: e.target.value })} placeholder={TIER_SUMMARY[active]} />
             </Field>
             <LineItemsEditor rows={tierRows[active]} setRows={(r) => setTierRows({ ...tierRows, [active]: r })} />
           </>

@@ -78,10 +78,11 @@ export interface LineItem {
 }
 
 export type TierId = "good" | "better" | "best";
-/** One priced option on a Good / Better / Best estimate. */
+/** One office-only priced option. The customer is sent a single option and never sees the other two. */
 export interface Tier {
   id: TierId;
-  summary: string; // short line under the option name, like "Standard 14 SEER unit"
+  name?: string; // shown to the tech; defaults to Good, Better or Best
+  summary: string; // short line under the option name, like "Get it working"
   items: LineItem[];
 }
 
@@ -129,8 +130,8 @@ export interface Estimate {
   invoice_id: string | null;
   duration_min?: number; // how long the job takes; 0 or empty = business default
   schedule_nudges?: number; // how many times the business nudged an accepted quote to schedule
-  tiers?: Tier[] | null; // Good / Better / Best options; empty means a normal single-price estimate
-  chosen_tier?: TierId | null; // which option was picked; items then holds that option
+  tiers?: Tier[] | null; // office-only Good / Better / Best options; empty means a normal estimate
+  chosen_tier?: TierId | null; // set when the tech sends one option; items then holds that option
   public_token?: string; // lets the customer open and accept the quote from a link (live mode)
 }
 
@@ -160,6 +161,8 @@ export interface PriceItem {
   category: PriceCategory;
   unit_cents: number; // what the customer pays
   cost_cents: number; // what it costs you
+  tier_group?: string | null; // optional family, such as "Water heater"; blank means no group
+  tier_rank?: number | null; // 1 Good, 2 Better, 3 Best; blank means no level
 }
 
 /* ---------------- Operations ---------------- */

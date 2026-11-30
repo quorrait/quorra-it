@@ -15,7 +15,7 @@ import { quoteUrl } from "../lib/publicLinks";
 import SendSheet from "../components/SendSheet";
 import PrintHeader from "../components/PrintHeader";
 import type { EstimateStatus, TierId } from "../lib/types";
-import { TIER_IDS, TIER_LABEL, needsChoice, tierTotal, validTiers, withChoice } from "../lib/tiers";
+import { customerQuote, needsChoice, tierLabel, tierTotal, validTiers, withChoice } from "../lib/tiers";
 
 export default function EstimateDetail() {
   const { id } = useParams();
@@ -27,6 +27,7 @@ export default function EstimateDetail() {
   const [scheduling, setScheduling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
+  const [offer, setOffer] = useState<TierId | null>(null);
   const [invOpen, setInvOpen] = useState(false);
 
   if (loading) return <Spinner />;
@@ -34,9 +35,10 @@ export default function EstimateDetail() {
   if (!est) return <div className="empty">Estimate not found. <Link to="/estimates" style={{ color: "var(--brand)" }}>Back to estimates</Link></div>;
 
   const customer = customerById(est.customer_id);
-  const totals = invoiceTotals(est);
   const tiers = validTiers(est.tiers);
-  const waiting = needsChoice(est); // Good / Better / Best with no pick yet
+  const waiting = needsChoice(est); // office has three options and has not sent one yet
+  const quotedItems = offer && tiers ? (tiers.find((t) => t.id === offer)?.items ?? est.items) : customerQuote(est).items;
+  const totals = invoiceTotals({ items: quotedItems, tax_rate: est.tax_rate });
 
   async function setStatus(status: EstimateStatus, msg: string) {
     setBusy(true);
@@ -53,14 +55,15 @@ export default function EstimateDetail() {
     }
   }
 
-  async function approveWith(id: TierId) {
+  async function markSent(choice: TierId | null) {
     setBusy(true);
     try {
-      await store.saveRow("estimates", { ...withChoice(est!, id), status: "approved" as EstimateStatus });
+      const next = choice ? { ...withChoice(est!, choice), status: "sent" as EstimateStatus } : { ...est!, status: "sent" as EstimateStatus };
+      await store.saveRow("estimates", next);
       const lead = leads.find((l) => l.estimate_id === est!.id);
-      if (lead) await store.saveRow("leads", { ...lead, stage: "work_order" });
+      if (lead) await store.saveRow("leads", { ...lead, stage: "quote_sent" });
       await refresh();
-      toast(`Approved: ${TIER_LABEL[id]} option`);
+      toast("Quote sent");
     } finally {
       setBusy(false);
     }
@@ -93,7 +96,7 @@ export default function EstimateDetail() {
   const first = customer?.name.split(" ")[0] ?? "there";
   const subject = `Estimate #${est.number} from ${business.name}`;
   const body = `Hi ${first},\n\nYour estimate for ${est.title} is attached: ${money(totals.total)}, valid until ${fmtDate(est.valid_until)}.${link ? `\n\nView and accept it online: ${link}` : "\n\nReply to approve and we will schedule your service."}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
-  const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: est.items, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: waiting && tiers ? `${est.notes ? est.notes + "\n\n" : ""}This page shows the Good option (${money(tierTotal(tiers[0], est.tax_rate))}). Better is ${money(tierTotal(tiers[1], est.tax_rate))} and Best is ${money(tierTotal(tiers[2], est.tax_rate))}.${link ? ` See all options and choose one: ${link}` : ""}` : est.notes });
+  const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: quotedItems, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: est.notes });
 
   return (
     <div className="stack">
@@ -108,23 +111,23 @@ export default function EstimateDetail() {
       </div>
 
       <div className="card">
-        <div className="card-title">Scope &amp; pricing{tiers && est.chosen_tier ? ` · ${TIER_LABEL[est.chosen_tier]} option chosen` : ""}</div>
-        {waiting && tiers && (
+        <div className="card-title">Scope &amp; pricing{tiers && est.chosen_tier ? ` · ${tierLabel(tiers.find((t) => t.id === est.chosen_tier) ?? { id: est.chosen_tier })} sent` : ""}</div>
+        {waiting && tiers && est.status === "draft" && (
           <div className="stack">
-            <div className="notice">The customer picks one of these options when they accept.</div>
+            <div className="notice">Review the three prices, then send one. The customer only sees the option you send.</div>
             {tiers.map((t) => (
               <div key={t.id} className="card" style={{ margin: 0 }}>
-                <div className="row between"><b>{TIER_LABEL[t.id]}</b><b className="num">{money(tierTotal(t, est.tax_rate))}</b></div>
+                <div className="row between"><b>{tierLabel(t)}</b><b className="num">{money(tierTotal(t, est.tax_rate))}</b></div>
                 {t.summary && <div className="small muted">{t.summary}</div>}
                 {t.items.map((li, i) => (
                   <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span></span><span className="num">{money(lineTotal(li))}</span></div>
                 ))}
               </div>
             ))}
-            <div className="small muted">Prices include {est.tax_rate}% tax.</div>
+            <div className="small muted">Prices include {est.tax_rate}% tax. The other options are not on the quote, the PDF, or the text.</div>
           </div>
         )}
-        {!waiting && est.items.map((li, i) => (
+        {!(waiting && tiers && est.status === "draft") && quotedItems.map((li, i) => (
           <div key={i} className="row between" style={{ padding: "8px 0", borderTop: i ? "1px solid var(--line)" : 0 }}>
             <div className="grow">
               <div className="bold">{li.description || "Item"}</div>
@@ -133,7 +136,7 @@ export default function EstimateDetail() {
             <div className="bold num">{money(lineTotal(li))}</div>
           </div>
         ))}
-        {!waiting && <div className="totals">
+        {!(waiting && tiers && est.status === "draft") && <div className="totals">
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax ({est.tax_rate}%)</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
@@ -142,7 +145,17 @@ export default function EstimateDetail() {
       </div>
 
       <div className="card stack no-print">
-        {est.status === "draft" && (
+        {est.status === "draft" && waiting && tiers && (
+          <>
+            <div className="notice">Pick the option to send. The customer gets that price only.</div>
+            {tiers.map((t) => (
+              <button key={t.id} className="btn primary block" disabled={busy} onClick={() => { setOffer(t.id); setSendOpen(true); }}>
+                {Icon.send} Send {tierLabel(t)} · {money(tierTotal(t, est.tax_rate))}
+              </button>
+            ))}
+          </>
+        )}
+        {est.status === "draft" && !waiting && (
           <>
             <div className="notice">Send the quote to the customer by email or text with the PDF attached, then mark it as sent.</div>
             <button className="btn primary block" onClick={() => setSendOpen(true)}>{Icon.send} Send quote</button>
@@ -151,10 +164,9 @@ export default function EstimateDetail() {
         {est.status === "sent" && (
           <>
             <div className="card-title" style={{ margin: 0 }}>Customer's answer</div>
+            {waiting && <div className="notice">This quote was saved with three options and none was locked. The customer sees the price above.</div>}
             <div className="row wrap answer-actions">
-              {waiting && tiers
-                ? TIER_IDS.map((id) => <button key={id} className="btn good grow" disabled={busy} onClick={() => void approveWith(id)}>{Icon.check} {TIER_LABEL[id]} · {money(tierTotal(tiers.find((t) => t.id === id)!, est.tax_rate))}</button>)
-                : <button className="btn good grow" disabled={busy} onClick={() => setStatus("approved", "Estimate approved")}>{Icon.check} Approved</button>}
+              <button className="btn good grow" disabled={busy} onClick={() => setStatus("approved", "Estimate approved")}>{Icon.check} Approved</button>
               <button className="btn danger grow" disabled={busy} onClick={() => setStatus("declined", "Marked declined")}>Declined</button>
               <button className="btn grow" onClick={() => setSendOpen(true)}>Resend</button>
             </div>
@@ -184,7 +196,7 @@ export default function EstimateDetail() {
       {invOpen && est && <InvoiceForm estimateId={est.id} customerId={est.customer_id} jobId={est.job_id ?? undefined} onClose={() => setInvOpen(false)} onSaved={(i) => nav(`/invoices/${i.id}`)} />}
       {sendOpen && (
         <SendSheet kind="quote" title="Send quote" filename={`Estimate-${est.number}.pdf`} makePdf={makePdf} portalLink={link || portalPreviewUrl()} docTitle={est.title} amount={money(totals.total)} validUntil={fmtDate(est.valid_until)} to={customer?.email} phone={customer?.phone} subject={subject} body={body}
-          onConfirm={est.status === "draft" ? () => setStatus("sent", "Quote sent") : undefined} onClose={() => setSendOpen(false)} />
+          onConfirm={est.status === "draft" ? () => markSent(offer) : undefined} onClose={() => { setSendOpen(false); setOffer(null); }} />
       )}
       {editing && <EstimateForm estimate={est} onClose={() => setEditing(false)} />}
       {scheduling && (

@@ -15,17 +15,16 @@ handler(async (req) => {
   ]);
   const wantSlots = new URL(req.url).searchParams.get("slots") === "1" && est.status === "approved";
   const sched = wantSlots ? await availableSlots(db, est.owner_id, (biz as { hours?: never } | null)?.hours, job?.id, est.duration_min) : null;
-  const items = est.items as LineItem[];
-  // Good / Better / Best: only offered while the customer still has to choose.
-  const rawTiers = Array.isArray(est.tiers) && est.tiers.length === 3 && !est.chosen_tier ? est.tiers as { id: string; summary?: string; items: LineItem[] }[] : null;
-  const tiers = rawTiers?.map((t) => ({
-    id: t.id, summary: String(t.summary ?? "").slice(0, 200), items: t.items,
-    subtotal_cents: t.items.reduce((s, li) => s + lineCents(Number(li.qty), Number(li.unit_cents)), 0),
-    total_cents: invoiceTotalCents(t.items, est.tax_rate),
-  })) ?? null;
+  const stored = (est.items ?? []) as LineItem[];
+  // Good / Better / Best is for the office. The customer sees one price: the option
+  // the tech sent, or the items already stored on an older quote. The other options are not returned.
+  const chosen = typeof est.chosen_tier === "string" && Array.isArray(est.tiers)
+    ? (est.tiers as { id?: string; items?: LineItem[] }[]).find((row) => row?.id === est.chosen_tier)
+    : null;
+  const items = chosen && Array.isArray(chosen.items) && chosen.items.length ? chosen.items : stored;
   const subtotal = items.reduce((s, li) => s + lineCents(Number(li.qty), Number(li.unit_cents)), 0);
   return json({
-    tiers, chosen_tier: est.chosen_tier ?? null,
+    tiers: null,
     number: est.number, title: est.title, status: est.status, notes: est.notes, valid_until: est.valid_until,
     items, tax_rate: est.tax_rate, subtotal_cents: subtotal, total_cents: invoiceTotalCents(items, est.tax_rate),
     customer: cust?.name ?? "", business: biz ? { name: biz.name, phone: biz.phone, email: biz.email, logo: biz.logo } : { name: "" }, scheduled_for: job?.start_at ?? null, scheduled_end: job?.end_at ?? null,
