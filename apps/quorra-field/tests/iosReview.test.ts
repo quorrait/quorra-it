@@ -81,7 +81,13 @@ test("the deployment target stays at 15.0 unless a podspec asks for more", () =>
   const core = "s.ios.deployment_target = '13.0'\n";
   assert.equal(highestDeploymentTarget([stripe, core]), IOS_DEPLOYMENT_FLOOR);
   assert.equal(highestDeploymentTarget([stripe, "s.ios.deployment_target = '16.0'"]), "16.0");
-  assert.equal(patchPodfile("platform :ios, '13.0'\n", "15.0"), "platform :ios, '15.0'\n");
+  const bare = patchPodfile("platform :ios, '13.0'\n", "15.0");
+  assert.match(bare, /^platform :ios, '15\.0'\n/);
+  assert.match(bare, /post_install do \|installer\|\n  raise_pod_deployment_targets\(installer, '15\.0'\)\nend/);
+  assert.equal(patchPodfile(bare, "15.0"), bare);
+  const capacitor = patchPodfile("platform :ios, '13.0'\npost_install do |installer|\n  assertDeploymentTarget(installer)\nend\n", "15.0");
+  assert.equal(capacitor.match(/raise_pod_deployment_targets\(installer, '15\.0'\)/g)?.length, 2);
+  assert.equal(patchPodfile(capacitor, "15.0"), capacitor);
   assert.match(patchIosProject("IPHONEOS_DEPLOYMENT_TARGET = 13.0;\nIPHONEOS_DEPLOYMENT_TARGET = 13.0;\n", "15.0"), /IPHONEOS_DEPLOYMENT_TARGET = 15\.0;/g);
 });
 

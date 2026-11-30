@@ -60,11 +60,37 @@ export function podspecTexts(fieldRoot) {
   return texts;
 }
 
+const POD_HOOK_MARK = "# quorra: raise pod deployment targets";
+
+/** Ruby helper plus the call that runs it, so no pod is left below the floor (Xcode 27 builds iOS 15 and up). */
+function podHelper(deploymentTarget) {
+  return `${POD_HOOK_MARK}
+def raise_pod_deployment_targets(installer, floor)
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      if current.nil? || Gem::Version.new(current.to_s) < Gem::Version.new(floor)
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = floor
+      end
+    end
+  end
+end
+`;
+}
+
 export function patchPodfile(text, deploymentTarget = IOS_DEPLOYMENT_FLOOR) {
-  if (/platform :ios, '[0-9.]+'/.test(text)) {
-    return text.replace(/platform :ios, '[0-9.]+'/g, `platform :ios, '${deploymentTarget}'`);
+  let next = /platform :ios, '[0-9.]+'/.test(text)
+    ? text.replace(/platform :ios, '[0-9.]+'/g, `platform :ios, '${deploymentTarget}'`)
+    : `platform :ios, '${deploymentTarget}'\n${text}`;
+  if (next.includes(POD_HOOK_MARK)) return next;
+  const call = `  raise_pod_deployment_targets(installer, '${deploymentTarget}')`;
+  if (/post_install do \|installer\|/.test(next)) {
+    // Run first, and again after Capacitor's own check, so nothing can lower a pod afterwards.
+    next = next.replace(/post_install do \|installer\|\n/, (m) => `${m}${call}\n`);
+    next = next.replace(/(\n[ \t]*assertDeploymentTarget\(installer\)[^\n]*)/, `$1\n${call}`);
+    return podHelper(deploymentTarget) + next;
   }
-  return `platform :ios, '${deploymentTarget}'\n${text}`;
+  return `${next.replace(/\n*$/, "\n")}\n${podHelper(deploymentTarget)}\npost_install do |installer|\n${call}\nend\n`;
 }
 
 /**
