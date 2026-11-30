@@ -18,7 +18,9 @@ handler(async (req) => {
   const db = admin();
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
-  const { data: rows } = await db.from("subscriptions").select("owner_id,status,comped,past_due_since").eq("status", "past_due");
+  // Time-limited comps end here. The business then sees the normal plan screen.
+  await db.from("subscriptions").update({ comped: false }).eq("comped", true).not("comped_until", "is", null).lt("comped_until", new Date(now).toISOString());
+  const { data: rows } = await db.from("subscriptions").select("owner_id,status,comped,past_due_since,offboarded_at").eq("status", "past_due");
   let mailed = 0, deleted = 0;
   for (const row of rows ?? []) {
     if (row.comped || !row.past_due_since) continue;
@@ -37,7 +39,7 @@ handler(async (req) => {
       const due = [reviewerDay >= 1 ? "reviewer-1" : "", reviewerDay >= 15 ? "reviewer-15" : "", reviewerDay >= 27 ? "reviewer-27" : ""].filter(Boolean);
       for (const kind of due) {
         const soon = kind === "reviewer-27" ? ` This is a few days before deletion on ${ends}.` : "";
-        if (await sendNotice(db, owner, kind, today, who.email, "View and export your Quorra Dispatch data", `Your payment is still unpaid, so the account is view and export only until ${ends}. Then the account and its data will be deleted.${soon}\n\nPay to restore full access: ${billing}`, false)) mailed++;
+        if (await sendNotice(db, owner, kind, today, who.email, "View and export your Quorra Dispatch data", row.offboarded_at ? `Your Quorra Dispatch account has been closed. You can view and export your data until ${ends}. Then the account and its data will be deleted.${soon}\n\nQuestions? Reply to this email.` : `Your payment is still unpaid, so the account is view and export only until ${ends}. Then the account and its data will be deleted.${soon}\n\nPay to restore full access: ${billing}`, false)) mailed++;
       }
     } else if (await removeAccount(db, owner)) {
       deleted++;

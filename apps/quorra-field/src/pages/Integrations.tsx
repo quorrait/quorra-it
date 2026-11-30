@@ -13,7 +13,7 @@ import { tapToPayOffer } from "../lib/tapToPay";
 interface Item { id: string; name: string; what: string; color: string; mark: string; live: boolean; slug?: string; cat: string }
 
 /** Set to true to show integrations that are not connected yet. */
-const SHOW_COMING_SOON = false;
+const SHOW_COMING_SOON = true;
 
 const ITEMS: Item[] = [
   { id: "stripe", name: "Stripe", what: "Take card and Apple Pay payments. Money goes straight to your bank.", color: "#635bff", mark: "S", live: true, slug: "stripe", cat: "Payments" },

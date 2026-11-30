@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearchLog } from "../lib/activity";
 import { Sheet } from "./ui";
 import { useData } from "../lib/app";
 import type { LineItem, PriceCategory } from "../lib/types";
@@ -24,6 +25,7 @@ const CATS: (PriceCategory | "All")[] = ["All", "Service", "Labor", "Material", 
 export function PricePicker({ onPick, onClose, useCost }: { onPick(row: Row): void; onClose(): void; useCost?: boolean }) {
   const { priceItems } = useData();
   const [q, setQ] = useState("");
+  useSearchLog(q);
   const [cat, setCat] = useState<PriceCategory | "All">("All");
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();

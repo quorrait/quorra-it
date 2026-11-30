@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchLog } from "../lib/activity";
 import { useData } from "../lib/app";
 import { money } from "../lib/money";
 import { Field, Icon, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
@@ -40,6 +41,7 @@ function ItemForm({ item, onClose }: { item?: PriceItem; onClose(): void }) {
 export default function PriceBook() {
   const { loading, priceItems } = useData();
   const [q, setQ] = useState("");
+  useSearchLog(q);
   const [cat, setCat] = useState<"all" | PriceCategory>("all");
   const [edit, setEdit] = useState<PriceItem | "new" | null>(null);
   if (loading) return <Spinner />;

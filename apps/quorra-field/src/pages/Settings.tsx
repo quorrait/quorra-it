@@ -23,6 +23,8 @@ import DeleteCompanySheet from "../components/DeleteCompanySheet";
 import UpgradePrompt from "../components/UpgradePrompt";
 import { SaveAllProvider, useRegisterSave } from "../lib/saveAll";
 
+import ActivityLog from "../components/ActivityLog";
+
 export function More() {
   const { email, signOut } = useAuth();
   const { can, allows, me, viewAs, team, store, roleReady } = useData();
@@ -47,7 +49,7 @@ export function More() {
           {can("settings") && <Link to="/settings" className="list-item">{Icon.gear}<div className="grow title">Settings</div>›</Link>}
           {can("settings") && <Link to="/integrations" className="list-item">{Icon.plug}<div className="grow title">Integrations</div>›</Link>}
           {can("billing") && <Link to="/billing" className="list-item">{Icon.card}<div className="grow title">Billing</div>›</Link>}
-          <Link to="/support" className="list-item">{Icon.send}<div className="grow title">Support</div>›</Link>
+          <Link to="/support" className="list-item">{Icon.headset}<div className="grow title">Support</div>›</Link>
           {hubAdmin && <Link to="/hub" className="list-item">{Icon.gear}<div className="grow title">Hub</div>›</Link>}
         </div>
       </div>
@@ -78,7 +80,7 @@ function SettingsInner() {
   const [f, setF] = useState({ name: "", phone: "", email: "", tax_rate: "0", text_number: "", state: "", address: "", review_url: "", yelp_url: "" });
   const [busy, setBusy] = useState<string | null>(null);
   const [demoForm, setDemoForm] = useState(false);
-  type SettingsTab = "business" | "documents" | "emails" | "schedule" | "access" | "account";
+  type SettingsTab = "business" | "documents" | "emails" | "schedule" | "access" | "log" | "account";
   const [tab, setTab] = useState<SettingsTab>((takeTourTab() as SettingsTab | null) ?? "business");
   useEffect(() => {
     const on = (e: Event) => { const t = (e as CustomEvent<string | null>).detail; if (t) setTab(t as SettingsTab); };
@@ -141,7 +143,7 @@ function SettingsInner() {
     <div className="stack">
       <h1 className="page-title">Settings</h1>
       <div className="chips" style={{ flexWrap: "wrap" }}>
-        {([["business", "Business"], ["documents", "Documents"], ["emails", "Emails"], ["schedule", "Schedule and alerts"], ...(hasSupabase && me.isOwner ? [["access", "Access"]] : []), ["account", "Account"]] as [typeof tab, string][]).map(([k, l]) => (
+        {([["business", "Business"], ["documents", "Documents"], ["emails", "Emails"], ["schedule", "Schedule and alerts"], ...(hasSupabase && me.isOwner ? [["access", "Access"], ["log", "Log"]] : []), ["account", "Account"]] as [typeof tab, string][]).map(([k, l]) => (
           <button key={k} className={`chip${tab === k ? " on" : ""}`} style={{ minHeight: 40 }} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
@@ -187,6 +189,7 @@ function SettingsInner() {
       {tab === "documents" && <>{allows("custom_layout") ? <InvoiceLayoutCard /> : <UpgradePrompt feature="custom_layout" title="Invoice layout" />}<InvoiceNumberCard />{allows("purchase_orders") ? <VendorsCard /> : <UpgradePrompt feature="purchase_orders" title="Vendors" />}{allows("custom_layout") ? <LeadFormCard /> : <UpgradePrompt feature="custom_layout" title="Lead form design" />}</>}
 
       {tab === "access" && hasSupabase && me.isOwner && <RoleAccessCard />}
+      {tab === "log" && hasSupabase && me.isOwner && <ActivityLog />}
 
       {tab === "account" && <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>Account</div>

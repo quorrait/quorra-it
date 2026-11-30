@@ -1,5 +1,8 @@
+import { useSearchLog } from "../lib/activity";
+
 /** Plain search field used above lists. */
 export default function SearchBox({ value, onChange, placeholder }: { value: string; onChange(v: string): void; placeholder: string }) {
+  useSearchLog(value);
   return (
     <div style={{ position: "relative", marginBottom: 12 }}>
       <input className="input" type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} style={{ paddingLeft: 14, minHeight: 46 }} />

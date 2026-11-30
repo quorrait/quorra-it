@@ -19,6 +19,7 @@ export const Icon = {
   pin: <svg viewBox="0 0 24 24" {...P}><path d="M12 21s7-6.2 7-11.5a7 7 0 10-14 0C5 14.800 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>,
   check: <svg viewBox="0 0 24 24" {...P}><path d="M5 12.5l4.5 4.5L19 7.500" /></svg>,
   plug: <svg viewBox="0 0 24 24" {...P}><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" /></svg>,
+  headset: <svg viewBox="0 0 24 24" {...P}><path d="M4 14v-2a8 8 0 0116 0v2" /><rect x="3" y="14" width="4" height="6" rx="2" /><rect x="17" y="14" width="4" height="6" rx="2" /><path d="M19 20a4 4 0 01-4 3h-2" /></svg>,
   send: <svg viewBox="0 0 24 24" {...P}><path d="M21 3L10 14M21 3l-7 18-4-7-7-4z" /></svg>,
   lock: <svg viewBox="0 0 24 24" {...P}><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></svg>,
 };

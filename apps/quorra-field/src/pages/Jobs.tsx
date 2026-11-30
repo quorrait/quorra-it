@@ -1,4 +1,5 @@
 import WorkTabs from "../components/WorkTabs";
+import { useSearchLog } from "../lib/activity";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useData } from "../lib/app";
@@ -14,6 +15,7 @@ export default function Jobs() {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<Filter>("upcoming");
   const [q, setQ] = useState("");
+  useSearchLog(q);
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {

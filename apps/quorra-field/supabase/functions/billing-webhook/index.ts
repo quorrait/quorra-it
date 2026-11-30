@@ -31,7 +31,8 @@ async function save(sub: Stripe.Subscription, promoFix?: PromoFix | null) {
   }
   if (!ownerId) return;
   const item = sub.items.data[0];
-  const { data: prev } = await db.from("subscriptions").select("status, past_due_since, trial_used_at, trialing, comped").eq("owner_id", ownerId).maybeSingle();
+  const { data: prev } = await db.from("subscriptions").select("status, past_due_since, trial_used_at, trialing, comped, offboarded_at").eq("owner_id", ownerId).maybeSingle();
+  if (prev?.offboarded_at) return; // Offboarding: Stripe events must not restore access.
   const status = statusAfterBillingEvent(prev?.status, sub.status);
   const pastDueSince = status === "past_due"
     ? (prev?.status === "past_due" && prev.past_due_since ? prev.past_due_since : new Date().toISOString())
