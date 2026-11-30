@@ -8,6 +8,7 @@ import type { Customer } from "../lib/types";
 import { balanceDue, money } from "../lib/money";
 import JobForm from "../components/JobForm";
 import { portalPreviewUrl, portalUrl } from "../lib/publicLinks";
+import { CustomerText } from "../components/CustomerText";
 
 function CustomerForm({ customer, onClose }: { customer?: Customer; onClose(): void }) {
   const { store, refresh } = useData();
@@ -154,7 +155,7 @@ export default function Customers() {
                 <div className="small muted">A private page where {open.name.split(" ")[0]} can see quotes, accept them, view invoices and pay by card.</div>
                 <div className="row wrap">
                   <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(portalUrl(open.portal_token)); toast("Portal link copied"); } catch { toast("Copy failed"); } }}>Copy link</button>
-                  <a className="btn" href={`sms:${open.phone}?&body=${encodeURIComponent(`Here is your private page for quotes, invoices and payments: ${portalUrl(open.portal_token)}`)}`}>Text link</a>
+                  <CustomerText phone={open.phone} body={`Here is your private page for quotes, invoices and payments: ${portalUrl(open.portal_token)}`}>Text link</CustomerText>
                   <a className="btn" href={`mailto:${open.email}?subject=${encodeURIComponent("Your quotes and invoices")}&body=${encodeURIComponent(`Here is your private page for quotes, invoices and payments: ${portalUrl(open.portal_token)}`)}`}>Email link</a>
                 </div>
               </div>

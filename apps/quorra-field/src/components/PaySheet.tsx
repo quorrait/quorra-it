@@ -9,6 +9,7 @@ import { money } from "../lib/money";
 import { iosSupportsTapToPay, iosVersionFromUserAgent, tapToPayBlocker, tapToPayMessage, tapToPayOffer } from "../lib/tapToPay";
 import { collectTapToPay } from "../lib/terminalPay";
 import { TapToPayOnboarding, tapToPayReviewed } from "./TapToPayOnboarding";
+import { CustomerText } from "./CustomerText";
 
 /** Card payment: hosted checkout link + QR the customer can scan with their own phone. */
 export function CardPaySheet({ invoice, customer, balance, onClose }: { invoice: Invoice; customer?: Customer; balance: number; onClose(): void }) {
@@ -47,7 +48,7 @@ export function CardPaySheet({ invoice, customer, balance, onClose }: { invoice:
     }
   }
 
-  const smsBody = encodeURIComponent(`Hi ${customer?.name.split(" ")[0] ?? "there"}, here's your secure payment link for invoice #${invoice.number} (${money(balance)}): ${link?.url ?? ""}`);
+  const smsBody = `Hi ${customer?.name.split(" ")[0] ?? "there"}, here's your secure payment link for invoice #${invoice.number} (${money(balance)}): ${link?.url ?? ""}`;
 
   return (
     <Sheet title={`Pay ${money(balance)} by card`} onClose={onClose}>
@@ -76,7 +77,7 @@ export function CardPaySheet({ invoice, customer, balance, onClose }: { invoice:
             )}
 
             <div className="grid2">
-              <a className="btn" href={`sms:${customer?.phone ?? ""}?&body=${smsBody}`}>{Icon.send} Text link</a>
+              <CustomerText phone={customer?.phone ?? ""} body={smsBody}>{Icon.send} Text link</CustomerText>
               <button className="btn" onClick={async () => { await navigator.clipboard?.writeText(link.url); toast("Link copied"); }}>Copy link</button>
             </div>
           </>

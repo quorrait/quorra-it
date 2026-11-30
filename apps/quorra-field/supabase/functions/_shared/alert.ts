@@ -11,5 +11,6 @@ export async function notifyAccount(db: SupabaseClient, ownerId: string, o: { ti
   const { data: biz } = await db.from("business").select("email,phone,notify_email,notify_phone").eq("owner_id", ownerId).maybeSingle();
   const to = (biz?.notify_email as string) || (biz?.email as string) || "";
   if (to) await sendEmail({ to, subject: o.title, text: o.body });
-  if (biz?.notify_phone) await sendSms({ to: biz.notify_phone as string, body: `${o.title}. ${o.body}`.slice(0, 300) });
+  // These alerts are from Quorra to the business, so they stay on the shared number.
+  if (biz?.notify_phone) await sendSms({ to: biz.notify_phone as string, body: `${o.title}. ${o.body}`.slice(0, 300), route: "twilio" });
 }

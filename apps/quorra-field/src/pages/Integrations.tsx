@@ -2,13 +2,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { qboPending } from "../lib/qboSync";
 import { useData } from "../lib/app";
-import { Field, Icon, Sheet, useToast } from "../components/ui";
+import { Field, Icon, PasswordInput, Sheet, useToast } from "../components/ui";
 import { hasSupabase, supabase } from "../lib/supabase";
 import CalendarSync from "../components/CalendarSync";
 import { errMsg } from "../lib/errors";
 import UpgradePrompt from "../components/UpgradePrompt";
 import { TapToPayOnboarding } from "../components/TapToPayOnboarding";
 import { tapToPayOffer } from "../lib/tapToPay";
+import { isManager } from "../lib/access";
+import { invokeEdge } from "../lib/edge";
 
 interface Item { id: string; name: string; what: string; color: string; mark: string; live: boolean; slug?: string; cat: string }
 
@@ -27,12 +29,12 @@ const ITEMS: Item[] = [
   { id: "adp", name: "ADP", what: "Payroll sync for timesheets and overtime.", color: "#d0271d", mark: "ADP", live: false, slug: "adp", cat: "Payroll" },
   { id: "mailchimp", name: "Mailchimp", what: "Add customers to email campaigns.", color: "#ffe01b", mark: "M", live: false, slug: "mailchimp", cat: "Marketing" },
   { id: "sheets", name: "Google Sheets", what: "Export customers, jobs and invoices automatically.", color: "#0f9d58", mark: "Sh", live: false, slug: "googlesheets", cat: "Reporting" },
-  { id: "quo", name: "Quo", what: "Text customers from your Quo business number.", color: "#111827", mark: "Q", live: false, cat: "Texting" },
+  { id: "quo", name: "Quo", what: "Text customers from your Quo business number.", color: "#111827", mark: "Q", live: true, cat: "Texting" },
 ];
 
 /** Every app Quorra Dispatch connects to, as a grid. Tap a card to connect it. */
 export default function Integrations() {
-  const { business, invoices, payments, store, refresh, allows } = useData();
+  const { business, invoices, payments, store, refresh, allows, me } = useData();
   const toast = useToast();
   const [open, setOpen] = useState<Item | null>(null);
   const [ask, setAsk] = useState(false);
@@ -43,7 +45,7 @@ export default function Integrations() {
     setBusy(key);
     try { await fn(); await refresh(); if (done) toast(done); } catch (e) { toast(errMsg(e, "Something went wrong. Please try again.")); } finally { setBusy(null); }
   }
-  const connected = (id: string) => (id === "stripe" ? business.stripe_connected : id === "qbo" ? business.qbo_connected : false);
+  const connected = (id: string) => (id === "stripe" ? business.stripe_connected : id === "qbo" ? business.qbo_connected : id === "quo" ? Boolean(business.quo_connected) : false);
 
   let body: ReactNode = null;
   if (open?.id === "stripe") body = (
@@ -83,6 +85,7 @@ export default function Integrations() {
     </div>
   );
   if (open?.id === "cal") body = <CalendarSync />;
+  if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];
   const card = (i: Item) => (
@@ -108,6 +111,81 @@ export default function Integrations() {
       {open && body && <Sheet title={open.name} onClose={() => setOpen(null)}>{body}</Sheet>}
       {tap && tapToPayOffer() === "ready" && <Sheet title="Tap to Pay on iPhone" onClose={() => setTap(false)}><TapToPayOnboarding stripeConnected={Boolean(business.stripe_connected)} address={business.address} canTakePayment={false} onStart={() => setTap(false)} /></Sheet>}
       {ask && <RequestSheet onClose={() => setAsk(false)} />}
+    </div>
+  );
+}
+
+interface QuoNumber { id: string; name: string; phoneNumber: string; formattedNumber: string | null }
+interface QuoStatus { connected: boolean; phoneNumber: string | null; phoneNumberId: string | null; numbers?: QuoNumber[] }
+
+/** Paste a Quo API key, pick one of that account's numbers, or disconnect. Available on every plan. */
+function QuoPanel({ manager }: { manager: boolean }) {
+  const { refresh } = useData();
+  const toast = useToast();
+  const [key, setKey] = useState("");
+  const [status, setStatus] = useState<QuoStatus | null>(null);
+  const [numbers, setNumbers] = useState<QuoNumber[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function call(action: string, extra?: object) {
+    return invokeEdge<QuoStatus>("quo-connect", { action, ...extra });
+  }
+  useEffect(() => {
+    if (!hasSupabase || !supabase) { setStatus({ connected: false, phoneNumber: null, phoneNumberId: null }); return; }
+    void call("status").then(setStatus).catch((e) => setProblem(errMsg(e, "Could not check Quo.")));
+  }, []);
+
+  async function run(id: string, fn: () => Promise<void>) {
+    setBusy(id); setProblem(null);
+    try { await fn(); await refresh(); } catch (e) { setProblem(errMsg(e, "Something went wrong. Please try again.")); } finally { setBusy(null); }
+  }
+
+  if (!hasSupabase || !supabase) return <p className="small muted">Quo connects on a live account. This sample does not send texts.</p>;
+  if (!manager) return <p className="small muted">Only an owner or manager can connect Quo.{status?.connected && status.phoneNumber ? ` Texts can go out from ${status.phoneNumber}.` : ""}</p>;
+
+  return (
+    <div className="stack">
+      <p className="small muted">Texts you start ask whether to use this phone or your Quo number. Reminders, booking confirmations, nudges and reschedule texts use the Quo number on their own. Quo is included on every plan.</p>
+      {problem && <div className="error-banner" style={{ margin: 0 }}>{problem}</div>}
+      {status?.connected && status.phoneNumber && !numbers && (
+        <div className="stack">
+          <div className="badge good" style={{ alignSelf: "flex-start" }}>Connected</div>
+          <div>Sending from <b>{status.phoneNumber}</b></div>
+          <button className="btn" disabled={busy === "numbers"} onClick={() => void run("numbers", async () => { const r = await call("numbers"); setNumbers(r.numbers ?? []); })}>{busy === "numbers" ? "Loading…" : "Use a different number"}</button>
+          <button className="btn danger" disabled={busy === "off"} onClick={() => void run("off", async () => { await call("disconnect"); setStatus({ connected: false, phoneNumber: null, phoneNumberId: null }); setKey(""); toast("Quo disconnected"); })}>Disconnect</button>
+        </div>
+      )}
+      {numbers && (
+        <div className="stack">
+          <div className="bold">Which Quo number should texts come from?</div>
+          {numbers.length === 0 && <p className="small muted">That Quo account has no phone numbers.</p>}
+          {numbers.map((n) => (
+            <button key={n.id} className="send-pick" style={{ textAlign: "left" }} disabled={busy === n.id} onClick={() => void run(n.id, async () => {
+              const r = await call("select", { phoneNumberId: n.id });
+              setStatus({ connected: true, phoneNumber: r.phoneNumber, phoneNumberId: r.phoneNumberId });
+              setNumbers(null); setKey("");
+              toast("Quo number saved");
+            })}>
+              <span><b>{n.formattedNumber || n.phoneNumber}</b>{n.name ? <><br /><span className="small muted">{n.name}</span></> : null}</span>
+            </button>
+          ))}
+          <button className="btn" onClick={() => setNumbers(null)}>Back</button>
+        </div>
+      )}
+      {!status?.connected && !numbers && (
+        <div className="stack">
+          <Field label="Quo API key">
+            <PasswordInput data-nodirty value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste the key from Quo" autoComplete="off" />
+          </Field>
+          <p className="small muted" style={{ margin: 0 }}>In Quo, open Settings, then API, and create a key. It is saved encrypted and is not shown again.</p>
+          <button className="btn dark" disabled={busy === "connect" || !key.trim()} onClick={() => void run("connect", async () => {
+            const r = await call("connect", { apiKey: key.trim() });
+            setNumbers(r.numbers ?? []);
+            setKey("");
+          })}>{busy === "connect" ? "Checking…" : "Connect"}</button>
+        </div>
+      )}
     </div>
   );
 }

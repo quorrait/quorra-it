@@ -28,7 +28,9 @@ export interface Business {
   lead_form?: LeadFormSettings; // website request form wording and fields
   email_templates?: Record<string, unknown> | null; // wording per email, plus _style (look and colors)
   role_access?: Partial<Record<string, string[]>> | null; // owner-set screen access per role
-  text_number?: string; // business number used for texting customers
+  text_number?: string; // business number shown to customers; not the number texts are sent from
+  quo_connected?: boolean; // Quo number is connected; set from quo_public_status(), not a business column
+  quo_phone_number?: string; // that Quo number, E.164
   vendors?: Vendor[]; // preset vendors for purchase orders
   pay_period?: PayPeriod; // how timesheets are grouped
   reminders?: { customer_hours?: number; team_hours?: number }; // hours before a visit; 0 = off

@@ -37,3 +37,9 @@ verify_jwt = true
 # Signed-in staff. The Google key stays on the server.
 [functions.house-view]
 verify_jwt = true
+
+# Quo texting. The phone is signed in. quo-connect is owner/manager only; send-customer-text is any teammate.
+[functions.quo-connect]
+verify_jwt = true
+[functions.send-customer-text]
+verify_jwt = true

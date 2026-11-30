@@ -60,8 +60,14 @@ handler(async (req) => {
       }),
     });
   }
-  if (wantText) out.text = await sendSms({ to: phone, body: `Hi ${first}, ${bizName} sent your ${noun} for ${title}${amount ? ` (${amount})` : ""}: ${link}` });
-  const logged = [...(wantEmail ? ["email"] : []), ...(wantText ? ["text"] : [])].map((kind) => ({ owner_id: owner, kind }));
+  if (wantText) {
+    const shown = clip(b.text_body, 1600);
+    const smsBody = shown || `Hi ${first}, ${bizName} sent your ${noun} for ${title}${amount ? ` (${amount})` : ""}: ${link}`;
+    // The person tapped From Quo. Do not fall back to the shared number.
+    out.text = await sendSms({ to: phone, body: smsBody, ownerId: owner, route: "quo" });
+  }
+  const textProvider = (out.text as { provider?: string } | undefined)?.provider ?? null;
+  const logged = [...(wantEmail ? [{ owner_id: owner, kind: "email", provider: null }] : []), ...(wantText ? [{ owner_id: owner, kind: "text", provider: textProvider }] : [])];
   if (logged.length) await db.from("message_log").insert(logged);
   return json(out);
 });

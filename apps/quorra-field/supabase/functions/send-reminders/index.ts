@@ -44,7 +44,7 @@ handler(async (req) => {
     if (dueCust) {
       const first = (cust?.name ?? "").split(" ")[0] || "there";
       const msg = `Reminder: ${biz?.name ?? "We"} will be at ${j.address || "your address"} for ${j.title} on ${when}.${biz?.phone ? ` Questions? Call ${biz.phone}.` : ""}`;
-      if (cust?.phone) await sendSms({ to: cust.phone, body: `Hi ${first}. ${msg}` });
+      if (cust?.phone) await sendSms({ to: cust.phone, body: `Hi ${first}. ${msg}`, ownerId: j.owner_id, route: "auto" });
       if (cust?.email) {
         const t = getTpl(biz?.email_templates, "reminder");
         const [dateStr, ...timeParts] = when.split(" at ");
@@ -59,7 +59,7 @@ handler(async (req) => {
       const { data: tech } = j.assigned_to ? await db.from("team_members").select("email,phone").eq("owner_id", j.owner_id).eq("name", j.assigned_to).maybeSingle() : { data: null };
       const mail = new Set([biz?.notify_email || biz?.email, tech?.email].filter(Boolean) as string[]);
       for (const to of mail) await sendEmail({ to, subject: `Coming up: ${j.title} for ${cust?.name ?? "customer"}`, text: body });
-      for (const to of new Set([biz?.notify_phone, tech?.phone].filter(Boolean) as string[])) await sendSms({ to, body: `Upcoming: ${j.title} for ${cust?.name ?? "customer"} ${when}` });
+      for (const to of new Set([biz?.notify_phone, tech?.phone].filter(Boolean) as string[])) await sendSms({ to, body: `Upcoming: ${j.title} for ${cust?.name ?? "customer"} ${when}`, ownerId: j.owner_id, route: "auto" });
       await db.from("jobs").update({ team_reminded_at: new Date().toISOString() }).eq("id", j.id);
     }
     visits++;
@@ -77,7 +77,7 @@ handler(async (req) => {
     ]);
     const first = (cust?.name ?? "").split(" ")[0] || "there";
     const msg = `Your ${p.visit_title || p.name} with ${biz?.name ?? "us"} is due ${p.next_visit}. Call${biz?.phone ? ` ${biz.phone}` : " us"} to book a time.`;
-    if (cust?.phone) await sendSms({ to: cust.phone, body: `Hi ${first}. ${msg}` });
+    if (cust?.phone) await sendSms({ to: cust.phone, body: `Hi ${first}. ${msg}`, ownerId: p.owner_id, route: "auto" });
     if (cust?.email) await sendEmail({ to: cust.email, replyTo: biz?.email || undefined, fromName: biz?.name, subject: `Service reminder: ${p.visit_title || p.name}`, text: `Hi ${first},\n\n${msg}` });
     if (biz?.email) await sendEmail({ to: biz.email, subject: `Service plan due: ${p.name} for ${cust?.name ?? "customer"}`, text: `${p.name} is due ${p.next_visit}. The customer was sent a reminder.` });
     await db.from("service_plans").update({ reminder_sent_at: new Date().toISOString() }).eq("id", p.id);

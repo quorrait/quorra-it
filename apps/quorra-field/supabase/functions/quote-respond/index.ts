@@ -98,7 +98,7 @@ handler(async (req) => {
   const when = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(start);
   const first = (cust?.name ?? "").split(" ")[0] || "there";
   const msg = `Hi ${first}, your ${est.title} with ${biz?.name ?? "us"} is scheduled for ${when}.${link ? ` Need to change it? Reschedule here: ${link}` : ""}`;
-  const texted = cust?.phone ? await sendSms({ to: cust.phone, body: msg }) : { sent: false, reason: "No phone number" };
+  const texted = cust?.phone ? await sendSms({ to: cust.phone, body: msg, ownerId: est.owner_id, route: "auto" }) : { sent: false, reason: "No phone number" };
   if (cust?.email) await sendEmail({ to: cust.email, replyTo: biz?.email || undefined, fromName: biz?.name, subject: `Your visit is scheduled: ${when}`, text: msg,
     html: emailHtml({ brand: biz?.name || "Your contractor", style: getStyle(biz?.email_templates), heading: oldJob ? "Your visit was rescheduled" : "You're on the schedule", paragraphs: [`Hi ${first}, your ${est.title} is booked.`],
       rows: [{ label: "When", value: when }, ...(cust?.address ? [{ label: "Where", value: cust.address }] : []), ...(biz?.phone ? [{ label: "Questions?", value: biz.phone }] : [])],

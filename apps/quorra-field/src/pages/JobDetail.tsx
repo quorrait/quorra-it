@@ -13,7 +13,8 @@ import { buildIcs, downloadIcs } from "../lib/ics";
 import { jobEvents } from "../lib/jobEvents";
 import { amountPaid } from "../lib/money";
 import type { JobStatus } from "../lib/types";
-import { reviewRequest } from "../lib/review";
+import { reviewBody, reviewRequest } from "../lib/review";
+import { smsHref, TextRouteSheet } from "../components/CustomerText";
 
 export default function JobDetail() {
   const { id } = useParams();
@@ -28,6 +29,7 @@ export default function JobDetail() {
   const [reBusy, setReBusy] = useState(false);
   const [hrs, setHrs] = useState("");
   const [mins, setMins] = useState("");
+  const [textAsk, setTextAsk] = useState<{ phone: string; body: string; title: string } | null>(null);
 
   if (loading) return <Spinner />;
   const job = jobs.find((j) => j.id === id);
@@ -71,7 +73,8 @@ export default function JobDetail() {
     if (kind === "en_route" && customer?.phone) {
       const who = me.name.split(" ")[0];
       const msg = `Hi ${customer.name.split(" ")[0]}, this is ${who} with ${business.name || "us"}. I'm on my way to ${job!.address || "your location"} now.`;
-      if (await ask({ title: "Text the customer?", message: "Let them know you're on your way.", confirmLabel: "Send text", cancelLabel: "Not now" })) location.href = `sms:${customer.phone}?&body=${encodeURIComponent(msg)}`;
+      if (business.quo_connected && business.quo_phone_number) setTextAsk({ phone: customer.phone, body: msg, title: "Text the customer?" });
+      else if (await ask({ title: "Text the customer?", message: "Let them know you're on your way.", confirmLabel: "Send text", cancelLabel: "Not now" })) location.href = smsHref(customer.phone, msg);
     }
   }
 
@@ -128,7 +131,7 @@ export default function JobDetail() {
           {job.actual_minutes != null && <div className="small muted">{fmtVariance(job.actual_minutes, quoted)}</div>}
           {job.status === "completed" && customerById(job.customer_id) && (
             <div className="row wrap">
-              <button className="btn" onClick={() => { const c = customerById(job.customer_id)!; const href = reviewRequest(business, c, "text"); if (!href) return toast("Add your Google review link in Settings first"); location.href = href; }}>Ask for a review (text)</button>
+              <button className="btn" onClick={() => { const c = customerById(job.customer_id)!; const body = reviewBody(business, c); if (!body) return toast("Add your Google review link in Settings first"); if (business.quo_connected && business.quo_phone_number) setTextAsk({ phone: c.phone, body, title: "Ask for a review?" }); else location.href = reviewRequest(business, c, "text") ?? ""; }}>Ask for a review (text)</button>
               <button className="btn" onClick={() => { const c = customerById(job.customer_id)!; const href = reviewRequest(business, c, "email"); if (!href) return toast("Add your Google review link in Settings first"); location.href = href; }}>Ask for a review (email)</button>
             </div>
           )}
@@ -205,6 +208,7 @@ export default function JobDetail() {
             <Field label="Ends"><input className="input" type="datetime-local" value={resched.end} onChange={(e) => setResched({ ...resched, end: e.target.value })} /></Field>
             <label className="row"><input type="checkbox" checked={resched.tell} onChange={(e) => setResched({ ...resched, tell: e.target.checked })} /> Text and email the customer the new time</label>
             <div className="small muted">Your team gets an app notification and an email about the change.</div>
+            {business.quo_connected && business.quo_phone_number && resched.tell && <div className="small muted">If you text them, it goes out from your Quo number {business.quo_phone_number}.</div>}
             <button className="btn primary block" disabled={reBusy} onClick={async () => {
               const s0 = new Date(resched.start), e0 = new Date(resched.end);
               if (isNaN(s0.getTime()) || isNaN(e0.getTime()) || e0 <= s0) return toast("End must be after the start");
@@ -237,6 +241,9 @@ export default function JobDetail() {
             <button className="btn good block" onClick={() => void saveTime(job.status !== "completed")}>{job.status === "completed" ? "Save time" : "Complete job"}</button>
           </div>
         </Sheet>
+      )}
+      {textAsk && (
+        <TextRouteSheet phone={textAsk.phone} body={textAsk.body} title={textAsk.title} onClose={() => setTextAsk(null)} onQuo={() => toast("Text sent from your Quo number")} />
       )}
     </div>
   );

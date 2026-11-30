@@ -34,7 +34,7 @@ handler(async (req) => {
   // The job move itself is core scheduling. Texting and emailing the customer is Essentials.
   const tellCustomer = b.notify_customer !== false && await featureOn(owner, "reschedule_texts");
   if (tellCustomer) {
-    if (cust?.phone) texted = (await sendSms({ to: cust.phone, body: msg })).sent;
+    if (cust?.phone) texted = (await sendSms({ to: cust.phone, body: msg, ownerId: owner, route: "auto" })).sent;
     if (cust?.email) await sendEmail({ to: cust.email, replyTo: biz?.email || undefined, fromName: biz?.name, subject: `Your visit was rescheduled: ${f(start)}`, text: msg,
       html: emailHtml({ brand: biz?.name || "Your contractor", style: getStyle(biz?.email_templates), heading: "Your visit was rescheduled", paragraphs: [`Hi ${first}, your ${job.title} has been moved.`], rows: [{ label: "New time", value: f(start) }, ...(biz?.phone ? [{ label: "Questions?", value: biz.phone }] : [])] }) });
   }

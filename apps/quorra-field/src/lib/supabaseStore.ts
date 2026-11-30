@@ -62,6 +62,15 @@ async function invoke<T>(fn: string, body: object): Promise<T> {
   return data as T;
 }
 
+/** Connected Quo number, if the migration has been applied. Never includes the API key. */
+async function quoStatus(): Promise<Pick<Business, "quo_connected" | "quo_phone_number">> {
+  const { data, error } = await sb().rpc("quo_public_status");
+  if (error) return { quo_connected: false, quo_phone_number: "" };
+  const row = (Array.isArray(data) ? data[0] : data) as { phone_number?: string } | null | undefined;
+  const phone = row?.phone_number ? String(row.phone_number) : "";
+  return { quo_connected: Boolean(phone), quo_phone_number: phone };
+}
+
 export function createSupabaseStore(): Store {
   return {
     mode: "supabase",
@@ -69,7 +78,7 @@ export function createSupabaseStore(): Store {
     async getBusiness() {
       const { data, error } = await sb().from("business").select("*").maybeSingle();
       if (error) throw error;
-      if (data) return data as Business;
+      if (data) return { ...(data as Business), ...(await quoStatus()) };
       // Only profile columns are writable by the client; connection flags come from server functions.
       const { phone, email, tax_rate } = DEFAULT_BUSINESS;
       const { data: u } = await sb().auth.getUser();
@@ -80,8 +89,8 @@ export function createSupabaseStore(): Store {
       guardWrite();
       const current = await this.getBusiness();
       // Connection flags are only ever changed by the server-side functions.
-      const { qbo_connected: _q, qbo_company: _c, stripe_connected: _s, ...safe } = patch;
-      void _q; void _c; void _s;
+      const { qbo_connected: _q, qbo_company: _c, stripe_connected: _s, quo_connected: _qc, quo_phone_number: _qp, ...safe } = patch;
+      void _q; void _c; void _s; void _qc; void _qp;
       const { data, error } = await sb()
         .from("business")
         .update({ ...safe })
@@ -89,7 +98,7 @@ export function createSupabaseStore(): Store {
         .select()
         .single();
       if (error) throw error;
-      return { ...current, ...(data as Business) };
+      return { ...current, ...(data as Business), ...(await quoStatus()) };
     },
 
     listCustomers: () => list<Customer>("customers", "name", true),

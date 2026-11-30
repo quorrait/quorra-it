@@ -36,7 +36,7 @@ handler(async (req) => {
       html: emailHtml({ brand: biz?.name || "Your contractor", style: getStyle(biz?.email_templates), heading: fill(t.heading, vars), paragraphs: fill(t.message, vars).split(/\n{2,}/), button: { label: "Choose my time", url: e.quote_link as string } }),
     });
   } else out.email = { sent: false, reason: "No email address on file" };
-  if (wantText) out.text = cust?.phone ? await sendSms({ to: cust.phone, body: `Hi ${first}, you accepted the quote for ${e.title} with ${biz?.name ?? "us"}. Pick a time that works for you: ${e.quote_link}` }) : { sent: false, reason: "No phone number" };
+  if (wantText) out.text = cust?.phone ? await sendSms({ to: cust.phone, body: `Hi ${first}, you accepted the quote for ${e.title} with ${biz?.name ?? "us"}. Pick a time that works for you: ${e.quote_link}`, ownerId: owner, route: "auto" }) : { sent: false, reason: "No phone number" };
   const ok = (out.email as { sent?: boolean })?.sent || (out.text as { sent?: boolean } | undefined)?.sent;
   if (ok) await db.from("estimates").update({ schedule_nudges: (e.schedule_nudges ?? 0) + 1 }).eq("id", e.id);
   return json(out);
