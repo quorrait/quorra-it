@@ -68,6 +68,21 @@ export function upsertPlistBool(xml, key, value) {
   return xml.replace("</dict>\n</plist>", `\t<key>${key}</key>\n\t${tag}\n</dict>\n</plist>`);
 }
 
+/** Writes or replaces a string value. The value is plain text; it must not contain XML markup. */
+export function upsertPlistString(xml, key, value) {
+  const pattern = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
+  if (pattern.test(xml)) return xml.replace(pattern, `$1${value}$2`);
+  return xml.replace("</dict>\n</plist>", `\t<key>${key}</key>\n\t<string>${value}</string>\n</dict>\n</plist>`);
+}
+
+/**
+ * Stripe Terminal (~> 4.1, via @capacitor-community/stripe-terminal) links Core Bluetooth.
+ * Apple rejects the binary (ITMS-90683) without this key, including Tap to Pay-only discovery.
+ * NSBluetoothPeripheralUsageDescription is for deployment targets before iOS 13. This app's
+ * floor is iOS 15, and Stripe Terminal 3.4+ asks for the Always key instead, so it is omitted.
+ */
+export const IOS_BLUETOOTH_USAGE = "Quorra Dispatch uses Bluetooth to connect to card readers for Tap to Pay and in-person payments.";
+
 const POD_HOOK_MARK = "# quorra: raise pod deployment targets";
 
 /** Ruby helper plus the call that runs it, so no pod is left below the floor (Xcode 27 builds iOS 15 and up). */
@@ -332,12 +347,6 @@ const LAUNCH = `<?xml version="1.0" encoding="UTF-8"?>
 </document>
 `;
 
-function upsertPlistString(xml, key, value) {
-  const pattern = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
-  if (pattern.test(xml)) return xml.replace(pattern, `$1${value}$2`);
-  return xml.replace("</dict>\n</plist>", `\t<key>${key}</key>\n\t<string>${value}</string>\n</dict>\n</plist>`);
-}
-
 function patch(path, fn) {
   if (!existsSync(path)) {
     console.log(`skip missing ${path}`);
@@ -365,6 +374,7 @@ if (runIos) {
       // Export compliance: the app only uses Apple's standard HTTPS, which is exempt. This answers Apple's question so TestFlight review does not stop on it.
       next = upsertPlistBool(next, "ITSAppUsesNonExemptEncryption", false);
       next = upsertPlistString(next, "NFCReaderUsageDescription", "Dispatch uses NFC so a customer can tap a card on this iPhone.");
+      next = upsertPlistString(next, "NSBluetoothAlwaysUsageDescription", IOS_BLUETOOTH_USAGE);
       const iphoneOrient = `\t<key>UISupportedInterfaceOrientations</key>
 \t<array>
 \t\t<string>UIInterfaceOrientationPortrait</string>
