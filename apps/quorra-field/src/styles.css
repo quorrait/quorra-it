@@ -595,3 +595,7 @@ div:focus, section:focus, li:focus, h1:focus, h2:focus, main:focus { outline: no
 .hub-dispatch .hub-title { font-size: 22px; font-weight: 800; }
 .hub-dispatch .card { border-top: 3px solid var(--brand); }
 .hub-dispatch .chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+/* No stray text cursor on plain text; fields keep theirs */
+body { caret-color: transparent; }
+input, textarea, select, [contenteditable] { caret-color: auto; }
