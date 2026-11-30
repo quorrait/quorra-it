@@ -1,4 +1,5 @@
 import { useHubAdmin } from "../lib/hub";
+import FreeTimeNotice from "./FreeTimeNotice";
 import Tour from "./Tour";
 import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
 import { useEffect } from "react";
@@ -142,6 +143,7 @@ export default function Layout() {
           {phase === "reviewer" && !isIOSNative() && <div className="error-banner">You can view and export your data until {reviewerEndsAt(subscription?.past_due_since ?? null).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}. Then the account and its data will be deleted. Pay to restore full access. <Link to="/billing">Update billing</Link>{isManager(me.role) && <> · <Link to="/export">Export</Link></>}.</div>}
           {error && <div className="error-banner">{error}</div>}
           <Outlet />
+          <FreeTimeNotice />
           <Tour />
           <div className="appfoot"><PublicFooter /></div>
         </main>

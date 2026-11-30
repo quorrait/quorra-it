@@ -274,6 +274,8 @@ export interface Subscription {
   current_period_end: string | null;
   cancel_at_period_end: boolean;
   comped: boolean;
+  comped_until?: string | null; // free time ends here; empty means free with no end
+  offboarded_at?: string | null;
   past_due_since?: string | null;
   trialing?: boolean; // still in the 14-day free trial
   trial_used_at?: string | null; // set once a trial or subscription has been used

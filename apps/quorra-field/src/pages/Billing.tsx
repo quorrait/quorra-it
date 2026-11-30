@@ -187,6 +187,9 @@ export default function Billing() {
             {sub?.comped ? "Complimentary" : status === "active" || onTrial ? (sub?.cancel_at_period_end ? "Cancels at period end" : onTrial ? "Free trial" : "Active") : status === "past_due" ? "Payment failed" : status === "canceled" ? "Canceled" : "Not started"}
           </span>
         </div>
+        {sub?.comped && (
+          <div className="row between"><span className="muted">Free time</span><b>{sub.comped_until ? `Free until ${new Date(sub.comped_until).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}` : "Free, no end date"}</b></div>
+        )}
         {!sub?.comped && (
           <>
             {named && <div className="row between"><span className="muted">Includes</span><b>{named.seats} {named.seats === 1 ? "login" : "logins"}</b></div>}
