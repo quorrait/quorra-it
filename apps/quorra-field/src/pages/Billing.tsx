@@ -11,6 +11,7 @@ import { money } from "../lib/money";
 import { Field, Sheet, Spinner, useToast } from "../components/ui";
 import PlanCards from "../components/PlanCards";
 import { PLANS, downgradeLoginMessage, planByName, type PlanId } from "../lib/plans";
+import { checkoutTitle, emptyChargesNote, lockedPlanBanner, planPickerCta, planPickerHeading, subscriptionIsLive } from "../lib/trialAccess";
 import { isIosApp } from "../lib/iosPlan";
 import { iosAccountCopy, iosAccountState } from "../lib/platform";
 
@@ -49,15 +50,15 @@ export default function Billing() {
   useEffect(() => {
     let st = params.get("start");
     if (!st) { try { st = sessionStorage.getItem("qd_start"); } catch { st = null; } }
-    if (!st || loading || !isOwner || hasPlan || isIosApp()) return;
+    if (!st || loading || !isOwner || hasPlan || isIosApp() || sub?.comped) return;
     try { sessionStorage.removeItem("qd_start"); } catch { /* ignore */ }
     if (params.get("start")) setParams({}, { replace: true });
     const [pl, iv] = st.split(":");
     void openEmbedded("checkout", pl, iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params, loading, isOwner, hasPlan]);
+  }, [params, loading, isOwner, hasPlan, sub?.comped]);
   useEffect(() => {
-    if (openedPlan.current || loading || !isOwner) return;
+    if (openedPlan.current || loading || !isOwner || sub?.comped) return;
     const plan = params.get("plan");
     if (plan !== "basic" && plan !== "essentials" && plan !== "enterprise") return;
     openedPlan.current = true;
@@ -65,7 +66,7 @@ export default function Billing() {
     if (hasPlan) setChangeOpen(true);
     else void openEmbedded("checkout", plan, "month");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params, loading, isOwner, hasPlan]);
+  }, [params, loading, isOwner, hasPlan, sub?.comped]);
   const [upcoming, setUpcoming] = useState<{ amount_cents: number; date: string } | null>(null);
   useEffect(() => {
     if (!isOwner || !hasPlan) return;
@@ -78,7 +79,10 @@ export default function Billing() {
   // Name from the saved plan; if that is generic, work it out from the price charged.
   const named = planByName(sub?.plan) ?? PLANS.find((p) => p.price_cents === sub?.amount_cents);
   const planLabel = named ? named.name : sub?.plan ?? "No plan yet";
-  const active = status === "active" || status === "past_due" || sub?.comped;
+  const active = subscriptionIsLive(sub);
+  const picker = planPickerCta(sub);
+  const lockNote = lockedPlanBanner(sub);
+  const onTrial = Boolean(sub?.trialing || String(status) === "trialing") && !sub?.comped;
 
   async function change(body: Record<string, unknown>, done: string) {
     if (!hasSupabase || !supabase) return toast("Billing runs through Stripe on live accounts. This is the demo.");
@@ -111,7 +115,7 @@ export default function Billing() {
       const { data, error } = await supabase.functions.invoke(kind === "checkout" ? "billing-checkout" : "billing-card", { body: { plan, interval, embedded: true } });
       if (error) throw error;
       if (!data?.client_secret) throw new Error(data?.error ?? "Could not open the payment form");
-      setEmbed({ kind, secret: data.client_secret, pk: data.publishable_key, title: kind === "card" ? "Update your card" : "Start your free trial", current: data.current });
+      setEmbed({ kind, secret: data.client_secret, pk: data.publishable_key, title: kind === "card" ? "Update your card" : checkoutTitle(sub), current: data.current });
     } catch (e) {
       let m = errMsg(e, "Could not open the payment form");
       try { const ctx = (e as { context?: Response }).context; if (ctx) m = (await ctx.json()).error ?? m; } catch { /* ignore */ }
@@ -170,17 +174,17 @@ export default function Billing() {
           {!isIosApp() && <div style={{ marginTop: 8 }}><button className="btn sm" onClick={() => void openEmbedded("checkout", payErr.plan, payErr.interval)}>Try again</button></div>}
         </div>
       )}
-      {locked && <div className="error-banner" style={{ margin: 0 }}>Your plan is not active, so the rest of the app is locked. Start your free trial below to continue.</div>}
+      {locked && lockNote && <div className="error-banner" style={{ margin: 0 }}>{lockNote}</div>}
 
       <div className="card stack">
         <div className="row between wrap">
           <div>
             <div className="card-title" style={{ margin: 0 }}>Current plan</div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{sub?.trialing && !sub?.comped ? "Free trial" : planLabel}</div>
-            {sub?.trialing && !sub?.comped && <div className="small muted">Then {planLabel}</div>}
+            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{onTrial ? "Free trial" : planLabel}</div>
+            {onTrial && <div className="small muted">Then {planLabel}</div>}
           </div>
-          <span className={`badge ${sub?.comped ? "blue" : status === "active" ? "good" : status === "past_due" ? "bad" : "gray"}`}>
-            {sub?.comped ? "Complimentary" : status === "active" ? (sub?.cancel_at_period_end ? "Cancels at period end" : sub?.trialing ? "Free trial" : "Active") : status === "past_due" ? "Payment failed" : status === "canceled" ? "Canceled" : "Not started"}
+          <span className={`badge ${sub?.comped ? "blue" : status === "active" || onTrial ? "good" : status === "past_due" ? "bad" : "gray"}`}>
+            {sub?.comped ? "Complimentary" : status === "active" || onTrial ? (sub?.cancel_at_period_end ? "Cancels at period end" : onTrial ? "Free trial" : "Active") : status === "past_due" ? "Payment failed" : status === "canceled" ? "Canceled" : "Not started"}
           </span>
         </div>
         {!sub?.comped && (
@@ -191,7 +195,7 @@ export default function Billing() {
         )}
         {sub?.current_period_end && active && !sub.comped && (
           <>
-                    <div className="row between"><span className="muted">{sub.cancel_at_period_end ? "Access until" : sub.trialing ? "Free trial ends, first charge" : "Next payment"}</span><b>{new Date(sub.current_period_end).getFullYear() > 1971 ? `${sub.cancel_at_period_end ? "" : `${money(upcoming?.amount_cents ?? sub.amount_cents ?? 0)} on `}${fmtDate(sub.current_period_end)}` : "-"}</b></div>
+                    <div className="row between"><span className="muted">{sub.cancel_at_period_end ? "Access until" : onTrial ? "Free trial ends, first charge" : "Next payment"}</span><b>{new Date(sub.current_period_end).getFullYear() > 1971 ? `${sub.cancel_at_period_end ? "" : `${money(upcoming?.amount_cents ?? sub.amount_cents ?? 0)} on `}${fmtDate(sub.current_period_end)}` : "-"}</b></div>
           </>
         )}
         {status === "past_due" && <div className="notice">The last payment did not go through. Update your card to keep your access.</div>}
@@ -201,7 +205,7 @@ export default function Billing() {
       {hasPlan && (
         <div className="card stack">
           <div className="card-title" style={{ margin: 0 }}>What you have been charged</div>
-          {charges === null ? <div className="small muted">Loading...</div> : charges.length === 0 ? <div className="small muted">No charges yet. Your first one appears after your free trial ends.</div> : (
+          {charges === null ? <div className="small muted">Loading...</div> : charges.length === 0 ? <div className="small muted">{emptyChargesNote(sub)}</div> : (
             <div className="list">
               {charges.map((c) => (
                 <div key={c.id} className="list-item">
@@ -215,10 +219,10 @@ export default function Billing() {
         </div>
       )}
 
-      {!active && !sub?.comped ? (
+      {picker ? (
         <div className="stack">
-          <div className="card-title" style={{ margin: 0 }}>Choose your plan</div>
-          <PlanCards backTo="/billing" busy={busy} cta="Start" onChoose={(p, iv) => void openEmbedded("checkout", p.id, iv)} />
+          <div className="card-title" style={{ margin: 0 }}>{planPickerHeading(picker)}</div>
+          <PlanCards backTo="/billing" busy={busy} cta={picker} onChoose={(p, iv) => void openEmbedded("checkout", p.id, iv)} />
         </div>
       ) : !sub?.comped && (
         <div className="card stack">
@@ -275,7 +279,7 @@ export default function Billing() {
       {changeOpen && !isIosApp() && (
         <Sheet title="Change your plan" onClose={() => setChangeOpen(false)}>
           <div className="stack">
-            <p className="small muted" style={{ margin: 0 }}>{sub?.trialing ? `Your plan changes right away and your trial end stays the same. You won't be charged until${sub.current_period_end ? ` ${fmtDate(sub.current_period_end)}` : " the trial ends"}. Pay monthly and get 50% off your first 3 months, or pay yearly and save 10%.` : "Pick a plan. An upgrade is charged now for the rest of this period. A downgrade takes effect at the next billing date, with no credit."}</p>
+            <p className="small muted" style={{ margin: 0 }}>{onTrial ? `Your plan changes right away and your trial end stays the same. You won't be charged until${sub?.current_period_end ? ` ${fmtDate(sub.current_period_end)}` : " the trial ends"}. Pay monthly and get 50% off your first 3 months, or pay yearly and save 10%.` : "Pick a plan. An upgrade is charged now for the rest of this period. A downgrade takes effect at the next billing date, with no credit."}</p>
             {seatBlock && <div className="plan-seat-block" data-testid="seat-block"><b>{seatBlock}</b> <Link to="/team">Open Team</Link></div>}
             <PlanCards backTo="/billing" busy={busy} current={sub?.plan ?? undefined} focus={params.get("plan") ?? undefined} cta="Switch to" onChoose={(p, iv) => {
               const msg = downgradeLoginMessage(activeLogins, p.id as PlanId);

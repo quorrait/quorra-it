@@ -6,7 +6,7 @@ import { admin, appUrl, env } from "../_shared/util.ts";
 import { sendEmail } from "../_shared/notify.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
 import { authUserIsMissing, isGoneAccountWrite, promoFixAfterRepeatTrial, promoFixPatch, REPEAT_TRIAL_PROMO_DETAIL, subscriptionDeletedIsDone } from "../_shared/promoRecovery.ts";
-import { monthlyPromoCoupon } from "../_shared/trialOffer.ts";
+import { localStatusForStripe, monthlyPromoCoupon, nextTrialUsedAt, statusAfterBillingEvent } from "../_shared/trialOffer.ts";
 import { ensureTrialPromoWithRetry, type PromoFix } from "../_shared/trialSchedule.ts";
 
 const stripe = new Stripe(env("STRIPE_SECRET_KEY"), { httpClient: Stripe.createFetchHttpClient() });
@@ -31,15 +31,23 @@ async function save(sub: Stripe.Subscription, promoFix?: PromoFix | null) {
   }
   if (!ownerId) return;
   const item = sub.items.data[0];
-  const status = sub.status === "active" || sub.status === "trialing" ? "active" : sub.status === "past_due" ? "past_due" : sub.status === "canceled" || sub.status === "unpaid" ? "canceled" : "incomplete";
-  const { data: prev } = await db.from("subscriptions").select("status, past_due_since, trial_used_at").eq("owner_id", ownerId).maybeSingle();
+  const { data: prev } = await db.from("subscriptions").select("status, past_due_since, trial_used_at, trialing, comped").eq("owner_id", ownerId).maybeSingle();
+  const status = statusAfterBillingEvent(prev?.status, sub.status);
   const pastDueSince = status === "past_due"
     ? (prev?.status === "past_due" && prev.past_due_since ? prev.past_due_since : new Date().toISOString())
     : null;
-  const trialUsedAt = prev?.trial_used_at ?? (sub.status === "trialing" ? new Date().toISOString() : null);
+  const keptLive = status !== localStatusForStripe(sub.status) && (status === "active" || status === "past_due");
+  const trialUsedAt = nextTrialUsedAt({
+    previous: prev?.trial_used_at,
+    previousStatus: prev?.status,
+    stripeStatus: sub.status,
+    hasSubscriptionId: Boolean(sub.id),
+    now: new Date().toISOString(),
+  });
   const { error } = await db.from("subscriptions").upsert({
     owner_id: ownerId,
     status,
+    ...(prev ? { comped: Boolean(prev.comped) } : {}),
     plan: planName(item?.price),
     amount_cents: item?.price?.unit_amount ?? 30000,
     billing_interval: item?.price?.recurring?.interval ?? "month",
@@ -51,7 +59,7 @@ async function save(sub: Stripe.Subscription, promoFix?: PromoFix | null) {
       return t ? new Date(t * 1000).toISOString() : null;
     })(),
     cancel_at_period_end: Boolean(sub.cancel_at_period_end || sub.cancel_at),
-    trialing: sub.status === "trialing",
+    trialing: keptLive ? Boolean(prev?.trialing) : sub.status === "trialing",
     stripe_customer_id: String(sub.customer),
     stripe_subscription_id: sub.id,
     updated_at: new Date().toISOString(),

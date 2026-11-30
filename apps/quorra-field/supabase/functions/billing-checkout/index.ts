@@ -3,7 +3,7 @@
 // Optional: STRIPE_PROMO_COUPON (monthly only; leave unset to turn the launch offer off).
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { accountOwner, admin, appUrl, env, handler, HttpError, json, requireUser } from "../_shared/util.ts";
-import { monthlyPromoCoupon, normalizeTrialEmail } from "../_shared/trialOffer.ts";
+import { monthlyPromoCoupon, normalizeTrialEmail, shouldGrantTrial } from "../_shared/trialOffer.ts";
 import { emailHasOtherSubscription } from "../_shared/trialSchedule.ts";
 
 handler(async (req) => {
@@ -18,7 +18,8 @@ handler(async (req) => {
 
   const db = admin();
   const stripe = new Stripe(env("STRIPE_SECRET_KEY"), { httpClient: Stripe.createFetchHttpClient() });
-  const { data: sub } = await db.from("subscriptions").select("stripe_customer_id, stripe_subscription_id").eq("owner_id", user.id).maybeSingle();
+  const { data: sub } = await db.from("subscriptions").select("stripe_customer_id, stripe_subscription_id, trial_used_at, comped, status").eq("owner_id", user.id).maybeSingle();
+  if (sub?.comped) throw new HttpError(400, "This account is complimentary. No payment is needed.");
   if (sub?.stripe_subscription_id) {
     try {
       const existing = await stripe.subscriptions.retrieve(sub.stripe_subscription_id as string);
@@ -33,20 +34,28 @@ handler(async (req) => {
   if (!customer) {
     const c = await stripe.customers.create({ email: user.email ?? undefined, metadata: { owner_id: user.id } });
     customer = c.id;
-    await db.from("subscriptions").upsert({ owner_id: user.id, stripe_customer_id: customer }, { onConflict: "owner_id" });
+    // Update only the customer id. An upsert of that one column can clear status and the trial stamp.
+    if (sub) await db.from("subscriptions").update({ stripe_customer_id: customer }).eq("owner_id", user.id);
+    else await db.from("subscriptions").insert({ owner_id: user.id, stripe_customer_id: customer });
   }
 
   // Annual prices already include 10% off. The launch coupon is monthly only, and only while the secret is set.
   // Do not also set allow_promotion_codes: Stripe rejects a session that has both.
   const promo = monthlyPromoCoupon(yearly ? "year" : "month", Deno.env.get("STRIPE_PROMO_COUPON"));
   const prior = await stripe.subscriptions.list({ customer, status: "all", limit: 1 });
-  const { data: trialRow } = await db.from("subscriptions").select("trial_used_at").eq("owner_id", user.id).maybeSingle();
   const { data: used, error: usedErr } = await db.rpc("trial_is_used", {
     p_email: normalizeTrialEmail(user.email ?? ""), p_card: null, p_customer: customer,
   });
   if (usedErr) { console.error(usedErr); throw new HttpError(500, "Could not start checkout. Please try again."); }
   const sameEmail = await emailHasOtherSubscription(stripe, normalizeTrialEmail(user.email ?? ""), customer);
-  const grantTrial = prior.data.length === 0 && !trialRow?.trial_used_at && used !== true && !sameEmail;
+  const hadPlan = sub?.status === "active" || sub?.status === "past_due" || sub?.status === "canceled" || sub?.status === "incomplete";
+  const grantTrial = shouldGrantTrial({
+    emailSeen: sameEmail,
+    cardSeen: false,
+    customerSeen: used === true,
+    priorSubscription: prior.data.length > 0 || Boolean(sub?.stripe_subscription_id),
+    trialUsed: Boolean(sub?.trial_used_at) || hadPlan,
+  });
   const base = {
     mode: "subscription" as const,
     customer,

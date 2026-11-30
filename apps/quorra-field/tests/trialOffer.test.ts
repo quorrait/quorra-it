@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  localStatusForStripe,
   monthlyPromoCoupon,
+  nextTrialUsedAt,
   prorationForPlanChange,
   PROMO_MONTHS,
   shouldGrantTrial,
+  statusAfterBillingEvent,
   stripeSchedulePhases,
+  subscriptionPatchAfterPlanChange,
   trialPromoPhases,
 } from "../supabase/functions/_shared/trialOffer.ts";
 
@@ -52,6 +56,85 @@ test("annual trial uses the discounted annual price and no monthly coupon", () =
   assert.equal(monthlyPromoCoupon("year", "DISPATCH_LAUNCH_50_3MO"), "");
   assert.equal(monthlyPromoCoupon("month", "  COUPON  "), "COUPON");
   assert.equal(monthlyPromoCoupon("month", ""), "");
+});
+
+test("an upgrade does not drop an active plan to none or incomplete", () => {
+  assert.equal(localStatusForStripe("trialing"), "active");
+  assert.equal(statusAfterBillingEvent("active", "active"), "active");
+  assert.equal(statusAfterBillingEvent("active", "trialing"), "active");
+  assert.equal(statusAfterBillingEvent("active", "incomplete"), "active");
+  assert.equal(statusAfterBillingEvent("past_due", "incomplete"), "past_due");
+  assert.equal(statusAfterBillingEvent("none", "active"), "active");
+  assert.equal(statusAfterBillingEvent("active", "canceled"), "canceled");
+  assert.notEqual(statusAfterBillingEvent("active", "incomplete"), "none");
+  assert.notEqual(statusAfterBillingEvent("active", "trialing"), "none");
+});
+
+test("moving from a trial to a paid plan records the trial and does not clear it", () => {
+  const now = "2026-06-01T00:00:00.000Z";
+  const first = "2026-01-01T00:00:00.000Z";
+  assert.equal(nextTrialUsedAt({ previous: null, previousStatus: "active", stripeStatus: "active", hasSubscriptionId: true, now }), now);
+  assert.equal(nextTrialUsedAt({ previous: null, previousStatus: "none", stripeStatus: "trialing", hasSubscriptionId: true, now }), now);
+  assert.equal(nextTrialUsedAt({ previous: first, previousStatus: "active", stripeStatus: "active", hasSubscriptionId: true, now }), first);
+  assert.equal(nextTrialUsedAt({ previous: null, previousStatus: "none", stripeStatus: "incomplete", hasSubscriptionId: true, now }), null);
+  assert.equal(nextTrialUsedAt({ previous: null, previousStatus: "active", stripeStatus: "incomplete", hasSubscriptionId: true, now }), now);
+  assert.equal(nextTrialUsedAt({ previous: null, previousStatus: "canceled", stripeStatus: "canceled", hasSubscriptionId: true, now }), now);
+});
+
+test("a plan change keeps access, records the trial, and leaves a complimentary account alone", () => {
+  const now = "2026-06-01T00:00:00.000Z";
+  const patch = subscriptionPatchAfterPlanChange({
+    previous: { status: "active", trial_used_at: null, comped: false, trialing: true },
+    stripeStatus: "trialing",
+    plan: "Enterprise",
+    trialing: true,
+    subscriptionId: "sub_1",
+    applyPlanNow: true,
+    now,
+  });
+  assert.equal(patch?.status, "active");
+  assert.equal(patch?.plan, "Enterprise");
+  assert.equal(patch?.trialing, true);
+  assert.equal(patch?.trial_used_at, now);
+  assert.equal(patch?.stripe_subscription_id, "sub_1");
+  assert.equal(patch && "none" in patch ? patch.none : undefined, undefined);
+
+  const kept = subscriptionPatchAfterPlanChange({
+    previous: { status: "active", trial_used_at: "2026-01-01T00:00:00.000Z", comped: false, trialing: true },
+    stripeStatus: "incomplete",
+    plan: "Enterprise",
+    trialing: false,
+    subscriptionId: "sub_1",
+    applyPlanNow: true,
+    now,
+  });
+  assert.equal(kept?.status, "active");
+  assert.equal(kept?.trialing, true);
+  assert.equal(kept?.trial_used_at, "2026-01-01T00:00:00.000Z");
+  assert.equal(kept?.plan, "Enterprise");
+
+  const later = subscriptionPatchAfterPlanChange({
+    previous: { status: "active", trial_used_at: "2026-01-01T00:00:00.000Z", comped: false, trialing: false },
+    stripeStatus: "active",
+    plan: "Basic",
+    trialing: false,
+    subscriptionId: "sub_1",
+    applyPlanNow: false,
+    now,
+  });
+  assert.equal(later?.plan, undefined);
+  assert.equal(later?.status, "active");
+  assert.equal(later?.trial_used_at, "2026-01-01T00:00:00.000Z");
+
+  assert.equal(subscriptionPatchAfterPlanChange({
+    previous: { status: "active", comped: true, trialing: false },
+    stripeStatus: "active",
+    plan: "Enterprise",
+    trialing: false,
+    subscriptionId: "sub_1",
+    applyPlanNow: true,
+    now,
+  }), null);
 });
 
 test("a plan change during a trial never invoices, including an upgrade", () => {
