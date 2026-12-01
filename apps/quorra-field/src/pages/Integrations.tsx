@@ -13,6 +13,8 @@ import { isManager } from "../lib/access";
 import { invokeEdge } from "../lib/edge";
 import { integrationCardClass } from "../lib/integrationCard";
 import quoIcon from "../assets/quo-icon.png";
+import { adpRows } from "../lib/payrollExport";
+import { downloadCsv } from "../lib/csv";
 
 interface Item { id: string; name: string; what: string; color: string; mark: string; live: boolean; slug?: string; cat: string }
 
@@ -27,6 +29,7 @@ const ITEMS: Item[] = [
   { id: "zapier", name: "Zapier", what: "Connect Quorra Dispatch to thousands of other apps.", color: "#ff4a00", mark: "Z", live: false, slug: "zapier", cat: "Automation" },
   { id: "gads", name: "Google Ads", what: "See which ads bring in leads and paid jobs.", color: "#4285f4", mark: "Ad", live: false, slug: "googleads", cat: "Marketing" },
   { id: "gbp", name: "Google Business Profile", what: "Ask for reviews and answer them from the app.", color: "#4285f4", mark: "G", live: false, slug: "google", cat: "Marketing" },
+  { id: "adp", name: "ADP", what: "Export employee hours for ADP payroll.", color: "#d0271d", mark: "ADP", live: true, cat: "Payroll" },
   { id: "gusto", name: "Gusto", what: "Send timesheets to payroll.", color: "#f45d48", mark: "g", live: false, slug: "gusto", cat: "Payroll" },
   { id: "adp", name: "ADP", what: "Payroll sync for timesheets and overtime.", color: "#d0271d", mark: "ADP", live: false, slug: "adp", cat: "Payroll" },
   { id: "mailchimp", name: "Mailchimp", what: "Add customers to email campaigns.", color: "#ffe01b", mark: "M", live: false, slug: "mailchimp", cat: "Marketing" },
@@ -88,6 +91,7 @@ export default function Integrations() {
   );
   if (open?.id === "cal") body = <CalendarSync />;
   if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
+  if (open?.id === "adp") body = <AdpExport />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];
   const card = (i: Item) => {
@@ -252,6 +256,33 @@ function DepositCard() {
         {accts?.length === 0 && <option value="">Undeposited Funds (default)</option>}
         {accts?.map((a) => <option key={a.id} value={a.id}>{a.name}{a.type === "undeposited" ? " (default)" : ""}</option>)}
       </select>
+    </div>
+  );
+}
+
+/** Hours export for ADP: pick the pay period, download the file, import it in ADP. */
+function AdpExport() {
+  const { team, timeEntries } = useData();
+  const toast = useToast();
+  const today = new Date();
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const [from, setFrom] = useState(iso(new Date(today.getTime() - 13 * 864e5)));
+  const [to, setTo] = useState(iso(today));
+  function go() {
+    const rows = adpRows(team, timeEntries, from, to);
+    if (rows.length < 2) return toast("No finished time entries in those dates");
+    downloadCsv(`adp-hours-${from}-to-${to}.csv`, rows);
+    toast(`Downloaded ${rows.length - 1} rows`);
+  }
+  return (
+    <div className="stack">
+      <p className="small muted">Pick the pay period and download the hours. Then import the file into ADP as a timecard upload.</p>
+      <div className="grid2">
+        <Field label="From"><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+        <Field label="To"><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+      </div>
+      <button className="btn dark" onClick={go}>Download hours for ADP</button>
+      <p className="small muted" style={{ margin: 0 }}>One row per person per day, with regular and overtime hours. People still clocked in are left out.</p>
     </div>
   );
 }
