@@ -531,7 +531,9 @@ div:focus, section:focus, li:focus, h1:focus, h2:focus, main:focus { outline: no
 .opt-row > .help { font-size: 12px; color: var(--muted); margin-top: -2px; }
 
 .pub { height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: none; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; background: var(--nav); }
-.pub .auth { height: auto; min-height: 0; flex: 1; overflow: visible; }
+/* Grow to fill a short page, but never shrink below the form. min-height: 0 let a tall signup card paint over the footer. */
+.pub .auth { height: auto; min-height: auto; flex: 1 0 auto; overflow: visible; place-items: safe center; }
+.pub > .pubfoot { flex: 0 0 auto; position: relative; }
 .pubfoot { color: rgba(255,255,255,.7) !important; } .pubfoot b, .pubfoot .pf-name { color: #fff !important; }
 .bell-wrap { position: relative; margin-left: auto; flex: none; }
 .bell { position: relative; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--ink); display: grid; place-items: center; cursor: pointer; }
