@@ -10,7 +10,7 @@ import { dealOfferLabel, lookupDeal } from "../../supabase/functions/_shared/dea
 import { Field, PasswordInput } from "../components/ui";
 import EmbeddedStripe from "../components/EmbeddedStripe";
 import { isIOSNative } from "../lib/platform";
-import { PUBLIC_SITE_URL } from "../lib/publicUrl";
+import { PUBLIC_PRIVACY_URL, PUBLIC_SITE_URL, PUBLIC_TERMS_URL } from "../lib/publicUrl";
 import { MIN_PASSWORD, passwordError } from "../lib/safeUrl";
 import { AgreeLine } from "../components/LegalNotice";
 
@@ -35,12 +35,14 @@ export default function Start() {
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<{ email: string; sent: boolean; trialDays: number } | null>(null);
+  const [agreed, setAgreed] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setErr(null);
     if (hasSupabase && !yourName.trim()) return setErr("Enter your name.");
     if (hasSupabase && !biz.trim()) return setErr("Enter your business name.");
+    if (!agreed) return setErr("Please agree to the Terms of Service and Privacy Policy.");
     if (password !== confirm) return setErr("The passwords do not match.");
     const pw = passwordError(password);
     if (hasSupabase && pw) return setErr(pw);
@@ -48,7 +50,7 @@ export default function Start() {
     try {
       if (!hasSupabase || !supabase) { await auth.signUp(email, password, biz.trim()); return; }
       // The account is only created after the card is verified, so unpaid signups never exist.
-      const { data, error } = await supabase.functions.invoke("signup-checkout", { body: { email, name: yourName.trim(), business: biz.trim(), plan: plan.id, interval, ...(deal ? { deal: deal.code } : {}) } });
+      const { data, error } = await supabase.functions.invoke("signup-checkout", { body: { email, name: yourName.trim(), business: biz.trim(), plan: plan.id, interval, terms_accepted: true, ...(deal ? { deal: deal.code } : {}) } });
       if (error) { let m = error.message; try { const ctx = (error as { context?: Response }).context; if (ctx) m = (await ctx.json()).error ?? m; } catch { /* ignore */ } throw new Error(m); }
       setCard(data as { client_secret: string; publishable_key: string; session_id: string });
     } catch (e2) {
@@ -147,10 +149,13 @@ export default function Start() {
         <Field label="Email"><input className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required={hasSupabase} /></Field>
         <Field label="Password"><PasswordInput autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={MIN_PASSWORD} required={hasSupabase} placeholder="At least 8 characters" /></Field>
         <Field label="Confirm password"><PasswordInput autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} minLength={MIN_PASSWORD} required={hasSupabase} placeholder="Type it again" /></Field>
+        <label className="check-row">
+          <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+          <span>I agree to the <a href={PUBLIC_TERMS_URL} target="_blank" rel="noopener">Terms of Service</a> and <a href={PUBLIC_PRIVACY_URL} target="_blank" rel="noopener">Privacy Policy</a>.</span>
+        </label>
         {err && <div className="error-banner" style={{ margin: 0 }}>{err}</div>}
         {info && <div className="notice">{info}</div>}
-        <button className="btn primary block" disabled={busy}>{busy ? "One moment..." : hasSupabase ? "Continue to card" : "Open the demo"}</button>
-        <AgreeLine />
+        <button className="btn primary block" disabled={busy || !agreed}>{busy ? "One moment..." : hasSupabase ? "Continue to card" : "Open the demo"}</button>
         <button type="button" className="btn block" onClick={() => nav("/plans")}>Back to plans</button>
       </form>
     </div>

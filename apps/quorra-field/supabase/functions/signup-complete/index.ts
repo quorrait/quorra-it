@@ -13,6 +13,7 @@ import { normalizeTrialEmail } from "../_shared/trialOffer.ts";
 import { promoFixPatch } from "../_shared/promoRecovery.ts";
 import { emailHasOtherSubscription, ensureTrialPromoWithRetry } from "../_shared/trialSchedule.ts";
 import { checkoutTerms, confirmationTrialLine, lookupDeal, planNameForPrice, subscriptionDiscounts, subscriptionMetadata, trialDaysFromMetadata } from "../_shared/deals.ts";
+import { TERMS_VERSION } from "../_shared/terms.ts";
 
 const CONFIRM_REDIRECT = `${PUBLIC_APP_URL}/`;
 
@@ -57,6 +58,7 @@ handler(async (req) => {
     throw e;
   }
   if (s.status !== "complete" || s.metadata?.signup !== "1" || s.metadata?.email !== email) throw new HttpError(403, "The card step was not completed.");
+  if (s.metadata?.terms !== TERMS_VERSION) throw new HttpError(400, "Please agree to the Terms of Service and Privacy Policy.");
   const si = s.setup_intent as Stripe.SetupIntent | null;
   const pmRaw = si?.payment_method;
   if (si?.status !== "succeeded" || !pmRaw) throw new HttpError(400, "Your card could not be verified. Please try another card.");
@@ -147,11 +149,23 @@ handler(async (req) => {
     ...(promoFixPatch(promoFix) ?? {}),
   }, { onConflict: "owner_id" });
   // The trial exists even if the email provider is down. The sign-in page can send the link again.
+  const acceptedAt = new Date().toISOString();
   try {
-    await db.auth.admin.updateUserById(ownerId, { user_metadata: { ...linked.user.user_metadata, trial_days: terms.trialDays } });
+    await db.auth.admin.updateUserById(ownerId, {
+      user_metadata: { ...linked.user.user_metadata, trial_days: terms.trialDays },
+      app_metadata: { ...linked.user.app_metadata, terms_accepted_at: acceptedAt, terms_version: TERMS_VERSION },
+    });
   } catch (e) {
     console.error("trial days", e);
   }
+  const { error: termsErr } = await db.from("business").upsert({
+    owner_id: ownerId,
+    name: s.metadata?.business || "My Business",
+    email,
+    terms_accepted_at: acceptedAt,
+    terms_version: TERMS_VERSION,
+  }, { onConflict: "owner_id" });
+  if (termsErr) console.error("terms acceptance", termsErr);
   const mailed = await mailConfirmation(email, confirmLink, terms.trialDays);
   if (!mailed.sent) console.error("confirm email", mailed.reason);
   return json({ ok: true, needs_confirm: true, email_sent: mailed.sent, trial_days: terms.trialDays });
