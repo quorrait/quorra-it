@@ -12,6 +12,8 @@ export function qboPending(invoices: Invoice[], payments: Payment[]): QboJob[] {
     const hash = invoiceHash(i);
     if (i.status === "void") { if (i.qbo_id && i.qbo_hash !== "void") out.push({ id: i.id, action: "void", hash, key: `${i.id}:void` }); continue; }
     if (i.status !== "sent" && i.status !== "paid") continue;
+    // History brought in from another product. No QuickBooks id, so do not create an invoice or send its payments.
+    if (i.qbo_hash === "imported" && !i.qbo_id) continue;
     const unpaid = payments.some((p) => p.invoice_id === i.id && !p.qbo_id);
     if (!i.qbo_id || (i.qbo_hash !== hash && i.qbo_hash !== "imported") || unpaid) out.push({ id: i.id, action: "sync", hash, key: `${i.id}:${hash}:${unpaid}` });
   }

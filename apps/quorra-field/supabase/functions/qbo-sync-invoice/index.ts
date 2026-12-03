@@ -3,6 +3,7 @@
 import { admin, assertBilling, handler, HttpError, invoiceTotalCents, json, lineCents, requireUser, type LineItem, accountOwner } from "../_shared/util.ts";
 import { assertFeature } from "../_shared/plan.ts";
 import { getConnection, q, qbo, qboQuery } from "../_shared/qbo.ts";
+import { reuseQboCustomer } from "../_shared/qboMatch.ts";
 
 const dateOnly = (iso: string) => iso.slice(0, 10);
 
@@ -77,6 +78,7 @@ handler(async (req) => {
   }
 
   if (!inv) throw new HttpError(404, "Invoice not found");
+  if (inv.qbo_hash === "imported" && !inv.qbo_id) return json({ ok: true, skipped: true });
   if (inv.status === "draft" || inv.status === "void") throw new HttpError(400, "Only sent or paid invoices can be synced");
 
   const { data: cust } = await db.from("customers").select("*").eq("id", inv.customer_id).eq("owner_id", ownerId).maybeSingle();
@@ -84,12 +86,19 @@ handler(async (req) => {
 
   const conn = await getConnection(ownerId);
 
-  /* 1. Customer: reuse by id, then by name, else create. */
-  let custId: string | null = cust.qbo_id;
-  if (!custId) {
+  /* 1. Customer: reuse by id, then by name, then by email, else create. */
+  let nameId: string | null = null;
+  let emailId: string | null = null;
+  if (!cust.qbo_id) {
     const found = await qboQuery(conn, `select Id from Customer where DisplayName = '${q(cust.name)}'`);
-    custId = found?.Customer?.[0]?.Id ?? null;
+    nameId = found?.Customer?.[0]?.Id ?? null;
   }
+  const email = String(cust.email ?? "").trim();
+  if (!cust.qbo_id && !nameId && email) {
+    const found = await qboQuery(conn, `select Id from Customer where PrimaryEmailAddr = '${q(email)}'`);
+    emailId = found?.Customer?.[0]?.Id ?? null;
+  }
+  let custId = reuseQboCustomer(cust.qbo_id, nameId, emailId);
   if (!custId) {
     const created = await qbo(conn, "POST", "customer", {
       DisplayName: cust.name,

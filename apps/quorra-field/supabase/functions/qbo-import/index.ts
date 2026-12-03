@@ -3,6 +3,7 @@
 import { accountOwner, admin, assertBilling, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import { assertFeature } from "../_shared/plan.ts";
 import { getConnection, qboQuery } from "../_shared/qbo.ts";
+import { appCustomerMatch } from "../_shared/qboMatch.ts";
 
 type Conn = { realm: string; token: string };
 // deno-lint-ignore no-explicit-any
@@ -31,19 +32,29 @@ handler(async (req) => {
   const counts = { customers: 0, invoices: 0, payments: 0 };
 
   /* Customers */
-  const { data: mine } = await db.from("customers").select("id,name,qbo_id").eq("owner_id", owner);
-  const byQbo = new Map((mine ?? []).filter((c) => c.qbo_id).map((c) => [c.qbo_id as string, c.id as string]));
-  const byName = new Map((mine ?? []).map((c) => [String(c.name).trim().toLowerCase(), c]));
+  const { data: loaded } = await db.from("customers").select("id,name,email,qbo_id").eq("owner_id", owner);
+  const mine = [...(loaded ?? [])];
+  const byQbo = new Map(mine.filter((c) => c.qbo_id).map((c) => [c.qbo_id as string, c.id as string]));
   for (const c of await all(conn, "Customer", "where Active = true")) {
     if (byQbo.has(c.Id)) continue;
     const name = String(c.DisplayName ?? "").trim();
     if (!name) continue;
-    const same = byName.get(name.toLowerCase());
-    if (same) { await db.from("customers").update({ qbo_id: c.Id }).eq("id", same.id); byQbo.set(c.Id, same.id as string); continue; }
+    const same = appCustomerMatch(mine, c);
+    if (same) {
+      await db.from("customers").update({ qbo_id: c.Id }).eq("id", same.id);
+      same.qbo_id = c.Id;
+      byQbo.set(c.Id, same.id as string);
+      continue;
+    }
     const a = c.BillAddr ?? {};
     const address = [a.Line1, [a.City, a.CountrySubDivisionCode, a.PostalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-    const { data: row } = await db.from("customers").insert({ owner_id: owner, name, phone: c.PrimaryPhone?.FreeFormNumber ?? "", email: c.PrimaryEmailAddr?.Address ?? "", address, notes: "", qbo_id: c.Id }).select("id").single();
-    if (row) { byQbo.set(c.Id, row.id as string); counts.customers++; }
+    const email = c.PrimaryEmailAddr?.Address ?? "";
+    const { data: row } = await db.from("customers").insert({ owner_id: owner, name, phone: c.PrimaryPhone?.FreeFormNumber ?? "", email, address, notes: "", qbo_id: c.Id }).select("id").single();
+    if (row) {
+      mine.push({ id: row.id as string, name, email, qbo_id: c.Id });
+      byQbo.set(c.Id, row.id as string);
+      counts.customers++;
+    }
   }
 
   /* Invoices */

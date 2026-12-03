@@ -401,7 +401,7 @@ async function applyImport(plan, businessId) {
     n += 1;
     const issued = new Date(`${inv.date.slice(0, 10)}T12:00:00`);
     const saved = await rest("invoices", "POST", {
-      owner_id: businessId, customer_id: id, number: n, job_id: null, status: "sent",
+      owner_id: businessId, customer_id: id, number: n, job_id: null, status: "sent", qbo_hash: "imported",
       items: [{ description: `${inv.description} (${inv.source} #${inv.number})`, qty: 1, unit_cents: inv.total_cents }],
       tax_rate: 0, issued_at: Number.isNaN(issued.getTime()) ? new Date().toISOString() : issued.toISOString(),
       due_at: Number.isNaN(issued.getTime()) ? new Date().toISOString() : issued.toISOString(),
