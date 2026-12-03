@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { apiBase } from "../lib/publicLinks";
+import { Icon } from "./ui";
 
 /** Outside view of the property (street photo, or satellite if none). Quietly hides itself when not set up. */
 export default function HouseView({ address }: { address: string }) {
@@ -29,7 +30,7 @@ export default function HouseView({ address }: { address: string }) {
   }, [addr]);
 
   if (addr.length < 6) return null;
-  if (!src) return failed ? <a className="small" href={link} target="_blank" rel="noopener">View the house on Google Maps</a> : null;
+  if (!src) return failed ? <a className="btn block" href={link} target="_blank" rel="noopener">{Icon.pin} View the house on Google Maps</a> : null;
   return (
     <a href={link} target="_blank" rel="noopener" aria-label="Open in Google Maps">
       <img src={src} alt="Outside view of the property" style={{ width: "100%", borderRadius: 10, display: "block", aspectRatio: "16 / 9", objectFit: "cover" }} />
