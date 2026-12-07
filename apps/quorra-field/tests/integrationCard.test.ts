@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { integrationCardClass, quoConnectedFromRpc } from "../src/lib/integrationCard.ts";
+import { integrationCardClass, integrationGated, quoConnectedFromRpc, quoTextingOn } from "../src/lib/integrationCard.ts";
 
 test("Quo is a live card, and connecting it does not use the coming-soon style", () => {
   assert.equal(integrationCardClass(true, false), "int-card");
   assert.equal(integrationCardClass(true, true), "int-card on");
   assert.equal(integrationCardClass(true, true).includes("soon"), false);
   assert.equal(integrationCardClass(false, false), "int-card soon");
+});
+
+test("Quo texting stays off unless integrations is allowed, even when a number is saved", () => {
+  assert.equal(quoTextingOn({ allowed: false, connected: true, phone: "+19165550100" }), false);
+  assert.equal(quoTextingOn({ allowed: true, connected: true, phone: "+19165550100" }), true);
+  assert.equal(quoTextingOn({ allowed: true, connected: true, phone: "" }), false);
+  assert.equal(integrationGated("quo"), true);
+  assert.equal(integrationGated("adp"), true);
+  assert.equal(integrationGated("zapier"), true);
+  assert.equal(integrationGated("stripe"), false);
+  assert.equal(integrationGated("cal"), false);
+  assert.equal(integrationGated("qbo"), false);
 });
 
 test("quo_public_status is read back as the connected number", () => {

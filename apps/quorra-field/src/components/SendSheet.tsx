@@ -7,6 +7,7 @@ import { invokeEdge } from "../lib/edge";
 import { savePdf } from "../lib/pdf";
 import { sendDoc } from "../lib/sendDoc";
 import { customerDocLink, quoPdfText } from "../lib/quoPdf";
+import { quoTextingOn } from "../lib/integrationCard";
 
 type Mode = "portal" | "plain" | "pdf";
 
@@ -16,8 +17,8 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
   docTitle: string; amount?: string; validUntil?: string; confirmLabel?: string; onConfirm?(): Promise<void>; onClose(): void;
 }) {
   const toast = useToast();
-  const { business } = useData();
-  const quoOn = Boolean(business.quo_connected && business.quo_phone_number);
+  const { business, allows } = useData();
+  const quoOn = quoTextingOn({ allowed: allows("integrations"), connected: business.quo_connected, phone: business.quo_phone_number });
   const [mode, setMode] = useState<Mode | null>(null);
   const [busy, setBusy] = useState<"" | "email" | "quo">("");
   const [problem, setProblem] = useState<string | null>(null);

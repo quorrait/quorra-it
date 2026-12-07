@@ -7,6 +7,7 @@
 //   route "twilio" stays on the shared number (Quorra's own alerts to the business).
 
 import { postQuoMessage, quoForSending, type QuoReady } from "./quo.ts";
+import { featureOn } from "./plan.ts";
 import { isE164, selectSmsProvider, toE164, type SmsRoute } from "./smsRoute.ts";
 
 export interface SendResult { sent: boolean; reason?: string; provider?: "quo" | "twilio"; optedOut?: boolean }
@@ -47,7 +48,12 @@ export async function sendSms(o: { to: string; body: string; ownerId?: string; r
   const content = o.body ?? "";
   if (!content.trim()) return { sent: false, reason: "Nothing to send" };
 
-  const quo: QuoReady = o.ownerId && route !== "twilio" ? await quoForSending(o.ownerId) : { ok: false };
+  // A saved Quo number is left in place. Without integrations it is not used:
+  // a tapped From Quo stops here, and automatic texts fall through to the shared number.
+  let integrations = false;
+  if (o.ownerId && route !== "twilio") integrations = await featureOn(o.ownerId, "integrations");
+  if (route === "quo" && !integrations) return { sent: false, provider: "quo", reason: "Upgrade to Enterprise to text from Quo." };
+  const quo: QuoReady = integrations && o.ownerId ? await quoForSending(o.ownerId) : { ok: false };
   if (!quo.ok && quo.reason && route !== "twilio") return { sent: false, reason: quo.reason };
 
   const provider = selectSmsProvider(route, { connected: quo.ok });

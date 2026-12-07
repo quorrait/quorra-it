@@ -11,7 +11,7 @@ import { TapToPayOnboarding } from "../components/TapToPayOnboarding";
 import { tapToPayOffer } from "../lib/tapToPay";
 import { isManager } from "../lib/access";
 import { invokeEdge } from "../lib/edge";
-import { integrationCardClass } from "../lib/integrationCard";
+import { integrationCardClass, integrationGated } from "../lib/integrationCard";
 import quoIcon from "../assets/quo-icon.png";
 import { adpRows } from "../lib/payrollExport";
 import { downloadCsv } from "../lib/csv";
@@ -51,15 +51,17 @@ export default function Integrations() {
   }
   const connected = (id: string) => (id === "stripe" ? business.stripe_connected : id === "qbo" ? business.qbo_connected : id === "quo" ? Boolean(business.quo_connected) : false);
 
+  const integrationsOk = allows("integrations");
   let body: ReactNode = null;
-  if (open?.id === "stripe") body = (
+  if (open && integrationGated(open.id) && !integrationsOk) body = <UpgradePrompt feature="integrations" title={open.name} />;
+  else if (open?.id === "stripe") body = (
     <div className="stack">
       <p className="small muted">Customers pay invoices by card or Apple and Google Pay, and the money goes straight to your own Stripe account.</p>
       {business.stripe_connected ? <div className="badge good" style={{ alignSelf: "flex-start" }}>Connected</div> : <button className="btn dark" disabled={busy === "stripe"} onClick={() => run("stripe", () => store.stripeConnect())}>{Icon.card} Connect Stripe</button>}
       {tapToPayOffer() === "ready" && Capacitor.getPlatform() === "ios" && <button className="btn block" type="button" onClick={() => setTap(true)}>Set up Tap to Pay on iPhone</button>}
     </div>
-  );
-  if (open?.id === "qbo" && !allows("qbo")) body = <UpgradePrompt feature="qbo" title="QuickBooks Online" />;
+  )
+  else if (open?.id === "qbo" && !allows("qbo")) body = <UpgradePrompt feature="qbo" title="QuickBooks Online" />
   else if (open?.id === "qbo") body = business.qbo_connected ? (
     <div className="stack">
       <p className="small muted">Linked to <b>{business.qbo_company ?? "your company"}</b>. Sent and paid invoices, their customers and their payments go over automatically.</p>
@@ -87,21 +89,22 @@ export default function Integrations() {
       <p className="small muted">Send customers, invoices and payments to QuickBooks so your books stay current without double entry.</p>
       <button className="btn dark" disabled={busy === "qbo"} onClick={() => run("qbo", () => store.qboConnect(), "QuickBooks connected")}>Connect QuickBooks</button>
     </div>
-  );
-  if (open?.id === "cal") body = <CalendarSync />;
-  if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
-  if (open?.id === "adp") body = <AdpExport />;
+  )
+  else if (open?.id === "cal") body = <CalendarSync />
+  else if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />
+  else if (open?.id === "adp") body = <AdpExport />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];
   const card = (i: Item) => {
-    const isConnected = connected(i.id);
+    const locked = integrationGated(i.id) && !integrationsOk;
+    const isConnected = connected(i.id) && !locked;
     return (
-      <button key={i.id} className={integrationCardClass(i.live, isConnected)} disabled={!i.live} onClick={() => i.live && setOpen(i)}>
+      <button key={i.id} className={integrationCardClass(i.live, isConnected)} disabled={!i.live && !locked} onClick={() => (locked || i.live) && setOpen(i)}>
         <span className="int-cat">{i.cat}</span>
         <span className="int-logo"><Logo item={i} /></span>
         <span className="int-name">{i.name}</span>
         <span className="int-what">{i.what}</span>
-        {i.live ? <span className={`int-cta${isConnected ? " on" : ""}`}>{isConnected ? "Connected" : "Set up"}</span> : <span className="int-cta soon">Coming soon</span>}
+        {locked ? <span className="int-cta">{Icon.lock} Enterprise</span> : i.live ? <span className={`int-cta${isConnected ? " on" : ""}`}>{isConnected ? "Connected" : "Set up"}</span> : <span className="int-cta soon">Coming soon</span>}
       </button>
     );
   };
@@ -154,7 +157,7 @@ function QuoPanel({ manager }: { manager: boolean }) {
 
   return (
     <div className="stack">
-      <p className="small muted">Texts you start ask whether to use this phone or your Quo number. Reminders, booking confirmations, nudges and reschedule texts use the Quo number on their own. Quo is included on every plan.</p>
+      <p className="small muted">Texts you start ask whether to use this phone or your Quo number. Reminders, booking confirmations, nudges and reschedule texts use the Quo number when it is connected.</p>
       {problem && <div className="error-banner" style={{ margin: 0 }}>{problem}</div>}
       {status?.connected && status.phoneNumber && !numbers && (
         <div className="stack">

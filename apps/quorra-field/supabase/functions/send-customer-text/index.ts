@@ -1,6 +1,7 @@
 // A person tapped From Quo. Sends that text from the business's Quo number. Signed-in teammates only (leave Verify JWT ON).
 // Does not fall back to the shared Twilio number. The phone must already be on a customer.
 import { accountOwner, admin, assertBilling, handler, HttpError, json, requireUser } from "../_shared/util.ts";
+import { assertFeature } from "../_shared/plan.ts";
 import { sendSms } from "../_shared/notify.ts";
 
 handler(async (req) => {
@@ -16,6 +17,7 @@ handler(async (req) => {
   const db = admin();
   const owner = await accountOwner(user.id);
   await assertBilling(owner);
+  await assertFeature(owner, "integrations");
   const digits = (s: string) => s.replace(/\D/g, "").slice(-10);
   const { data: custs, error: custErr } = await db.from("customers").select("phone").eq("owner_id", owner);
   if (custErr) { console.error(custErr); throw new HttpError(500, "Server error"); }

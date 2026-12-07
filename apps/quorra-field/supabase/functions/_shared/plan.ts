@@ -5,7 +5,7 @@ import { admin, HttpError } from "./util.ts";
 
 const NAMES: Record<string, string> = { basic: "Basic", essentials: "Essentials", enterprise: "Enterprise" };
 const SEATS: Record<string, number> = { basic: 1, essentials: 5, enterprise: 15 };
-const ENTERPRISE = new Set(["qbo", "reports"]);
+const ENTERPRISE = new Set(["qbo", "reports", "integrations"]);
 
 /** Same sentence as downgradeLoginMessage() in src/lib/plans.ts. */
 export function downgradeLoginMessage(active: number, plan: string): string | null {

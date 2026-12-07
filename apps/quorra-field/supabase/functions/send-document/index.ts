@@ -1,6 +1,7 @@
 // Sends a quote or invoice to a customer by email and/or text, as a clean branded message with a link (and an optional PDF).
 // Signed-in team members only (leave Verify JWT ON). Secrets: RESEND_API_KEY, FROM_EMAIL; for texts also TWILIO_*.
 import { accountOwner, admin, appUrl, assertBilling, handler, HttpError, json, requireUser } from "../_shared/util.ts";
+import { assertFeature } from "../_shared/plan.ts";
 import { allowedApi, allowedAppUrl } from "../_shared/safeUrl.ts";
 import { sendEmail, sendSms } from "../_shared/notify.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
@@ -61,6 +62,7 @@ handler(async (req) => {
     });
   }
   if (wantText) {
+    await assertFeature(owner, "integrations");
     // Quo API 2026-03-30 accepts text only, so a PDF is sent as the secure document link in text_body.
     const shown = clip(b.text_body, 1600);
     const smsBody = shown || `Hi ${first}, ${bizName} sent your ${noun} for ${title}${amount ? ` (${amount})` : ""}: ${link}`;

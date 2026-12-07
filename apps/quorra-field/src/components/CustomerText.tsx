@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useData } from "../lib/app";
+import { quoTextingOn } from "../lib/integrationCard";
 import { invokeEdge } from "../lib/edge";
 import { Sheet, useToast } from "./ui";
 
@@ -17,7 +18,8 @@ export async function sendFromQuo(phone: string, body: string): Promise<{ sent: 
 export function TextRouteSheet({ phone, body, title = "Send text", onClose, onPhone, onQuo }: {
   phone: string; body: string; title?: string; onClose(): void; onPhone?(): void; onQuo?(): void;
 }) {
-  const { business } = useData();
+  const { business, allows } = useData();
+  const quoOn = quoTextingOn({ allowed: allows("integrations"), connected: business.quo_connected, phone: business.quo_phone_number });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const number = business.quo_phone_number || "your Quo number";
@@ -36,10 +38,10 @@ export function TextRouteSheet({ phone, body, title = "Send text", onClose, onPh
   return (
     <Sheet title={title} onClose={onClose}>
       <div className="stack">
-        <p className="small muted" style={{ margin: 0 }}>From my phone uses this phone's number. From Quo uses {number}.</p>
+        <p className="small muted" style={{ margin: 0 }}>{quoOn ? `From my phone uses this phone's number. From Quo uses ${number}.` : "From my phone uses this phone's number."}</p>
         {problem && <div className="error-banner" style={{ margin: 0 }}>{problem}</div>}
         <a className="btn" href={smsHref(phone, body)} onClick={() => { onPhone?.(); onClose(); }}>From my phone</a>
-        <button className="btn primary" disabled={busy} onClick={() => void fromQuo()}>{busy ? "Sending..." : "From Quo"}</button>
+        {quoOn && <button className="btn primary" disabled={busy} onClick={() => void fromQuo()}>{busy ? "Sending..." : "From Quo"}</button>}
       </div>
     </Sheet>
   );
@@ -52,10 +54,10 @@ export function TextRouteSheet({ phone, body, title = "Send text", onClose, onPh
 export function CustomerText({ phone, body, className = "btn", children, onPhone }: {
   phone: string; body: string; className?: string; children: ReactNode; onPhone?(): void;
 }) {
-  const { business } = useData();
+  const { business, allows } = useData();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const quo = Boolean(business.quo_connected && business.quo_phone_number);
+  const quo = quoTextingOn({ allowed: allows("integrations"), connected: business.quo_connected, phone: business.quo_phone_number });
   if (!quo) return <a className={className} href={smsHref(phone, body)} onClick={onPhone}>{children}</a>;
   return (
     <>

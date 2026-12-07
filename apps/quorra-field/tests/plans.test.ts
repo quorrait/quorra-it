@@ -29,6 +29,8 @@ test("a trial keeps the plan that was picked", () => {
   assert.equal(planAllows("essentials", "booking_rules"), true);
   assert.equal(planAllows("essentials", "qbo"), false);
   assert.equal(planAllows("essentials", "reports"), false);
+  assert.equal(planAllows("essentials", "integrations"), false);
+  assert.equal(planAllows("basic", "integrations"), false);
 });
 
 test("invoice layout starts at Essentials and open hours are on every plan", () => {
@@ -39,11 +41,13 @@ test("invoice layout starts at Essentials and open hours are on every plan", () 
   assert.equal(planAllows("enterprise", "custom_layout"), true);
   assert.equal(planAllows("enterprise", "qbo"), true);
   assert.equal(planAllows("enterprise", "reports"), true);
+  assert.equal(planAllows("enterprise", "integrations"), true);
   assert.equal(FEATURE_PLAN.custom_layout.name, "Essentials");
   assert.equal(FEATURE_PLAN.booking_rules.name, "Basic");
   assert.equal(FEATURE_PLAN.qbo.name, "Enterprise");
   assert.equal(FEATURE_PLAN.reports.name, "Enterprise");
-  const locked: GatedFeature[] = ["qbo", "reports"];
+  assert.equal(FEATURE_PLAN.integrations.name, "Enterprise");
+  const locked: GatedFeature[] = ["qbo", "reports", "integrations"];
   for (const feature of locked) assert.equal(planAllows("essentials", feature), false);
   assert.equal(PLAN_FEATURES.enterprise.includes("custom_layout"), true);
   assert.equal(PLAN_FEATURES.basic.includes("booking_rules"), true);
@@ -59,6 +63,8 @@ test("a business override unlocks a feature without changing the plan or its sea
   assert.equal(featureAllowed("essentials", "booking"), true);
   assert.equal(featureAllowed("basic", "reports", ["reports"]), true);
   assert.equal(featureAllowed("basic", "qbo", ["reports"]), false);
+  assert.equal(featureAllowed("essentials", "integrations"), false);
+  assert.equal(featureAllowed("essentials", "integrations", ["integrations"]), true);
   assert.equal(seatLimit("essentials"), 5);
 });
 

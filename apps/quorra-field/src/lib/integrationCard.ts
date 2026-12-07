@@ -5,6 +5,16 @@ export function quoConnectedFromRpc(data: unknown): { quo_connected: boolean; qu
   return { quo_connected: Boolean(phone), quo_phone_number: phone };
 }
 
+/** Quo send buttons. A saved connection is ignored when the plan does not include integrations. */
+export function quoTextingOn(opts: { allowed: boolean; connected?: boolean; phone?: string | null }): boolean {
+  return Boolean(opts.allowed && opts.connected && opts.phone);
+}
+
+/** Stripe and phone calendar stay on every plan. QuickBooks has its own gate. Other cards use integrations. */
+export function integrationGated(id: string): boolean {
+  return id !== "stripe" && id !== "cal" && id !== "qbo";
+}
+
 /** Live cards stay full color. Coming-soon cards get the gray treatment. Connected adds the same green state as Stripe and QuickBooks. */
 export function integrationCardClass(live: boolean, connected: boolean): string {
   return ["int-card", live ? "" : "soon", connected ? "on" : ""].filter(Boolean).join(" ");

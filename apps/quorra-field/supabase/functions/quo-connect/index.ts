@@ -3,6 +3,7 @@
 // Actions: connect (check the key, save it, return numbers), numbers (list again), select (pick the from number),
 // disconnect, status. The key is never returned.
 import { accountOwner, admin, assertBilling, assertOwnerOrManager, handler, HttpError, json, requireUser } from "../_shared/util.ts";
+import { assertFeature } from "../_shared/plan.ts";
 import { cleanQuoKey, decryptApiKey, encryptApiKey, listQuoNumbers } from "../_shared/quo.ts";
 
 const NOT_READY = "Quo storage is not ready. Run the latest database update, then try again.";
@@ -12,6 +13,7 @@ handler(async (req) => {
   const user = await requireUser(req);
   const owner = await accountOwner(user.id);
   await assertBilling(owner);
+  await assertFeature(owner, "integrations");
   await assertOwnerOrManager(user.id, owner, "Only an owner or manager can connect Quo");
   const b = await req.json().catch(() => null);
   const action = typeof b?.action === "string" ? b.action : "";

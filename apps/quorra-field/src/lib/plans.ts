@@ -19,7 +19,7 @@ export type PlanId = Plan["id"];
  * booking_rules is on every plan, including Basic, a trial, and a custom or
  * unknown plan (those resolve to Basic). custom_layout is the invoice and
  * estimate layout plus the website lead form; both use this one key.
- * Keep this list identical to plan_allows() in supabase/migrations/0066_plan_allows_layout_hours.sql.
+ * Keep this list identical to plan_allows() in supabase/migrations/0069_integrations_plan.sql.
  */
 export type GatedFeature =
   | "booking"
@@ -31,11 +31,12 @@ export type GatedFeature =
   | "qbo"
   | "custom_layout"
   | "reports"
-  | "booking_rules";
+  | "booking_rules"
+  | "integrations";
 
 const EVERY_PLAN_FEATURES = ["booking_rules"] as const satisfies readonly GatedFeature[];
 const ESSENTIALS_FEATURES = ["booking", "reminders", "reschedule_texts", "timesheets", "purchase_orders", "service_plans", "custom_layout"] as const satisfies readonly GatedFeature[];
-const ENTERPRISE_ONLY = ["qbo", "reports"] as const satisfies readonly GatedFeature[];
+const ENTERPRISE_ONLY = ["qbo", "reports", "integrations"] as const satisfies readonly GatedFeature[];
 
 export const PLAN_FEATURES: Record<PlanId, readonly GatedFeature[]> = {
   basic: EVERY_PLAN_FEATURES,
@@ -57,6 +58,7 @@ export const FEATURE_PLAN: Record<GatedFeature, { id: PlanId; name: string }> = 
   custom_layout: { id: "essentials", name: "Essentials" },
   reports: { id: "enterprise", name: "Enterprise" },
   booking_rules: { id: "basic", name: "Basic" },
+  integrations: { id: "enterprise", name: "Enterprise" },
 };
 
 export const seatLimit = (plan: PlanId) => PLAN_SEATS[plan];
@@ -145,6 +147,7 @@ export const PLANS: Plan[] = [
     "Everything in Essentials, plus:",
     "Up to 15 logins with roles",
     "QuickBooks Online sync",
+    "Quo texting and other integrations",
     "Reports, earnings, commission and labor cost tracking",
     "Onboarding call and data import help",
     "Phone support",
@@ -173,6 +176,7 @@ export const EVERY_PLAN = [
   "Website lead form and Leads",
   "Your own invoice layout and lead form design",
   "QuickBooks Online sync",
+  "Quo texting and other integrations",
   "On my way and arrived check-ins",
   "Timesheets with overtime, edit history and custom pay periods",
   "Commission tracking and labor cost reports",
