@@ -13,6 +13,7 @@ import { isManager } from "../lib/access";
 import { invokeEdge } from "../lib/edge";
 import { integrationCardClass, integrationGated } from "../lib/integrationCard";
 import quoIcon from "../assets/quo-icon.png";
+import adpIcon from "../assets/adp-icon.svg";
 import { adpRows } from "../lib/payrollExport";
 import { downloadCsv } from "../lib/csv";
 
@@ -29,7 +30,7 @@ const ITEMS: Item[] = [
   { id: "zapier", name: "Zapier", what: "Connect Quorra Dispatch to thousands of other apps.", color: "#ff4a00", mark: "Z", live: false, slug: "zapier", cat: "Automation" },
   { id: "gads", name: "Google Ads", what: "See which ads bring in leads and paid jobs.", color: "#4285f4", mark: "Ad", live: false, slug: "googleads", cat: "Marketing" },
   { id: "gbp", name: "Google Business Profile", what: "Ask for reviews and answer them from the app.", color: "#4285f4", mark: "G", live: false, slug: "google", cat: "Marketing" },
-  { id: "adp", name: "ADP", what: "Export employee hours for ADP payroll.", color: "#d0271d", mark: "ADP", live: true, slug: "adp", cat: "Payroll" },
+  { id: "adp", name: "ADP", what: "Export employee hours for ADP payroll.", color: "#d0271d", mark: "ADP", live: false, cat: "Payroll" },
   { id: "gusto", name: "Gusto", what: "Send timesheets to payroll.", color: "#f45d48", mark: "g", live: false, slug: "gusto", cat: "Payroll" },
   { id: "mailchimp", name: "Mailchimp", what: "Add customers to email campaigns.", color: "#ffe01b", mark: "M", live: false, slug: "mailchimp", cat: "Marketing" },
   { id: "sheets", name: "Google Sheets", what: "Export customers, jobs and invoices automatically.", color: "#0f9d58", mark: "Sh", live: false, slug: "googlesheets", cat: "Reporting" },
@@ -91,8 +92,7 @@ export default function Integrations() {
     </div>
   )
   else if (open?.id === "cal") body = <CalendarSync />
-  else if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />
-  else if (open?.id === "adp") body = <AdpExport />;
+  else if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];
   const card = (i: Item) => {
@@ -204,6 +204,7 @@ function QuoPanel({ manager }: { manager: boolean }) {
 function Logo({ item }: { item: Item }) {
   const [bad, setBad] = useState(!item.slug);
   if (item.id === "quo") return <img src={quoIcon} alt="Quo" width={36} height={36} />;
+  if (item.id === "adp") return <img src={adpIcon} alt="ADP" width={36} height={36} />;
   if (bad) return <span style={{ color: item.color, fontWeight: 800, fontSize: 24 }}>{item.mark}</span>;
   return <img src={`https://cdn.simpleicons.org/${item.slug}`} alt={item.name} width={36} height={36} onError={() => setBad(true)} />;
 }
@@ -262,7 +263,7 @@ function DepositCard() {
   );
 }
 
-/** Hours export for ADP: pick the pay period, download the file, import it in ADP. */
+/** Hours export for ADP. Kept for when the integration is finished. Not opened from the UI. */
 function AdpExport() {
   const { team, timeEntries } = useData();
   const toast = useToast();

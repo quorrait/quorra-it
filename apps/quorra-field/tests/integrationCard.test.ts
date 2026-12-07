@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { integrationCardClass, integrationGated, quoConnectedFromRpc, quoTextingOn } from "../src/lib/integrationCard.ts";
+
+const integrationsPage = readFileSync(new URL("../src/pages/Integrations.tsx", import.meta.url), "utf8");
 
 test("Quo is a live card, and connecting it does not use the coming-soon style", () => {
   assert.equal(integrationCardClass(true, false), "int-card");
@@ -19,6 +22,17 @@ test("Quo texting stays off unless integrations is allowed, even when a number i
   assert.equal(integrationGated("stripe"), false);
   assert.equal(integrationGated("cal"), false);
   assert.equal(integrationGated("qbo"), false);
+});
+
+test("ADP is one coming-soon card and its logo is the bundled mark", () => {
+  const cards = integrationsPage.match(/id: "adp"/g) ?? [];
+  assert.equal(cards.length, 1);
+  assert.match(integrationsPage, /id: "adp"[\s\S]*?live: false/);
+  assert.doesNotMatch(integrationsPage, /open\?\.id === "adp"/);
+  assert.match(integrationsPage, /adp-icon\.svg/);
+  const svg = readFileSync(new URL("../src/assets/adp-icon.svg", import.meta.url), "utf8");
+  assert.match(svg, /fill="#D0271D"/);
+  assert.match(svg, /<path /);
 });
 
 test("quo_public_status is read back as the connected number", () => {
