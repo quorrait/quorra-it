@@ -12,6 +12,7 @@ import PriceGuide from "./PriceGuide";
 import { defaultTaxRate } from "../lib/stateTax";
 import DurationField from "./DurationField";
 import { LineItemsEditor, type Row, rowsToItems, toRow } from "./LineItems";
+import { nextEstimateNumber } from "../lib/estimateNumber";
 
 export default function EstimateForm({ estimate, customerId, title: defaultTitle, onClose, onSaved }: {
   estimate?: Estimate;
@@ -82,11 +83,11 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
       const recommended = tiers?.find((t) => t.id === "better")?.items ?? tiers?.[0].items;
       const locked = Boolean(estimate && (estimate.chosen_tier || estimate.status !== "draft"));
       const saveItems = !tiers || !recommended ? items : locked && estimate ? estimate.items : recommended;
-      const saved = await store.saveRow("estimates", {
+      // Continue past the highest estimate already saved. 1001 is only the first number on an empty account.
+      const payload = {
         // Only touched when options are on or being turned off, so older databases keep working.
         ...(tiers || estimate?.tiers ? { tiers, chosen_tier: estimate?.chosen_tier ?? null } : {}),
         id: estimate?.id,
-        number: estimate?.number ?? Math.max(2000, ...estimates.map((e) => e.number)) + 1,
         customer_id: cid,
         title: title.trim(),
         status: estimate?.status ?? "draft",
@@ -98,7 +99,17 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         duration_min: Math.round((parseFloat(hours) || 0) * 60),
         job_id: estimate?.job_id ?? null,
         invoice_id: estimate?.invoice_id ?? null,
-      });
+      };
+      let number = estimate?.number ?? nextEstimateNumber(estimates.map((e) => e.number));
+      let saved;
+      try {
+        saved = await store.saveRow("estimates", { ...payload, number });
+      } catch (err) {
+        if (estimate || (err as { code?: string })?.code !== "23505") throw err;
+        const fresh = await store.listRows("estimates");
+        number = nextEstimateNumber(fresh.map((e) => e.number));
+        saved = await store.saveRow("estimates", { ...payload, number });
+      }
       await refresh();
       toast(estimate ? "Estimate updated" : "Estimate created");
       onSaved?.(saved);
