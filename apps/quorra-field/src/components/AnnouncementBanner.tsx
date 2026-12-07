@@ -5,7 +5,9 @@ import { Capacitor } from "@capacitor/core";
 import { useAuth } from "../lib/app";
 import {
   ANNOUNCEMENT_COLUMNS,
+  announcementFilter,
   announcementLink,
+  forBusiness,
   linkLabel,
   parseAnnouncements,
   readDismissed,
@@ -42,14 +44,23 @@ export default function AnnouncementBanner() {
       return;
     }
     let live = true;
-    void supabase
-      .from("announcements")
-      .select(ANNOUNCEMENT_COLUMNS)
-      .order("starts_at", { ascending: false })
-      .then(({ data, error }) => {
-        if (!live || error) return;
-        setRows(parseAnnouncements(data));
-      });
+    void (async () => {
+      const business = await supabase!.from("business").select("owner_id").maybeSingle();
+      if (!live || business.error) return;
+      const ownerId = business.data && typeof business.data === "object" ? (business.data as { owner_id?: unknown }).owner_id : null;
+      const filter = announcementFilter(ownerId);
+      if (!filter) {
+        setRows([]);
+        return;
+      }
+      const { data, error } = await supabase!
+        .from("announcements")
+        .select(ANNOUNCEMENT_COLUMNS)
+        .or(filter)
+        .order("starts_at", { ascending: false });
+      if (!live || error) return;
+      setRows(forBusiness(parseAnnouncements(data), typeof ownerId === "string" ? ownerId : null));
+    })();
     return () => { live = false; };
   }, [email]);
 

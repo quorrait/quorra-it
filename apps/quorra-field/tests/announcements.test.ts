@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  announcementFilter,
   announcementLink,
+  forBusiness,
   linkLabel,
   parseAnnouncements,
+  targetsBusiness,
   readDismissed,
   storageKey,
   visibleAnnouncements,
@@ -13,7 +16,7 @@ import {
 } from "../src/lib/announcements.ts";
 
 function row(partial: Partial<Announcement> & Pick<Announcement, "id" | "level" | "dismissible">): Announcement {
-  return { title: partial.id, body: "", link_url: null, link_label: null, starts_at: "", ...partial };
+  return { title: partial.id, body: "", link_url: null, link_label: null, starts_at: "", target_owner_ids: null, ...partial };
 }
 
 test("dismissed announcements stay hidden for that person, and a non-dismissible critical stays", () => {
@@ -47,6 +50,22 @@ test("the link button accepts an in-app path or an http page, and rejects a scri
   assert.equal(linkLabel("  "), "Open");
 });
 
+test("a global announcement is for every business, and a list is only those owners", () => {
+  const owner = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  const rows = [
+    row({ id: "all", level: "info", dismissible: true, target_owner_ids: null }),
+    row({ id: "mine", level: "warning", dismissible: true, target_owner_ids: [owner] }),
+    row({ id: "theirs", level: "critical", dismissible: false, target_owner_ids: [other] }),
+  ];
+  assert.deepEqual(forBusiness(rows, owner).map((item) => item.id), ["all", "mine"]);
+  assert.equal(targetsBusiness(null, owner), true);
+  assert.equal(targetsBusiness([], owner), false);
+  assert.equal(announcementFilter(owner), `target_owner_ids.is.null,target_owner_ids.cs.{${owner}}`);
+  assert.equal(announcementFilter("not-an-id"), null);
+  assert.equal(announcementFilter(null), null);
+});
+
 test("a fetched row keeps its level and drops a blank title", () => {
   const parsed = parseAnnouncements([
     { id: "1", title: " Hello ", body: "Line\n2", level: "success", link_url: "https://example.com", link_label: "Details", dismissible: true, starts_at: "2026-01-01" },
@@ -58,6 +77,9 @@ test("a fetched row keeps its level and drops a blank title", () => {
   assert.equal(parsed[0].level, "success");
   assert.equal(parsed[1].level, "info");
   assert.equal(parsed[1].dismissible, false);
+  assert.equal(parsed[0].target_owner_ids, null);
+  const aimed = parseAnnouncements([{ id: "4", title: "One shop", body: "Hi", level: "info", target_owner_ids: ["11111111-1111-4111-8111-111111111111"] }]);
+  assert.deepEqual(aimed[0].target_owner_ids, ["11111111-1111-4111-8111-111111111111"]);
 });
 
 test("the banner sits in the signed-in layout, including the native shell", () => {
@@ -68,6 +90,8 @@ test("the banner sits in the signed-in layout, including the native shell", () =
   assert.match(banner, /Capacitor\.isNativePlatform\(\)/);
   assert.match(banner, /Browser\.open/);
   assert.match(banner, /localStorage\.setItem\(storageKey\(email\)/);
+  assert.match(banner, /announcementFilter/);
+  assert.match(banner, /\.or\(filter\)/);
 });
 
 test("signed-in people can read live announcements and cannot write them", () => {
@@ -87,4 +111,14 @@ test("signed-in people can read live announcements and cannot write them", () =>
   assert.doesNotMatch(sql, /for update/);
   assert.doesNotMatch(sql, /for delete/);
   assert.doesNotMatch(sql, /grant insert|grant update|grant delete|grant all/i);
+});
+
+test("each business reads global announcements and ones aimed at its owner", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/0067_announcement_targets.sql", import.meta.url), "utf8");
+  assert.match(sql, /add column if not exists target_owner_ids uuid\[\]/);
+  assert.match(sql, /target_owner_ids is null/);
+  assert.match(sql, /public\.account_id\(\) = any \(target_owner_ids\)/);
+  assert.match(sql, /for select/);
+  assert.match(sql, /to authenticated/);
+  assert.doesNotMatch(sql, /for insert|for update|for delete/);
 });

@@ -12,9 +12,13 @@ export interface Announcement {
   link_label: string | null;
   dismissible: boolean;
   starts_at: string;
+  /** Null means every business. Otherwise only these owner ids. */
+  target_owner_ids: string[] | null;
 }
 
-export const ANNOUNCEMENT_COLUMNS = "id,title,body,level,link_url,link_label,dismissible,starts_at";
+export const ANNOUNCEMENT_COLUMNS = "id,title,body,level,link_url,link_label,dismissible,starts_at,target_owner_ids";
+
+const OWNER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const LEVEL_RANK: Record<AnnouncementLevel, number> = { critical: 0, warning: 1, success: 2, info: 3 };
 
@@ -44,6 +48,25 @@ export function isShown(row: Pick<Announcement, "id" | "dismissible">, dismissed
   return !dismissed.has(row.id);
 }
 
+/** Null targets are for every business. A list is only those owner ids. */
+export function targetsBusiness(targets: readonly string[] | null | undefined, ownerId: string | null | undefined): boolean {
+  if (targets == null) return true;
+  const id = (ownerId ?? "").trim();
+  if (!id) return false;
+  return targets.includes(id);
+}
+
+export function forBusiness<T extends { target_owner_ids: string[] | null }>(rows: readonly T[], ownerId: string | null | undefined): T[] {
+  return rows.filter((row) => targetsBusiness(row.target_owner_ids, ownerId));
+}
+
+/** PostgREST filter: global rows, plus rows whose target list contains this business. */
+export function announcementFilter(ownerId: unknown): string | null {
+  const id = typeof ownerId === "string" ? ownerId.trim() : "";
+  if (!OWNER_ID.test(id)) return null;
+  return `target_owner_ids.is.null,target_owner_ids.cs.{${id}}`;
+}
+
 /** Live rows the person has not dismissed. Critical and any other non-dismissible row stays. */
 export function visibleAnnouncements<T extends Pick<Announcement, "id" | "dismissible" | "level">>(rows: readonly T[], dismissed: ReadonlySet<string>): T[] {
   return rows
@@ -51,6 +74,12 @@ export function visibleAnnouncements<T extends Pick<Announcement, "id" | "dismis
     .filter(({ row }) => isShown(row, dismissed))
     .sort((a, b) => LEVEL_RANK[a.row.level] - LEVEL_RANK[b.row.level] || a.index - b.index)
     .map(({ row }) => row);
+}
+
+function parseTargets(value: unknown): string[] | null {
+  if (value == null) return null;
+  if (!Array.isArray(value)) return [];
+  return value.filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 function asLevel(value: unknown): AnnouncementLevel {
@@ -75,6 +104,7 @@ export function parseAnnouncements(data: unknown): Announcement[] {
       link_label: typeof row.link_label === "string" ? row.link_label : null,
       dismissible: row.dismissible !== false,
       starts_at: typeof row.starts_at === "string" ? row.starts_at : "",
+      target_owner_ids: parseTargets(row.target_owner_ids),
     });
   }
   return rows;
