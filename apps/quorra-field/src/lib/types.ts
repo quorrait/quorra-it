@@ -37,6 +37,7 @@ export interface Business {
   notify_email?: string; // who is emailed when something is booked or moved
   notify_phone?: string;
   hours?: BusinessHours; // open hours for customer scheduling
+  feature_overrides?: string[]; // server-set extra feature keys; the plan and seat count stay as they are
 }
 export interface Vendor { name: string; phone?: string; email?: string }
 export interface PayPeriod { type?: "weekly" | "biweekly" | "semimonthly" | "monthly" | "custom"; anchor?: string; from?: string; to?: string } // anchor: a date a period starts on (weekly/biweekly)

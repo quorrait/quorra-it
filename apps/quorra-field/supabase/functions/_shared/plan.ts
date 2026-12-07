@@ -1,5 +1,6 @@
 // Server copy of the seat numbers and upgrade names in src/lib/plans.ts.
 // The allow/deny decision itself is plan_allows() in the database, so the two cannot drift on a check.
+// plan_allows() is also true when the feature is in that business's feature_overrides. assertFeature follows it.
 import { admin, HttpError } from "./util.ts";
 
 const NAMES: Record<string, string> = { basic: "Basic", essentials: "Essentials", enterprise: "Enterprise" };

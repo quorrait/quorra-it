@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { downgradeLoginMessage, FEATURE_PLAN, normalizePlanId, planAllows, PLAN_FEATURES, PLAN_SEATS, resolvePlanId, seatLimit, type GatedFeature, type PlanId } from "../src/lib/plans.ts";
+import { downgradeLoginMessage, FEATURE_PLAN, featureAllowed, normalizePlanId, planAllows, PLAN_FEATURES, PLAN_SEATS, resolvePlanId, seatLimit, type GatedFeature, type PlanId } from "../src/lib/plans.ts";
 
 test("an unknown or legacy plan is Basic and is not unlimited", () => {
   for (const name of ["Quorra Dispatch", "", null, "price_123", "Gold"]) {
@@ -47,6 +47,19 @@ test("invoice layout starts at Essentials and open hours are on every plan", () 
   for (const feature of locked) assert.equal(planAllows("essentials", feature), false);
   assert.equal(PLAN_FEATURES.enterprise.includes("custom_layout"), true);
   assert.equal(PLAN_FEATURES.basic.includes("booking_rules"), true);
+});
+
+test("a business override unlocks a feature without changing the plan or its seats", () => {
+  assert.equal(planAllows("essentials", "qbo"), false);
+  assert.equal(planAllows("essentials", "reports"), false);
+  assert.equal(featureAllowed("essentials", "qbo", ["qbo", "reports"]), true);
+  assert.equal(featureAllowed("essentials", "reports", ["qbo", "reports"]), true);
+  assert.equal(featureAllowed("essentials", "qbo", []), false);
+  assert.equal(featureAllowed("essentials", "qbo"), false);
+  assert.equal(featureAllowed("essentials", "booking"), true);
+  assert.equal(featureAllowed("basic", "reports", ["reports"]), true);
+  assert.equal(featureAllowed("basic", "qbo", ["reports"]), false);
+  assert.equal(seatLimit("essentials"), 5);
 });
 
 test("comped, staff, and the sample demo are Enterprise", () => {

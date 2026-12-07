@@ -12,7 +12,7 @@ import { createDemoStore, resetDemoData } from "./demoStore";
 import { createSupabaseStore, setStoreWritesBlocked } from "./supabaseStore";
 import { demoMode, hasSupabase, supabase } from "./supabase";
 import { demoPlanPreview } from "./demoMode";
-import { planAllows, planLabel, resolvePlanId, seatLimit, type GatedFeature, type PlanId } from "./plans";
+import { featureAllowed, planLabel, resolvePlanId, seatLimit, type GatedFeature, type PlanId } from "./plans";
 import { isIOSNative } from "./platform";
 import { billingPhase, type BillingPhase } from "./billingPhase";
 import { PUBLIC_APP_URL } from "./publicUrl";
@@ -388,7 +388,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const locked = phase === "lapsed" || phase === "closed";
   const preview = demoMode ? demoPlanPreview() : null;
   const planId: PlanId = preview ?? serverPlan ?? resolvePlanId(subscription?.plan, { demo: demoMode, comped: Boolean(subscription?.comped), staff: platformStaff });
-  const allows = (f: GatedFeature) => planAllows(planId, f);
+  const featureOverrides = business.feature_overrides;
+  const featureOverrideKey = (featureOverrides ?? []).join(",");
+  const allows = (f: GatedFeature) => featureAllowed(planId, f, featureOverrides);
   const visibleJobs = me.role === "Technician" ? jobs.filter((j) => j.assigned_to === me.name) : jobs;
 
   // First time QuickBooks is linked: bring their existing customers, invoices and payments in, so the earnings numbers are right.
@@ -397,7 +399,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!hasSupabase || !allows("qbo") || !me.isOwner || !business.qbo_connected || business.qbo_imported_at || loading || qboImporting.current) return;
     qboImporting.current = true;
     void store.qboImport().then(() => refresh()).catch(() => undefined);
-  }, [business.qbo_connected, business.qbo_imported_at, loading, me.isOwner, store, refresh, planId]);
+  }, [business.qbo_connected, business.qbo_imported_at, loading, me.isOwner, store, refresh, planId, featureOverrideKey]);
 
   // QuickBooks connected: send sent and paid invoices (and their payments) over automatically, once per change.
   const qboTried = useRef(new Set<string>());
@@ -411,7 +413,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       for (const x of todo.slice(0, 10)) { try { await store.qboSyncInvoice(x.id, { action: x.action, hash: x.hash }); did = true; } catch { /* Integrations has a Sync everything backup */ } }
       if (did) void refresh();
     })();
-  }, [invoices, payments, business.qbo_connected, loading, me.isOwner, store, refresh, planId]);
+  }, [invoices, payments, business.qbo_connected, loading, me.isOwner, store, refresh, planId, featureOverrideKey]);
 
   const setLoginActive = useCallback(async (teamMemberId: string, active: boolean) => {
     if (!hasSupabase || !supabase) {

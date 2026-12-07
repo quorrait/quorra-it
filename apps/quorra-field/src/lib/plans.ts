@@ -63,6 +63,14 @@ export const seatLimit = (plan: PlanId) => PLAN_SEATS[plan];
 export const planAllows = (plan: PlanId, feature: GatedFeature) => PLAN_FEATURES[plan].includes(feature);
 
 /**
+ * The plan matrix, or a name in business.feature_overrides.
+ * An override does not change the plan or the seat count. Same rule as plan_allows().
+ */
+export function featureAllowed(plan: PlanId, feature: GatedFeature, overrides?: readonly string[] | null): boolean {
+  return planAllows(plan, feature) || (overrides ?? []).includes(feature);
+}
+
+/**
  * Map a stored plan name or Stripe price id to a plan.
  * Unknown values, including the old single-plan label "Quorra Dispatch", are Basic.
  * They are never unlimited. Comped accounts and Quorra staff are Enterprise.

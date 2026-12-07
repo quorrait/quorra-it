@@ -93,8 +93,8 @@ export function createSupabaseStore(): Store {
       guardWrite();
       const current = await this.getBusiness();
       // Connection flags are only ever changed by the server-side functions.
-      const { qbo_connected: _q, qbo_company: _c, stripe_connected: _s, quo_connected: _qc, quo_phone_number: _qp, ...safe } = patch;
-      void _q; void _c; void _s; void _qc; void _qp;
+      const { qbo_connected: _q, qbo_company: _c, stripe_connected: _s, quo_connected: _qc, quo_phone_number: _qp, feature_overrides: _fo, ...safe } = patch;
+      void _q; void _c; void _s; void _qc; void _qp; void _fo;
       const { data, error } = await sb()
         .from("business")
         .update({ ...safe })
