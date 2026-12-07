@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { downgradeLoginMessage, normalizePlanId, planAllows, PLAN_FEATURES, PLAN_SEATS, resolvePlanId, seatLimit } from "../src/lib/plans.ts";
+import { downgradeLoginMessage, FEATURE_PLAN, normalizePlanId, planAllows, PLAN_FEATURES, PLAN_SEATS, resolvePlanId, seatLimit, type GatedFeature, type PlanId } from "../src/lib/plans.ts";
 
 test("an unknown or legacy plan is Basic and is not unlimited", () => {
   for (const name of ["Quorra Dispatch", "", null, "price_123", "Gold"]) {
@@ -9,6 +9,8 @@ test("an unknown or legacy plan is Basic and is not unlimited", () => {
   assert.equal(seatLimit("basic"), 1);
   assert.equal(planAllows("basic", "booking"), false);
   assert.equal(planAllows("basic", "qbo"), false);
+  assert.equal(planAllows("basic", "custom_layout"), false);
+  assert.equal(planAllows("basic", "booking_rules"), true);
 });
 
 test("named plans and Stripe price ids map to the same three plans", () => {
@@ -23,8 +25,28 @@ test("a trial keeps the plan that was picked", () => {
   assert.equal(normalizePlanId("Essentials"), "essentials");
   assert.equal(planAllows("essentials", "timesheets"), true);
   assert.equal(planAllows("essentials", "reminders"), true);
+  assert.equal(planAllows("essentials", "custom_layout"), true);
+  assert.equal(planAllows("essentials", "booking_rules"), true);
   assert.equal(planAllows("essentials", "qbo"), false);
-  assert.equal(planAllows("essentials", "booking_rules"), false);
+  assert.equal(planAllows("essentials", "reports"), false);
+});
+
+test("invoice layout starts at Essentials and open hours are on every plan", () => {
+  const plans: PlanId[] = ["basic", "essentials", "enterprise"];
+  for (const plan of plans) assert.equal(planAllows(plan, "booking_rules"), true);
+  assert.equal(planAllows("basic", "custom_layout"), false);
+  assert.equal(planAllows("essentials", "custom_layout"), true);
+  assert.equal(planAllows("enterprise", "custom_layout"), true);
+  assert.equal(planAllows("enterprise", "qbo"), true);
+  assert.equal(planAllows("enterprise", "reports"), true);
+  assert.equal(FEATURE_PLAN.custom_layout.name, "Essentials");
+  assert.equal(FEATURE_PLAN.booking_rules.name, "Basic");
+  assert.equal(FEATURE_PLAN.qbo.name, "Enterprise");
+  assert.equal(FEATURE_PLAN.reports.name, "Enterprise");
+  const locked: GatedFeature[] = ["qbo", "reports"];
+  for (const feature of locked) assert.equal(planAllows("essentials", feature), false);
+  assert.equal(PLAN_FEATURES.enterprise.includes("custom_layout"), true);
+  assert.equal(PLAN_FEATURES.basic.includes("booking_rules"), true);
 });
 
 test("comped, staff, and the sample demo are Enterprise", () => {

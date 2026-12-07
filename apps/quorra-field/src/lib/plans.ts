@@ -13,10 +13,13 @@ export interface Plan {
 export type PlanId = Plan["id"];
 
 /**
- * Features that are not on every plan. Core work (jobs, calendar, estimates,
+ * Features plan_allows() can grant. Core work (jobs, calendar, estimates,
  * invoices, payments, portal, leads, on-my-way, price book, CSV import, and
- * in-app notifications) is included on Basic and is not listed here.
- * Keep this list identical to plan_allows() in supabase/migrations/0039_plan_gating.sql.
+ * in-app notifications) is included on every plan and is not listed here.
+ * booking_rules is on every plan, including Basic, a trial, and a custom or
+ * unknown plan (those resolve to Basic). custom_layout is the invoice and
+ * estimate layout plus the website lead form; both use this one key.
+ * Keep this list identical to plan_allows() in supabase/migrations/0066_plan_allows_layout_hours.sql.
  */
 export type GatedFeature =
   | "booking"
@@ -30,13 +33,14 @@ export type GatedFeature =
   | "reports"
   | "booking_rules";
 
-const ESSENTIALS_FEATURES = ["booking", "reminders", "reschedule_texts", "timesheets", "purchase_orders", "service_plans"] as const satisfies readonly GatedFeature[];
-const ENTERPRISE_ONLY = ["qbo", "custom_layout", "reports", "booking_rules"] as const satisfies readonly GatedFeature[];
+const EVERY_PLAN_FEATURES = ["booking_rules"] as const satisfies readonly GatedFeature[];
+const ESSENTIALS_FEATURES = ["booking", "reminders", "reschedule_texts", "timesheets", "purchase_orders", "service_plans", "custom_layout"] as const satisfies readonly GatedFeature[];
+const ENTERPRISE_ONLY = ["qbo", "reports"] as const satisfies readonly GatedFeature[];
 
 export const PLAN_FEATURES: Record<PlanId, readonly GatedFeature[]> = {
-  basic: [],
-  essentials: ESSENTIALS_FEATURES,
-  enterprise: [...ESSENTIALS_FEATURES, ...ENTERPRISE_ONLY],
+  basic: EVERY_PLAN_FEATURES,
+  essentials: [...EVERY_PLAN_FEATURES, ...ESSENTIALS_FEATURES],
+  enterprise: [...EVERY_PLAN_FEATURES, ...ESSENTIALS_FEATURES, ...ENTERPRISE_ONLY],
 };
 
 export const PLAN_SEATS: Record<PlanId, number> = { basic: 1, essentials: 5, enterprise: 15 };
@@ -50,9 +54,9 @@ export const FEATURE_PLAN: Record<GatedFeature, { id: PlanId; name: string }> = 
   purchase_orders: { id: "essentials", name: "Essentials" },
   service_plans: { id: "essentials", name: "Essentials" },
   qbo: { id: "enterprise", name: "Enterprise" },
-  custom_layout: { id: "enterprise", name: "Enterprise" },
+  custom_layout: { id: "essentials", name: "Essentials" },
   reports: { id: "enterprise", name: "Enterprise" },
-  booking_rules: { id: "enterprise", name: "Enterprise" },
+  booking_rules: { id: "basic", name: "Basic" },
 };
 
 export const seatLimit = (plan: PlanId) => PLAN_SEATS[plan];
@@ -106,6 +110,7 @@ export const PLANS: Plan[] = [
   { id: "basic", name: "Basic", price_cents: 8000, seats: PLAN_SEATS.basic, tagline: "For a one-person shop", extras: [
     "1 login (the owner)",
     "Job scheduling and calendar, with phone sync",
+    "Open hours and booking rules you control",
     "Estimates and invoices by PDF, email, text or portal link",
     "Take payment on the spot: cash, check or card",
     "Card payments into your own Stripe account",
@@ -125,15 +130,14 @@ export const PLANS: Plan[] = [
     "Timesheets with overtime, edit history and custom pay periods",
     "Purchase orders with preset vendors",
     "Recurring service plans",
+    "Your own invoice layout and lead form design",
     "Priority email support",
   ] },
   { id: "enterprise", name: "Enterprise", price_cents: 30000, seats: PLAN_SEATS.enterprise, tagline: "For a growing company", extras: [
     "Everything in Essentials, plus:",
     "Up to 15 logins with roles",
     "QuickBooks Online sync",
-    "Your own invoice layout and lead form design",
     "Reports, earnings, commission and labor cost tracking",
-    "Open hours and booking rules you control",
     "Onboarding call and data import help",
     "Phone support",
   ] },
