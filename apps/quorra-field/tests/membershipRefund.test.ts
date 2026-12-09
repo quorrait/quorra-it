@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { invoicePaymentRefs, refundRequestCents, RefundAmountError } from "../supabase/functions/_shared/membershipMoney.ts";
+import { endsMembershipNow, invoicePaymentRefs, refundRequestCents, RefundAmountError } from "../supabase/functions/_shared/membershipMoney.ts";
+
+test("a full refund plus cancel ends now, and a partial refund keeps the period end", () => {
+  assert.equal(endsMembershipNow({ status: "active", cancel: true, fullRefund: true }), true);
+  assert.equal(endsMembershipNow({ status: "active", cancel: true, fullRefund: false }), false);
+  assert.equal(endsMembershipNow({ status: "active", cancel: false, fullRefund: true }), false);
+  assert.equal(endsMembershipNow({ status: "past_due", cancel: true, fullRefund: false }), true);
+});
 
 test("a blank refund amount returns whatever is left on the charge", () => {
   assert.deepEqual(refundRequestCents({ chargeCents: 15900, alreadyRefundedCents: 0, requestedCents: null }), { cents: 15900, full: true });

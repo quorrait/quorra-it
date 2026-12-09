@@ -9,7 +9,7 @@ import { appUrl, HttpError } from "./util.ts";
 import { clientStripeMessage } from "./stripeError.ts";
 import { getStyle } from "./templates.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "./connectBranding.ts";
-import { invoicePaymentRefs, refundRequestCents, RefundAmountError } from "./membershipMoney.ts";
+import { endsMembershipNow, invoicePaymentRefs, refundRequestCents, RefundAmountError } from "./membershipMoney.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
@@ -362,8 +362,44 @@ export async function membershipCardUrl(stripe: Stripe, db: Db, ownerId: string,
   return session.url;
 }
 
-/** Active memberships stop at period end. A failed renewal stops now so Stripe does not keep retrying the card. */
-export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: string, membershipId: string): Promise<{ status: string; cancel_at_period_end: boolean; current_period_end: string | null }> {
+/**
+ * The first writer to move a membership to canceled sends the one notice.
+ * customer.subscription.deleted and an in-app End now can land together.
+ */
+async function claimMembershipCanceled(db: Db, membershipId: string, now: string): Promise<boolean> {
+  const { data, error } = await db.from("memberships").update({
+    status: "canceled",
+    cancel_at_period_end: false,
+    canceled_at: now,
+  }).eq("id", membershipId).neq("status", "canceled").select("id");
+  if (error) throw error;
+  return Boolean(data && data.length);
+}
+
+async function notifyMembershipCanceled(db: Db, ownerId: string, customerId: string, planId: string) {
+  const [{ data: customer }, { data: plan }] = await Promise.all([
+    db.from("customers").select("name").eq("id", customerId).maybeSingle(),
+    db.from("membership_plans").select("name").eq("id", planId).maybeSingle(),
+  ]);
+  await notifyAccount(db, ownerId, {
+    title: "Membership canceled",
+    body: `${customer?.name ?? "A customer"}'s ${plan?.name ?? "membership"} membership is canceled.`,
+    link: "/memberships",
+  });
+}
+
+/**
+ * Active memberships stop at period end, unless immediate is set (a full refund, or End now).
+ * A failed renewal stops now so Stripe does not keep retrying the card.
+ * immediate deletes the subscription on the connected account and marks the row canceled.
+ */
+export async function cancelCustomerMembership(
+  stripe: Stripe,
+  db: Db,
+  ownerId: string,
+  membershipId: string,
+  opts?: { immediate?: boolean; requireScheduled?: boolean },
+): Promise<{ status: string; cancel_at_period_end: boolean; current_period_end: string | null }> {
   const biz = await businessFor(db, ownerId);
   const account = String(biz.stripe_account_id ?? "");
   const { data: membership, error } = await db.from("memberships").select("*").eq("id", membershipId).eq("owner_id", ownerId).maybeSingle();
@@ -372,25 +408,40 @@ export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: 
   if (membership.status === "canceled") {
     return { status: "canceled", cancel_at_period_end: false, current_period_end: membership.current_period_end ?? null };
   }
-  const immediate = membership.status !== "active";
+  if (opts?.requireScheduled && membership.cancel_at_period_end !== true) {
+    throw new HttpError(400, "This membership is still set to renew. Cancel it first, or refund the full payment and cancel.");
+  }
+  const immediate = opts?.immediate === true || membership.status !== "active";
   if (membership.stripe_subscription_id && account) {
     await withStripe(async () => {
-      if (immediate) await stripe.subscriptions.cancel(String(membership.stripe_subscription_id), {}, { stripeAccount: account });
+      if (immediate) await stripe.subscriptions.cancel(String(membership.stripe_subscription_id), { prorate: false, invoice_now: false }, { stripeAccount: account });
       else await stripe.subscriptions.update(String(membership.stripe_subscription_id), { cancel_at_period_end: true }, { stripeAccount: account });
     });
   }
   const now = new Date().toISOString();
-  const next = immediate
-    ? { status: "canceled", cancel_at_period_end: false, canceled_at: now }
-    : { cancel_at_period_end: true };
-  const { error: updErr } = await db.from("memberships").update(next).eq("id", membership.id);
-  if (updErr) throw updErr;
-  if (immediate && membership.service_plan_id) {
+  if (!immediate) {
+    const { error: updErr } = await db.from("memberships").update({ cancel_at_period_end: true }).eq("id", membership.id);
+    if (updErr) throw updErr;
+    return {
+      status: String(membership.status),
+      cancel_at_period_end: true,
+      current_period_end: (membership.current_period_end as string | null) ?? null,
+    };
+  }
+  const claimed = await claimMembershipCanceled(db, String(membership.id), membership.canceled_at ?? now);
+  if (claimed && membership.service_plan_id) {
     await db.from("service_plans").update({ status: "canceled" }).eq("id", membership.service_plan_id).eq("owner_id", ownerId);
   }
+  if (claimed) {
+    try {
+      await notifyMembershipCanceled(db, ownerId, String(membership.customer_id), String(membership.plan_id));
+    } catch (e) {
+      console.error("membership canceled notice", e);
+    }
+  }
   return {
-    status: immediate ? "canceled" : String(membership.status),
-    cancel_at_period_end: !immediate,
+    status: "canceled",
+    cancel_at_period_end: false,
     current_period_end: (membership.current_period_end as string | null) ?? null,
   };
 }
@@ -472,7 +523,7 @@ async function upsertMembershipPayment(db: Db, row: SavedPayment, attempt = 0): 
  * Refund the latest paid membership invoice on the contractor's connected account.
  * stripeAccount is the Stripe-Account header. Direct charges are refunded from that account.
  * Pass amountCents for a partial refund. Omit it for the full amount still left.
- * cancel reuses cancelCustomerMembership: an active plan stops at period end, anything else stops now.
+ * A full refund plus cancel deletes the subscription now. A partial refund stops renewal at period end.
  */
 export async function refundCustomerMembership(
   stripe: Stripe,
@@ -554,7 +605,8 @@ export async function refundCustomerMembership(
   let cancelError: string | null = null;
   if (input.cancel) {
     try {
-      cancelResult = await cancelCustomerMembership(stripe, db, ownerId, membershipId);
+      const immediate = endsMembershipNow({ status: String(membership.status), cancel: true, fullRefund: decided.full });
+      cancelResult = await cancelCustomerMembership(stripe, db, ownerId, membershipId, { immediate });
     } catch (e) {
       console.error("membership refund cancel", e);
       cancelError = e instanceof HttpError ? e.message : "The refund went through, but the membership could not be canceled.";
@@ -666,6 +718,9 @@ async function applySubscription(
   const was = String(membership.status);
   const wasCancel = membership.cancel_at_period_end === true;
   const now = new Date().toISOString();
+  const justCanceled = status === "canceled" && was !== "canceled"
+    ? await claimMembershipCanceled(db, String(membership.id), (membership.canceled_at as string | null) ?? now)
+    : false;
   const { error } = await db.from("memberships").update({
     status,
     interval,
@@ -682,7 +737,7 @@ async function applySubscription(
 
   const { data: plan } = await db.from("membership_plans").select("*").eq("id", membership.plan_id).maybeSingle();
   if (status === "active" && plan) await ensureIncludedVisits(db, membership, plan as Row);
-  if (status === "canceled" && membership.service_plan_id && was !== "canceled") {
+  if (justCanceled && membership.service_plan_id) {
     await db.from("service_plans").update({ status: "canceled" }).eq("id", membership.service_plan_id).eq("owner_id", membership.owner_id);
   }
 
@@ -710,9 +765,9 @@ async function applySubscription(
         body: `${customerName}'s ${planName} payment did not go through. They can update their card from the customer portal.`,
         link: "/memberships",
       });
-    } else if (status === "canceled" && was !== "canceled") {
+    } else if (justCanceled) {
       await notifyAccount(db, String(membership.owner_id), {
-        title: `Membership canceled`,
+        title: "Membership canceled",
         body: `${customerName}'s ${planName} membership is canceled.`,
         link: "/memberships",
       });

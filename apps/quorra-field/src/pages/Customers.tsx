@@ -9,7 +9,7 @@ import { balanceDue, money } from "../lib/money";
 import JobForm from "../components/JobForm";
 import { portalPreviewUrl, portalUrl } from "../lib/publicLinks";
 import { CustomerText } from "../components/CustomerText";
-import { openMembership, statusLabel } from "../lib/membership";
+import { cancelWhenLabel, openMembership, statusLabel } from "../lib/membership";
 
 function CustomerForm({ customer, onClose }: { customer?: Customer; onClose(): void }) {
   const { store, refresh } = useData();
@@ -121,7 +121,12 @@ export default function Customers() {
           {rows.map((c) => (
             <div key={c.id} className="list-item" onClick={() => setOpen(c)}>
               <div className="grow">
-                <div className="title">{c.name} {openMembership(c.id, memberships)?.status === "active" && <span className="badge good">Member</span>}</div>
+                <div className="title">{c.name} {(() => {
+                  const m = openMembership(c.id, memberships);
+                  if (m?.status === "active" && m.cancel_at_period_end) return <span className="badge warn">{cancelWhenLabel(m.current_period_end)}</span>;
+                  if (m?.status === "active") return <span className="badge good">Member</span>;
+                  return null;
+                })()}</div>
                 <div className="small muted">{c.address || c.phone}</div>
               </div>
               {flagBadge(c)}
@@ -139,8 +144,8 @@ export default function Customers() {
               const m = openMembership(open.id, memberships);
               return (
                 <div className="stack" style={{ gap: 6 }}>
-                  <div className="bold small">Membership {m?.status === "active" && <span className="badge good">Member</span>}</div>
-                  <div className="small muted">{m ? statusLabel(m.status, m.cancel_at_period_end) : "Not a member"}</div>
+                  <div className="bold small">Membership {m?.status === "active" && !m.cancel_at_period_end && <span className="badge good">Member</span>}{m && m.status !== "canceled" && m.cancel_at_period_end && <span className="badge warn">{cancelWhenLabel(m.current_period_end)}</span>}</div>
+                  <div className="small muted">{m ? statusLabel(m.status, m.cancel_at_period_end, m.current_period_end) : "Not a member"}</div>
                   <Link className="btn" to={`/memberships?customer=${open.id}`} onClick={() => setOpen(null)}>{m ? "Manage membership" : "Enroll"}</Link>
                 </div>
               );

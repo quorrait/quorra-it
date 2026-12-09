@@ -53,8 +53,17 @@
     if (q.get("membership")) h += '<div class="msg ok">You are signed up. This membership renews automatically until you cancel. You can cancel on this page.</div>';
     if (m) {
       var when = m.current_period_end ? fmt(m.current_period_end) : "";
-      var badge = m.status === "active" && !m.cancel_at_period_end ? "paid" : m.status === "past_due" ? "late" : "";
-      var label = m.status === "active" && m.cancel_at_period_end ? "Cancels " + esc(when) : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
+      var cancelWhen = "";
+      if (m.current_period_end) {
+        var end = new Date(m.current_period_end);
+        var endYear = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Los_Angeles" }).format(end);
+        var nowYear = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Los_Angeles" }).format(new Date());
+        var dateOpts = { month: "short", day: "numeric", timeZone: "America/Los_Angeles" };
+        if (endYear !== nowYear) dateOpts.year = "numeric";
+        cancelWhen = end.toLocaleDateString("en-US", dateOpts);
+      }
+      var badge = m.status === "active" && !m.cancel_at_period_end ? "paid" : m.status === "past_due" ? "late" : m.cancel_at_period_end ? "late" : "";
+      var label = m.status !== "canceled" && m.cancel_at_period_end ? "Cancels " + esc(cancelWhen || "at period end") : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
       h += '<div class="row"><div><b>' + esc(m.plan_name || "Membership") + '</b> <span class="badge ' + badge + '">' + label + '</span>';
       h += '<div class="muted">' + esc(money(m.price_cents)) + " / " + (m.interval === "year" ? "year" : "month");
       if (when && m.status === "active" && !m.cancel_at_period_end) h += " · renews " + esc(when);
