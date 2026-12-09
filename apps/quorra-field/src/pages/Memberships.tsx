@@ -5,10 +5,13 @@ import { hasSupabase, supabase } from "../lib/supabase";
 import { money } from "../lib/money";
 import { fmtDate } from "../lib/dates";
 import { errMsg } from "../lib/errors";
-import { renewalTerms, statusLabel } from "../lib/membership";
+import { membershipInFilter, membershipSearchParts, membershipSignupText, renewalTerms, statusLabel, type MembershipListFilter } from "../lib/membership";
+import { quoTextingOn } from "../lib/integrationCard";
 import { centsToStr, strToCents } from "../components/LineItems";
+import SearchBox, { searchHit } from "../components/SearchBox";
+import { sendFromQuo, smsHref } from "../components/CustomerText";
 import { Field, Icon, Sheet, Spinner, useConfirm, useToast } from "../components/ui";
-import type { Membership, MembershipPlan, MembershipPriceRule, PriceCategory } from "../lib/types";
+import type { Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, PriceCategory } from "../lib/types";
 
 const CATS: PriceCategory[] = ["Service", "Labor", "Material", "Equipment"];
 
@@ -30,7 +33,7 @@ function priceOrNull(raw: string): number | null {
   return strToCents(raw);
 }
 
-async function callMembership(body: object): Promise<{ url?: string; status?: string; cancel_at_period_end?: boolean; current_period_end?: string | null }> {
+async function callMembership(body: object): Promise<{ url?: string; status?: string; cancel_at_period_end?: boolean; current_period_end?: string | null; amount_cents?: number; refunded_cents?: number; refund_cents?: number; fully_refunded?: boolean; cancel_error?: string | null }> {
   if (!supabase) throw new Error("Not signed in");
   const { data, error } = await supabase.functions.invoke("membership-manage", { body });
   if (error) {
@@ -198,9 +201,10 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
 }
 
 function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): void }) {
-  const { store, customers, membershipPlans, memberships, plans, business, refresh } = useData();
+  const { store, customers, membershipPlans, memberships, plans, business, refresh, allows } = useData();
   const toast = useToast();
   const live = hasSupabase && store.mode === "supabase";
+  const quoOn = quoTextingOn({ allowed: allows("integrations"), connected: business.quo_connected, phone: business.quo_phone_number });
   const offered = membershipPlans.filter((p) => p.active && (p.monthly_price_cents != null || p.yearly_price_cents != null));
   const [cust, setCust] = useState(customerId || customers[0]?.id || "");
   const [planId, setPlanId] = useState(offered[0]?.id ?? "");
@@ -213,10 +217,11 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
   const theirs = plans.filter((p) => p.customer_id === cust);
   const cents = interval === "year" ? plan?.yearly_price_cents : plan?.monthly_price_cents;
   const already = memberships.find((m) => m.customer_id === cust && m.status !== "canceled");
+  useEffect(() => { setUrl(""); }, [cust, planId, interval, servicePlanId]);
 
-  async function send(email: boolean) {
-    if (!cust || !plan || cents == null) return toast("Pick a customer and a price");
-    if (already && already.status !== "incomplete") return toast("Cancel their current membership before starting another.");
+  async function send(email: boolean): Promise<string> {
+    if (!cust || !plan || cents == null) { toast("Pick a customer and a price"); return ""; }
+    if (already && already.status !== "incomplete") { toast("Cancel their current membership before starting another."); return ""; }
     setBusy(true);
     try {
       if (!live) {
@@ -238,18 +243,43 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
         await refresh();
         toast("Sample member added. The demo does not charge a card.");
         onClose();
-        return;
+        return "";
       }
-      if (!business.stripe_connected) return toast("Connect Stripe in Integrations first");
+      if (!business.stripe_connected) { toast("Connect Stripe in Integrations first"); return ""; }
       const result = await callMembership({ action: "checkout", customer_id: cust, plan_id: plan.id, interval, service_plan_id: servicePlanId || undefined, send_email: email });
       if (!result.url) throw new Error("Stripe did not return a signup link");
       setUrl(result.url);
       if (email) toast(customer?.email ? `Signup email sent to ${customer.email}` : "No email on file. Copy the link instead.");
-      else {
-        try { await navigator.clipboard.writeText(result.url); toast("Signup link copied"); } catch { toast("Copy the link below"); }
-      }
       await refresh();
-    } catch (e) { toast(errMsg(e, "Could not start signup.")); }
+      return result.url;
+    } catch (e) { toast(errMsg(e, "Could not start signup.")); return ""; }
+    finally { setBusy(false); }
+  }
+
+  async function copyLink() {
+    const link = url || await send(false);
+    if (!link) return;
+    try { await navigator.clipboard.writeText(link); toast("Signup link copied"); } catch { toast("Copy the link below"); }
+  }
+
+  async function textLink(fromQuo: boolean) {
+    if (!customer?.phone) return toast("Add a phone number on the customer to text the signup link.");
+    const link = url || await send(false);
+    if (!link || cents == null || !plan) return;
+    const body = membershipSignupText({
+      customerName: customer.name, businessName: business.name, planName: plan.name, priceCents: cents, interval, url: link,
+    });
+    if (!fromQuo) {
+      window.location.href = smsHref(customer.phone, body);
+      toast("Messages opened on this phone.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await sendFromQuo(customer.phone, body);
+      if (!r.sent) return toast(r.reason ?? "Text did not send");
+      toast("Signup text sent from your Quo number");
+    } catch (e) { toast(errMsg(e, "Could not send the text.")); }
     finally { setBusy(false); }
   }
 
@@ -292,31 +322,138 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
         )}
         {already && already.status !== "incomplete" && <div className="notice">This customer already has a membership ({statusLabel(already.status, already.cancel_at_period_end)}). Cancel it before starting another.</div>}
         <div className="row wrap">
-          <button className="btn primary" type="button" disabled={busy || (live && !business.stripe_connected)} onClick={() => void send(false)}>{live ? "Copy signup link" : "Add sample member"}</button>
+          <button className="btn primary" type="button" disabled={busy || (live && !business.stripe_connected)} onClick={() => void (live ? copyLink() : send(false))}>{live ? "Copy signup link" : "Add sample member"}</button>
           {live && <button className="btn" type="button" disabled={busy || !business.stripe_connected || !customer?.email} onClick={() => void send(true)}>Email signup link</button>}
+          {live && quoOn && <button className="btn" type="button" disabled={busy || !business.stripe_connected || !customer?.phone} onClick={() => void textLink(true)}>Text from Quo</button>}
+          {live && <button className="btn" type="button" disabled={busy || !business.stripe_connected || !customer?.phone} onClick={() => void textLink(false)}>{quoOn ? "Text from my phone" : "Text signup link"}</button>}
         </div>
+        {live && !customer?.phone && <div className="small muted">Add a phone number on the customer to text the signup link.</div>}
+        {live && customer?.phone && !quoOn && <div className="small muted">Quo is not connected. Text signup link opens Messages on this phone. Connect Quo under Integrations to send from your business number.</div>}
+        {live && customer?.phone && quoOn && <div className="small muted">Text from Quo uses {business.quo_phone_number}. If they replied STOP, Quo will not deliver it until they text START.</div>}
         {url && <div className="small" style={{ overflowWrap: "anywhere" }}>{url}</div>}
       </div>
     </Sheet>
   );
 }
 
+const MEMBER_FILTERS: [MembershipListFilter, string][] = [
+  ["open", "Open"],
+  ["active", "Active"],
+  ["past_due", "Past due"],
+  ["incomplete", "Incomplete"],
+  ["canceled", "Canceled"],
+  ["all", "All"],
+];
+
+function paymentsFor(id: string, rows: MembershipPayment[]): MembershipPayment[] {
+  return rows.filter((p) => p.membership_id === id).sort((a, b) => b.paid_at.localeCompare(a.paid_at));
+}
+
+function RefundForm({ membership, payments, onClose }: { membership: Membership; payments: MembershipPayment[]; onClose(): void }) {
+  const { refresh, customerById } = useData();
+  const toast = useToast();
+  const ask = useConfirm();
+  const latest = payments[0];
+  const remaining = latest ? Math.max(0, latest.amount_cents - latest.refunded_cents) : null;
+  const [amount, setAmount] = useState(remaining != null && remaining > 0 ? centsToStr(remaining) : "");
+  const [alsoCancel, setAlsoCancel] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const name = customerById(membership.customer_id)?.name ?? "this customer";
+
+  async function refund() {
+    const cents = amount.trim() ? strToCents(amount) : null;
+    if (cents != null && cents < 1) return toast("Enter a refund of at least $0.01.");
+    if (remaining != null && cents != null && cents > remaining) return toast("That is more than the amount left to refund.");
+    const shown = cents == null ? (remaining != null ? money(remaining) : "the full remaining amount") : money(cents);
+    const cancelNote = !alsoCancel || membership.status === "canceled" ? "" : membership.status === "active"
+      ? " Renewal stops at the end of the paid period."
+      : " The membership is canceled now.";
+    if (!(await ask({
+      title: alsoCancel && membership.status !== "canceled" ? "Refund and cancel?" : "Refund this payment?",
+      message: `Refund ${shown} to the card that paid ${name}'s latest membership charge. The money comes out of your Stripe balance. This cannot be undone from Dispatch.${cancelNote}`,
+      confirmLabel: alsoCancel && membership.status !== "canceled" ? "Refund and cancel" : "Refund",
+      danger: true,
+    }))) return;
+    setBusy(true);
+    try {
+      const result = await callMembership({
+        action: "refund",
+        membership_id: membership.id,
+        ...(cents != null ? { amount_cents: cents } : {}),
+        cancel: alsoCancel && membership.status !== "canceled",
+      });
+      await refresh();
+      const back = result.refund_cents != null ? money(result.refund_cents) : shown;
+      let msg = `Refunded ${back}`;
+      if (result.cancel_error) msg += `. ${result.cancel_error}`;
+      else if (alsoCancel && membership.status !== "canceled") msg += result.status === "canceled" ? ". Membership canceled." : ". It will cancel at the end of the period.";
+      toast(msg);
+      onClose();
+    } catch (e) { toast(errMsg(e, "Could not refund the membership.")); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <Sheet title="Refund membership payment" onClose={onClose}>
+      <div className="stack">
+        <div className="small muted">This refunds the latest paid charge for {name}. Enter a smaller amount for a partial refund. Stripe's fee on the original charge is not returned.</div>
+        {latest ? (
+          <div className="notice">
+            Latest charge {money(latest.amount_cents)} on {fmtDate(latest.paid_at)}
+            {latest.refunded_cents > 0 ? `. Already refunded ${money(latest.refunded_cents)}.` : "."}
+            {remaining != null && remaining > 0 ? ` ${money(remaining)} left.` : ""}
+          </div>
+        ) : (
+          <div className="notice">No charge is saved here yet. This still refunds the latest paid invoice on your Stripe account. Leave the amount blank for the full charge.</div>
+        )}
+        <Field label="Amount to refund ($)">
+          <input className="input" data-nodirty inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Full refund" />
+        </Field>
+        <div className="small muted">Clear the amount to refund whatever is left on that charge.</div>
+        {membership.status !== "canceled" && (
+          <label className="check-row">
+            <input type="checkbox" data-nodirty checked={alsoCancel} onChange={(e) => setAlsoCancel(e.target.checked)} />
+            Refund and cancel
+          </label>
+        )}
+        {alsoCancel && membership.status !== "canceled" && <div className="small muted">{membership.status === "active" ? "Cancel stops renewal at the end of the paid period. Member pricing stays until then." : "Cancel stops the membership now."}</div>}
+        <button className="btn danger block" type="button" disabled={busy || remaining === 0} onClick={() => void refund()}>{busy ? "Refunding..." : alsoCancel && membership.status !== "canceled" ? "Refund and cancel" : "Refund"}</button>
+      </div>
+    </Sheet>
+  );
+}
+
 export default function Memberships() {
-  const { loading, store, business, customers, membershipPlans, membershipRules, memberships, customerById, refresh } = useData();
+  const { loading, store, business, customers, membershipPlans, membershipRules, memberships, membershipPayments, customerById, refresh, me, roleReady } = useData();
   const toast = useToast();
   const ask = useConfirm();
   const [params] = useSearchParams();
   const [edit, setEdit] = useState<MembershipPlan | "new" | null>(null);
   const [enroll, setEnroll] = useState<string | null>(params.get("customer"));
-  const [filter, setFilter] = useState<"open" | "all">("open");
+  const [refundFor, setRefundFor] = useState<Membership | null>(null);
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<MembershipListFilter>("open");
   const live = hasSupabase && store.mode === "supabase";
+  const canRefund = live && roleReady && me.isOwner;
   useEffect(() => { const id = params.get("customer"); if (id) setEnroll(id); }, [params]);
 
   const shown = useMemo(() => {
-    const list = filter === "all" ? memberships : memberships.filter((m) => m.status !== "canceled");
     const rank = (s: string) => (s === "active" ? 0 : s === "past_due" ? 1 : s === "incomplete" ? 2 : 3);
-    return [...list].sort((a, b) => rank(a.status) - rank(b.status));
-  }, [memberships, filter]);
+    return memberships
+      .filter((m) => membershipInFilter(m.status, filter))
+      .filter((m) => {
+        const customer = customerById(m.customer_id);
+        const plan = membershipPlans.find((p) => p.id === m.plan_id);
+        return searchHit(q, membershipSearchParts({
+          name: customer?.name,
+          email: customer?.email,
+          phone: customer?.phone,
+          plan: plan?.name,
+          status: statusLabel(m.status, m.cancel_at_period_end),
+        }), m.price_cents);
+      })
+      .sort((a, b) => rank(a.status) - rank(b.status));
+  }, [memberships, filter, q, customerById, membershipPlans]);
 
   if (loading) return <Spinner />;
   const active = memberships.filter((m) => m.status === "active");
@@ -386,33 +523,54 @@ export default function Memberships() {
 
       <div className="row between wrap">
         <h2 className="page-title" style={{ fontSize: 20, margin: 0 }}>Members</h2>
-        <div className="row wrap">
-          <button className={`chip${filter === "open" ? " on" : ""}`} onClick={() => setFilter("open")}>Open</button>
-          <button className={`chip${filter === "all" ? " on" : ""}`} onClick={() => setFilter("all")}>All</button>
-          <button className="btn primary sm" onClick={() => setEnroll(customers[0]?.id ?? "")} disabled={!customers.length || !membershipPlans.some((p) => p.active)}>Enroll</button>
-        </div>
+        <button className="btn primary sm" onClick={() => setEnroll(customers[0]?.id ?? "")} disabled={!customers.length || !membershipPlans.some((p) => p.active)}>Enroll</button>
+      </div>
+      <SearchBox value={q} onChange={setQ} placeholder="Search by customer, email, phone or plan" />
+      <div className="chips">
+        {MEMBER_FILTERS.map(([k, label]) => (
+          <button key={k} className={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>{label}</button>
+        ))}
       </div>
       <div className="card flush">
-        {shown.length === 0 && <div className="empty">No members yet</div>}
+        {shown.length === 0 && <div className="empty">{memberships.length === 0 ? "No members yet" : "No members match this filter"}</div>}
         <div className="list">
           {shown.map((m) => {
             const plan = membershipPlans.find((p) => p.id === m.plan_id);
+            const pays = paymentsFor(m.id, membershipPayments);
+            const latest = pays[0];
+            const fullyRefunded = Boolean(latest && latest.refunded_cents >= latest.amount_cents);
+            const partialRefund = Boolean(latest && latest.refunded_cents > 0 && latest.refunded_cents < latest.amount_cents);
+            const offerRefund = canRefund && m.status !== "incomplete" && (!latest || latest.refunded_cents < latest.amount_cents);
             const badge = m.status === "active" && !m.cancel_at_period_end ? "good" : m.status === "past_due" ? "warn" : "gray";
             return (
               <div key={m.id} className="list-item" style={{ alignItems: "flex-start" }}>
                 <div className="grow">
-                  <div className="title">{customerById(m.customer_id)?.name ?? "Customer"} <span className={`badge ${badge}`}>{statusLabel(m.status, m.cancel_at_period_end)}</span></div>
+                  <div className="title">{customerById(m.customer_id)?.name ?? "Customer"} <span className={`badge ${badge}`}>{statusLabel(m.status, m.cancel_at_period_end)}</span>{fullyRefunded && <span className="badge gray">Refunded</span>}{partialRefund && <span className="badge warn">Partial refund</span>}</div>
                   <div className="small muted">{plan?.name ?? "Membership"} · {money(m.price_cents)} / {m.interval === "year" ? "year" : "month"}{m.current_period_end ? ` · ${m.cancel_at_period_end || m.status === "canceled" ? "ends" : "renews"} ${fmtDate(m.current_period_end)}` : ""}</div>
-                  {m.status !== "canceled" && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => void cancel(m)}>Cancel</button>}
+                  {pays.length > 0 && (
+                    <div className="small" style={{ marginTop: 6 }}>
+                      {pays.slice(0, 3).map((p) => (
+                        <div key={p.id} className="muted">{fmtDate(p.paid_at)} · {money(p.amount_cents)}{p.refunded_cents >= p.amount_cents ? " · Refunded" : p.refunded_cents > 0 ? ` · Refunded ${money(p.refunded_cents)}` : ""}</div>
+                      ))}
+                      {pays.length > 3 && <div className="muted">{pays.length - 3} earlier payment{pays.length - 3 === 1 ? "" : "s"}</div>}
+                    </div>
+                  )}
+                  {(m.status !== "canceled" || offerRefund) && (
+                    <div className="row wrap" style={{ marginTop: 8 }}>
+                      {m.status !== "canceled" && <button className="btn sm" onClick={() => void cancel(m)}>Cancel</button>}
+                      {offerRefund && <button className="btn sm" onClick={() => setRefundFor(m)}>Refund</button>}
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
       </div>
-      <div className="small muted">Customers join, update their card, and cancel from their portal link. Canceling online stops the next charge. California automatic-renewal rules are why the signup terms and the cancel button are both on that page.</div>
+      <div className="small muted">Customers join, update their card, and cancel from their portal link. Canceling online stops the next charge. California automatic-renewal rules are why the signup terms and the cancel button are both on that page. Only the account owner can refund a membership charge.</div>
       {edit && <PlanForm plan={edit === "new" ? undefined : edit} rules={membershipRules} onClose={() => setEdit(null)} />}
       {enroll != null && <EnrollForm customerId={enroll} onClose={() => setEnroll(null)} />}
+      {refundFor && <RefundForm membership={refundFor} payments={paymentsFor(refundFor.id, membershipPayments)} onClose={() => setRefundFor(null)} />}
     </div>
   );
 }

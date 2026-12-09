@@ -235,10 +235,15 @@ function seed(): DB {
     { id: uid(), plan_id: careId, kind: "item" as const, price_item_id: price_items[0].id, category: null, member_price_cents: 3900, percent_off: null },
     { id: uid(), plan_id: careId, kind: "category" as const, price_item_id: null, category: "Service" as const, member_price_cents: null, percent_off: 10 },
   ];
+  const memberId = uid();
   const memberships = [{
-    id: uid(), customer_id: cust(0).id, plan_id: careId, status: "active" as const, interval: "year" as const,
+    id: memberId, customer_id: cust(0).id, plan_id: careId, status: "active" as const, interval: "year" as const,
     price_cents: 15900, current_period_end: addDays(today, 300).toISOString(), cancel_at_period_end: false,
     service_plan_id: service_plans[0]?.id ?? null,
+  }];
+  const membership_payments = [{
+    id: uid(), membership_id: memberId, customer_id: cust(0).id, amount_cents: 15900, refunded_cents: 0,
+    paid_at: addDays(today, -65).toISOString(),
   }];
 
   const techByName = new Map(team.map((t) => [t.name, t]));
@@ -286,7 +291,7 @@ function seed(): DB {
     jobs,
     invoices,
     payments,
-    rows: { price_items, estimates, leads, service_plans, membership_plans, membership_price_rules, memberships, team_members: team, time_entries, purchase_orders },
+    rows: { price_items, estimates, leads, service_plans, membership_plans, membership_price_rules, memberships, membership_payments, team_members: team, time_entries, purchase_orders },
   };
 }
 

@@ -9,6 +9,7 @@ import { appUrl, HttpError } from "./util.ts";
 import { clientStripeMessage } from "./stripeError.ts";
 import { getStyle } from "./templates.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "./connectBranding.ts";
+import { invoicePaymentRefs, refundRequestCents, RefundAmountError } from "./membershipMoney.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
@@ -394,6 +395,183 @@ export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: 
   };
 }
 
+export interface MembershipRefundResult {
+  amount_cents: number;
+  refunded_cents: number;
+  refund_cents: number;
+  fully_refunded: boolean;
+  status: string;
+  cancel_at_period_end: boolean;
+  current_period_end: string | null;
+  cancel_error: string | null;
+}
+
+interface SavedPayment {
+  owner_id: string;
+  membership_id: string;
+  customer_id: string;
+  amount_cents: number;
+  refunded_cents: number;
+  stripe_invoice_id: string | null;
+  stripe_charge_id: string | null;
+  stripe_payment_intent_id: string | null;
+  stripe_refund_id: string | null;
+  paid_at: string;
+}
+
+function missingRelation(e: unknown): boolean {
+  const err = e as { code?: string; message?: string };
+  const code = err?.code ?? "";
+  const msg = err?.message ?? (e instanceof Error ? e.message : "");
+  return code === "42P01" || code === "PGRST205" || (/membership_payments/.test(msg) && /does not exist|schema cache/i.test(msg));
+}
+
+/** Insert or update one membership charge. A later refund never lowers refunded_cents. */
+async function upsertMembershipPayment(db: Db, row: SavedPayment, attempt = 0): Promise<void> {
+  const select = "id,amount_cents,refunded_cents,stripe_invoice_id,stripe_charge_id,stripe_payment_intent_id,stripe_refund_id";
+  let existing: Record<string, unknown> | null = null;
+  if (row.stripe_charge_id) {
+    const found = await db.from("membership_payments").select(select).eq("stripe_charge_id", row.stripe_charge_id).maybeSingle();
+    if (found.error) throw found.error;
+    existing = (found.data as Record<string, unknown> | null) ?? null;
+  }
+  if (!existing && row.stripe_invoice_id) {
+    const found = await db.from("membership_payments").select(select).eq("stripe_invoice_id", row.stripe_invoice_id).maybeSingle();
+    if (found.error) throw found.error;
+    existing = (found.data as Record<string, unknown> | null) ?? null;
+  }
+  const priorRefunded = typeof existing?.refunded_cents === "number" ? existing.refunded_cents : 0;
+  const priorAmount = typeof existing?.amount_cents === "number" ? existing.amount_cents : 0;
+  let amount = row.amount_cents > 0 ? row.amount_cents : priorAmount;
+  const refunded = Math.max(0, row.refunded_cents, priorRefunded);
+  if (amount < refunded) amount = refunded;
+  if (amount < 1) return;
+  const keep = (next: string | null, key: string) => next || (typeof existing?.[key] === "string" ? existing[key] as string : null);
+  const patch = {
+    amount_cents: amount,
+    refunded_cents: Math.min(amount, refunded),
+    stripe_invoice_id: keep(row.stripe_invoice_id, "stripe_invoice_id"),
+    stripe_charge_id: keep(row.stripe_charge_id, "stripe_charge_id"),
+    stripe_payment_intent_id: keep(row.stripe_payment_intent_id, "stripe_payment_intent_id"),
+    stripe_refund_id: keep(row.stripe_refund_id, "stripe_refund_id"),
+    paid_at: row.paid_at,
+  };
+  if (existing?.id) {
+    const { error } = await db.from("membership_payments").update(patch).eq("id", existing.id);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await db.from("membership_payments").insert({ ...patch, owner_id: row.owner_id, membership_id: row.membership_id, customer_id: row.customer_id });
+  if (error) {
+    if ((error as { code?: string }).code === "23505" && attempt < 1) return upsertMembershipPayment(db, row, attempt + 1);
+    throw error;
+  }
+}
+
+/**
+ * Refund the latest paid membership invoice on the contractor's connected account.
+ * stripeAccount is the Stripe-Account header. Direct charges are refunded from that account.
+ * Pass amountCents for a partial refund. Omit it for the full amount still left.
+ * cancel reuses cancelCustomerMembership: an active plan stops at period end, anything else stops now.
+ */
+export async function refundCustomerMembership(
+  stripe: Stripe,
+  db: Db,
+  ownerId: string,
+  membershipId: string,
+  input: { amountCents: number | null; cancel: boolean },
+): Promise<MembershipRefundResult> {
+  const biz = await businessFor(db, ownerId);
+  const account = String(biz.stripe_account_id ?? "");
+  if (!account) throw new HttpError(400, "Connect Stripe in Integrations before refunding a membership. The refund comes out of your Stripe balance.");
+  const { data: membership, error } = await db.from("memberships").select("*").eq("id", membershipId).eq("owner_id", ownerId).maybeSingle();
+  if (error) throw error;
+  if (!membership) throw new HttpError(404, "Membership not found");
+  const subId = String(membership.stripe_subscription_id ?? "");
+  if (!subId) throw new HttpError(400, "This membership has no Stripe subscription yet, so there is no charge to refund.");
+
+  const listed = await withStripe(() => stripe.invoices.list({ subscription: subId, status: "paid", limit: 1 }, { stripeAccount: account }));
+  const invoice = listed.data[0];
+  if (!invoice) throw new HttpError(400, "There is no paid membership invoice to refund.");
+  const refs = invoicePaymentRefs(invoice as unknown as Record<string, unknown>);
+  let chargeId = refs.chargeId;
+  let paymentIntentId = refs.paymentIntentId;
+  if (!chargeId && paymentIntentId) {
+    const pi = await withStripe(() => stripe.paymentIntents.retrieve(paymentIntentId as string, { stripeAccount: account }));
+    chargeId = typeof pi.latest_charge === "string" ? pi.latest_charge : pi.latest_charge?.id ?? null;
+    paymentIntentId = pi.id;
+  }
+  if (!chargeId && !paymentIntentId) throw new HttpError(400, "This invoice has no card charge to refund.");
+
+  const charge = chargeId
+    ? await withStripe(() => stripe.charges.retrieve(chargeId as string, { stripeAccount: account }))
+    : null;
+  if (charge && charge.status !== "succeeded") throw new HttpError(400, "That charge has not settled, so it cannot be refunded yet.");
+  const chargeCents = charge?.amount ?? invoice.amount_paid ?? 0;
+  const already = charge?.amount_refunded ?? 0;
+  let decided: { cents: number; full: boolean };
+  try {
+    decided = refundRequestCents({ chargeCents, alreadyRefundedCents: already, requestedCents: input.amountCents });
+  } catch (e) {
+    if (e instanceof RefundAmountError) throw new HttpError(400, e.message);
+    throw e;
+  }
+  const refund = await withStripe(() => stripe.refunds.create({
+    ...(charge ? { charge: charge.id } : { payment_intent: paymentIntentId as string }),
+    amount: decided.cents,
+    reason: "requested_by_customer",
+    metadata: { kind: "membership", membership_id: String(membership.id), owner_id: ownerId },
+  }, {
+    stripeAccount: account,
+    idempotencyKey: `mref-${membership.id}-${charge?.id || paymentIntentId}-${already}-${decided.cents}`,
+  }));
+  if (refund.status === "failed") throw new HttpError(400, "Stripe could not refund that charge. Check the balance on your Stripe account.");
+
+  const refundedCents = Math.min(chargeCents, already + (refund.amount ?? decided.cents));
+  const paidUnix = charge?.created || refs.paidAtUnix || Math.floor(Date.now() / 1000);
+  try {
+    await upsertMembershipPayment(db, {
+      owner_id: ownerId,
+      membership_id: String(membership.id),
+      customer_id: String(membership.customer_id),
+      amount_cents: chargeCents,
+      refunded_cents: refundedCents,
+      stripe_invoice_id: invoice.id,
+      stripe_charge_id: charge?.id ?? null,
+      stripe_payment_intent_id: paymentIntentId,
+      stripe_refund_id: refund.id,
+      paid_at: new Date(paidUnix * 1000).toISOString(),
+    });
+  } catch (e) {
+    console.error("membership refund record", e);
+    const saved = missingRelation(e)
+      ? "Run the latest database update, then refresh this page."
+      : "Refresh this page. If the refund is still missing, it will show when Stripe confirms it.";
+    throw new HttpError(500, `The refund went through on Stripe, but Dispatch could not save it. ${saved}`);
+  }
+
+  let cancelResult: { status: string; cancel_at_period_end: boolean; current_period_end: string | null } | null = null;
+  let cancelError: string | null = null;
+  if (input.cancel) {
+    try {
+      cancelResult = await cancelCustomerMembership(stripe, db, ownerId, membershipId);
+    } catch (e) {
+      console.error("membership refund cancel", e);
+      cancelError = e instanceof HttpError ? e.message : "The refund went through, but the membership could not be canceled.";
+    }
+  }
+  return {
+    amount_cents: chargeCents,
+    refunded_cents: refundedCents,
+    refund_cents: refund.amount ?? decided.cents,
+    fully_refunded: refundedCents >= chargeCents,
+    status: cancelResult?.status ?? String(membership.status),
+    cancel_at_period_end: cancelResult ? cancelResult.cancel_at_period_end : membership.cancel_at_period_end === true,
+    current_period_end: cancelResult?.current_period_end ?? ((membership.current_period_end as string | null) ?? null),
+    cancel_error: cancelError,
+  };
+}
+
 async function findMembership(db: Db, sub: Stripe.Subscription, checkoutSessionId?: string): Promise<Row | null> {
   const metaId = sub.metadata?.membership_id;
   if (metaId) {
@@ -550,6 +728,90 @@ async function applySubscription(
   }
 }
 
+async function recordPaidMembershipInvoice(db: Db, account: string, inv: Record<string, unknown>) {
+  const subId = invoiceSubscriptionId(inv);
+  if (!subId) return;
+  const refs = invoicePaymentRefs(inv);
+  if (!refs.amountCents || refs.amountCents < 1) return;
+  if (!refs.invoiceId && !refs.chargeId) return;
+  const { data: membership, error } = await db.from("memberships").select("id,owner_id,customer_id").eq("stripe_subscription_id", subId).maybeSingle();
+  if (error) throw error;
+  if (!membership) return;
+  const { data: biz, error: bizErr } = await db.from("business").select("stripe_account_id").eq("owner_id", membership.owner_id).maybeSingle();
+  if (bizErr) throw bizErr;
+  if (biz?.stripe_account_id !== account) return;
+  const paidUnix = refs.paidAtUnix || Math.floor(Date.now() / 1000);
+  try {
+    await upsertMembershipPayment(db, {
+      owner_id: membership.owner_id,
+      membership_id: membership.id,
+      customer_id: membership.customer_id,
+      amount_cents: refs.amountCents,
+      refunded_cents: 0,
+      stripe_invoice_id: refs.invoiceId,
+      stripe_charge_id: refs.chargeId,
+      stripe_payment_intent_id: refs.paymentIntentId,
+      stripe_refund_id: null,
+      paid_at: new Date(paidUnix * 1000).toISOString(),
+    });
+  } catch (e) {
+    if (missingRelation(e)) {
+      console.error("membership payments table missing", e);
+      return;
+    }
+    throw e;
+  }
+}
+
+/** Stripe refunded a connected-account charge. Record it when it belongs to a membership, and tell the contractor. */
+async function recordRefundedMembershipCharge(stripe: Stripe, db: Db, account: string, chargeObj: Record<string, unknown>) {
+  const id = typeof chargeObj.id === "string" ? chargeObj.id : "";
+  if (!id) return;
+  const charge = await stripe.charges.retrieve(id, { stripeAccount: account });
+  const invoiceId = subscriptionIdOf(charge.invoice);
+  if (!invoiceId) return;
+  const inv = await stripe.invoices.retrieve(invoiceId, { stripeAccount: account });
+  const subId = invoiceSubscriptionId(inv as unknown as Record<string, unknown>);
+  if (!subId) return;
+  const { data: membership, error } = await db.from("memberships").select("id,owner_id,customer_id,plan_id").eq("stripe_subscription_id", subId).maybeSingle();
+  if (error) throw error;
+  if (!membership) return;
+  const { data: biz, error: bizErr } = await db.from("business").select("stripe_account_id").eq("owner_id", membership.owner_id).maybeSingle();
+  if (bizErr) throw bizErr;
+  if (biz?.stripe_account_id !== account) return;
+  const amount = charge.amount;
+  const refunded = charge.amount_refunded ?? 0;
+  if (amount > 0) {
+    const pi = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id ?? null;
+    try {
+      await upsertMembershipPayment(db, {
+        owner_id: membership.owner_id,
+        membership_id: membership.id,
+        customer_id: membership.customer_id,
+        amount_cents: amount,
+        refunded_cents: Math.min(amount, refunded),
+        stripe_invoice_id: invoiceId,
+        stripe_charge_id: charge.id,
+        stripe_payment_intent_id: pi,
+        stripe_refund_id: null,
+        paid_at: new Date((charge.created || Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+      });
+    } catch (e) {
+      if (!missingRelation(e)) throw e;
+      console.error("membership payments table missing", e);
+    }
+  }
+  const [{ data: customer }, { data: plan }] = await Promise.all([
+    db.from("customers").select("name").eq("id", membership.customer_id).maybeSingle(),
+    db.from("membership_plans").select("name").eq("id", membership.plan_id).maybeSingle(),
+  ]);
+  await notifyAccount(db, membership.owner_id, {
+    title: "Membership charge refunded",
+    body: `${customer?.name ?? "A member"}'s ${plan?.name ?? "membership"} charge: ${dollars(refunded)} was refunded.`,
+    link: "/memberships",
+  });
+}
+
 async function notifyChargeRisk(stripe: Stripe, db: Db, account: string, chargeId: string, title: string, detail: string) {
   const charge = await stripe.charges.retrieve(chargeId, { stripeAccount: account });
   const invoiceId = subscriptionIdOf(charge.invoice);
@@ -601,14 +863,12 @@ export async function handleConnectMembership(stripe: Stripe, db: Db, event: { t
     if (!subId) return;
     const sub = await stripe.subscriptions.retrieve(subId, { stripeAccount: account });
     await applySubscription(stripe, db, account, sub, { forcePastDue: type === "invoice.payment_failed" });
+    if (type === "invoice.paid") await recordPaidMembershipInvoice(db, account, obj);
     return;
   }
 
   if (type === "charge.refunded") {
-    const id = typeof obj.id === "string" ? obj.id : "";
-    if (!id) return;
-    const amount = typeof obj.amount_refunded === "number" ? obj.amount_refunded : 0;
-    await notifyChargeRisk(stripe, db, account, id, "Membership charge refunded", `${dollars(amount)} was refunded.`);
+    await recordRefundedMembershipCharge(stripe, db, account, obj);
     return;
   }
 

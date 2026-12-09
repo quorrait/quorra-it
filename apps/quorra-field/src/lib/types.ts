@@ -233,6 +233,16 @@ export interface Membership {
   service_plan_id: string | null;
 }
 
+/** A paid membership invoice, and how much of that charge has been refunded. */
+export interface MembershipPayment {
+  id: string;
+  membership_id: string;
+  customer_id: string;
+  amount_cents: number;
+  refunded_cents: number;
+  paid_at: string;
+}
+
 export type Role = "Owner" | "Manager" | "Technician" | "Office" | "Sales";
 export interface TeamMember {
   id: string;
@@ -294,6 +304,7 @@ export interface Collections {
   membership_plans: MembershipPlan;
   membership_price_rules: MembershipPriceRule;
   memberships: Membership;
+  membership_payments: MembershipPayment;
   team_members: TeamMember;
   time_entries: TimeEntry;
   purchase_orders: PurchaseOrder;

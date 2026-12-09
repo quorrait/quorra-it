@@ -4,7 +4,8 @@
 // Memberships on the same endpoint also need: customer.subscription.created,
 // customer.subscription.updated, customer.subscription.deleted, invoice.paid,
 // invoice.payment_failed. Recommended: charge.refunded, charge.dispute.created,
-// radar.early_fraud_warning.created. Those membership charges are the contractor's,
+// radar.early_fraud_warning.created. charge.refunded also saves the refund on the membership.
+// Those membership charges are the contractor's,
 // with no application fee. They are not Quorra's SaaS billing webhook.
 // account.updated still fires for v1 and v2 accounts on the Connected accounts scope.
 // v2 card-payment capability changes also fire
