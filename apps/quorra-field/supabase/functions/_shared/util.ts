@@ -109,12 +109,12 @@ export const invoiceTotalCents = (items: LineItem[], taxRate: number) => {
 export const appUrl = () => (Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || PUBLIC_APP_URL).replace(/\/$/, "");
 
 /** The account owner's id for billing. The real owner passes. A team login passes only when their role is in `roles` (Owner by default). */
-export async function billingOwner(userId: string, roles: readonly string[] = ["Owner"]): Promise<string> {
+export async function billingOwner(userId: string, roles: readonly string[] = ["Owner"], denied = ""): Promise<string> {
   const { data } = await admin().from("account_members").select("owner_id, team_member_id").eq("user_id", userId).maybeSingle();
   if (!data) return userId;
   const { data: tm } = await admin().from("team_members").select("role").eq("id", data.team_member_id).maybeSingle();
   if (roles.includes(String(tm?.role ?? ""))) return data.owner_id as string;
-  throw new HttpError(403, roles.includes("Manager") ? "Only an owner or manager can connect Stripe" : "Only the account owner can manage billing");
+  throw new HttpError(403, denied || (roles.includes("Manager") ? "Only an owner or manager can connect Stripe" : "Only the account owner can manage billing"));
 }
 
 /** The account owner passes. A team login passes only as Owner or Manager. */

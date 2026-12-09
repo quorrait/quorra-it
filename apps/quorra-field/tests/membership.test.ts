@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { memberSavingsCents, percentOffCents, priceRow, renewalTerms, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
+import { memberSavingsCents, membershipInFilter, membershipSearchParts, membershipSignupText, percentOffCents, priceRow, renewalTerms, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
+
+function wordsHit(query: string, parts: (string | undefined)[]): boolean {
+  const hay = parts.filter((p) => p).join(" ").toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+}
 
 const rules: MemberRule[] = [
   { plan_id: "care", kind: "item", price_item_id: "call", member_price_cents: 3900 },
@@ -44,6 +49,52 @@ test("member savings is the difference already included in the line", () => {
     { qty: 2, unit_cents: 1000, list_unit_cents: 1000, member_label: "Member price" },
   ]);
   assert.equal(saved, 9000);
+});
+
+test("members list filters by status and still hides canceled people on Open", () => {
+  assert.equal(membershipInFilter("active", "open"), true);
+  assert.equal(membershipInFilter("past_due", "open"), true);
+  assert.equal(membershipInFilter("incomplete", "open"), true);
+  assert.equal(membershipInFilter("canceled", "open"), false);
+  assert.equal(membershipInFilter("canceled", "canceled"), true);
+  assert.equal(membershipInFilter("active", "canceled"), false);
+  assert.equal(membershipInFilter("past_due", "past_due"), true);
+  assert.equal(membershipInFilter("incomplete", "incomplete"), true);
+  assert.equal(membershipInFilter("canceled", "all"), true);
+});
+
+test("member search matches the customer name, email, phone, and plan", () => {
+  const parts = membershipSearchParts({
+    name: "Maria Delgado",
+    email: "maria.delgado@example.com",
+    phone: "(916) 555-0142",
+    plan: "Care Plan",
+    status: "Active",
+  });
+  assert.equal(wordsHit("maria care", parts), true);
+  assert.equal(wordsHit("delgado@example", parts), true);
+  assert.equal(wordsHit("555-0142", parts), true);
+  assert.equal(wordsHit("9165550142", parts), true);
+  const spaced = membershipSearchParts({ phone: "916 555 0142" });
+  assert.equal(wordsHit("9165550142", spaced), true);
+  assert.equal(wordsHit("summit", parts), false);
+});
+
+test("the signup text names the plan, the price, and the link", () => {
+  const text = membershipSignupText({
+    customerName: "Maria Delgado",
+    businessName: "Summit Home Services",
+    planName: "Care Plan",
+    priceCents: 15900,
+    interval: "year",
+    url: "https://checkout.stripe.com/c/pay/cs_test_123",
+  });
+  assert.match(text, /Hi Maria/);
+  assert.match(text, /Care Plan/);
+  assert.match(text, /\$159\.00 \/ year/);
+  assert.match(text, /until you cancel/);
+  assert.match(text, /https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_123/);
+  assert.ok(text.length <= 1600);
 });
 
 test("signup terms name the price, the renewal, and online cancel", () => {

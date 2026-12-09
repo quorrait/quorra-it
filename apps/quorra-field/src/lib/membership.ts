@@ -170,3 +170,27 @@ export function statusLabel(status: string, cancelAtPeriodEnd?: boolean): string
   if (status === "incomplete") return "Waiting for payment";
   return status;
 }
+
+/** Open keeps the list the way it was: every membership that is not canceled. */
+export type MembershipListFilter = "open" | "active" | "past_due" | "incomplete" | "canceled" | "all";
+
+export function membershipInFilter(status: string, filter: MembershipListFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "open") return status !== "canceled";
+  return status === filter;
+}
+
+/** Pieces the members search matches: name, email, phone (as typed and as digits), and plan. */
+export function membershipSearchParts(input: { name?: string | null; email?: string | null; phone?: string | null; plan?: string | null; status?: string | null }): (string | undefined)[] {
+  const phone = input.phone ?? "";
+  const digits = phone.replace(/\D/g, "");
+  return [input.name ?? undefined, input.email ?? undefined, phone || undefined, digits && !phone.includes(digits) ? digits : undefined, input.plan ?? undefined, input.status ?? undefined];
+}
+
+/** Text body for a membership signup link. Quo accepts up to 1,600 characters. */
+export function membershipSignupText(input: { customerName: string; businessName: string; planName: string; priceCents: number; interval: MemberInterval; url: string }): string {
+  const first = input.customerName.trim().split(/\s+/)[0] || "there";
+  const brand = input.businessName.trim() || "Your contractor";
+  const every = input.interval === "year" ? "year" : "month";
+  return `Hi ${first}, ${brand} invited you to join the ${input.planName} membership (${dollars(input.priceCents)} / ${every}). It renews automatically until you cancel. Sign up and enter your card: ${input.url}`;
+}
