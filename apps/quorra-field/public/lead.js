@@ -91,6 +91,12 @@
       .then(function (j) { if (j) { if (j.name && !name) { document.getElementById("biz").textContent = j.name; bizName = j.name; } apply(j.form); } })
       .catch(function () {});
   }
+  var manage = document.getElementById("manage");
+  if (manage) {
+    if (key) manage.href = "manage.html?k=" + encodeURIComponent(key);
+    else if (demo) manage.href = "manage.html?demo=1";
+    else manage.parentNode.style.display = "none";
+  }
   if (!demo && !key) show("err", "This form is not set up correctly.");
   f.addEventListener("submit", function (e) {
     e.preventDefault();

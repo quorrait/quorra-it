@@ -54,7 +54,7 @@
     if (m) {
       var when = m.current_period_end ? fmt(m.current_period_end) : "";
       var badge = m.status === "active" && !m.cancel_at_period_end ? "paid" : m.status === "past_due" ? "late" : "";
-      var label = m.status === "active" && m.cancel_at_period_end ? "Cancels " + esc(when) : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
+      var label = m.cancel_at_period_end ? "Cancels " + esc(when || "at period end") : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
       h += '<div class="row"><div><b>' + esc(m.plan_name || "Membership") + '</b> <span class="badge ' + badge + '">' + label + '</span>';
       h += '<div class="muted">' + esc(money(m.price_cents)) + " / " + (m.interval === "year" ? "year" : "month");
       if (when && m.status === "active" && !m.cancel_at_period_end) h += " · renews " + esc(when);
@@ -67,7 +67,7 @@
       if (m.status === "active" || m.status === "past_due") h += '<button type="button" class="alt" data-card="1">Update card</button>';
       if ((m.status === "active" || m.status === "past_due" || m.status === "incomplete") && !m.cancel_at_period_end) h += '<button type="button" class="danger" data-cancel="1">Cancel membership</button>';
       h += "</div>";
-      h += '<div class="muted" style="margin-top:8px">Canceling is online and does not require a phone call. An active membership stays in place until the period you already paid for ends.</div>';
+      h += '<div class="muted" style="margin-top:8px">Canceling is online and does not require a phone call. You keep the plan until the end of the period you already paid for, and you will not be charged again.</div>';
     }
     if (d.can_join && plans.length && (!m || m.status === "incomplete" || m.status === "canceled")) {
       plans.forEach(function (p) {
@@ -172,7 +172,11 @@
       if (demo) { mout("info", "Preview only: on a live account this cancels automatic renewal. The membership stays until the paid period ends."); return; }
       var box = document.getElementById("mout");
       if (!box) return;
-      box.innerHTML = '<div class="terms"><b>Cancel automatic renewal?</b><p>You keep member pricing until the end of the period you already paid for. You will not be charged again. This does not require a phone call.</p><button type="button" id="cancel-yes" class="danger">Confirm cancel</button></div>';
+      var member = d.membership || {};
+      var ending = member.status === "incomplete"
+        ? "This stops the signup. You will not be charged."
+        : "You keep member pricing until the end of the period you already paid for. You will not be charged again. This does not require a phone call.";
+      box.innerHTML = '<div class="terms"><b>Cancel automatic renewal?</b><p>' + esc(ending) + '</p><button type="button" id="cancel-yes" class="danger">Confirm cancel</button></div>';
       document.getElementById("cancel-yes").onclick = function () {
         this.disabled = true;
         fetch(api + "/membership-portal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t, action: "cancel", return_to: here }) })

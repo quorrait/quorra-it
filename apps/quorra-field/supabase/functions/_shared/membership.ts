@@ -10,6 +10,7 @@ import { clientStripeMessage } from "./stripeError.ts";
 import { getStyle } from "./templates.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "./connectBranding.ts";
 import { invoicePaymentRefs, refundRequestCents, RefundAmountError } from "./membershipMoney.ts";
+import { managePlanAgainSentence, managePlanPageUrl } from "./managePlan.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
@@ -362,8 +363,23 @@ export async function membershipCardUrl(stripe: Stripe, db: Db, ownerId: string,
   return session.url;
 }
 
-/** Active memberships stop at period end. A failed renewal stops now so Stripe does not keep retrying the card. */
-export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: string, membershipId: string): Promise<{ status: string; cancel_at_period_end: boolean; current_period_end: string | null }> {
+/** Void an unpaid renewal so a past-due membership is not charged again after the customer cancels. */
+async function voidOpenSubscriptionInvoices(stripe: Stripe, account: string, subscriptionId: string): Promise<void> {
+  const list = await stripe.invoices.list({ subscription: subscriptionId, status: "open", limit: 10 }, { stripeAccount: account });
+  for (const inv of list.data) {
+    try {
+      await stripe.invoices.voidInvoice(inv.id, {}, { stripeAccount: account });
+    } catch (e) {
+      console.error("void membership invoice", inv.id, e);
+    }
+  }
+}
+
+/**
+ * Staff cancel: an active membership stops at period end. A failed renewal stops now so Stripe does not keep retrying the card.
+ * Customer cancel (atPeriodEnd): the plan terms apply. Active and past-due memberships stop at period end, and an open renewal invoice is voided.
+ */
+export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: string, membershipId: string, opts?: { atPeriodEnd?: boolean }): Promise<{ status: string; cancel_at_period_end: boolean; current_period_end: string | null }> {
   const biz = await businessFor(db, ownerId);
   const account = String(biz.stripe_account_id ?? "");
   const { data: membership, error } = await db.from("memberships").select("*").eq("id", membershipId).eq("owner_id", ownerId).maybeSingle();
@@ -372,11 +388,17 @@ export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: 
   if (membership.status === "canceled") {
     return { status: "canceled", cancel_at_period_end: false, current_period_end: membership.current_period_end ?? null };
   }
-  const immediate = membership.status !== "active";
+  const customerPeriodEnd = opts?.atPeriodEnd === true && (membership.status === "active" || membership.status === "past_due");
+  const immediate = customerPeriodEnd ? false : membership.status !== "active";
   if (membership.stripe_subscription_id && account) {
     await withStripe(async () => {
-      if (immediate) await stripe.subscriptions.cancel(String(membership.stripe_subscription_id), {}, { stripeAccount: account });
-      else await stripe.subscriptions.update(String(membership.stripe_subscription_id), { cancel_at_period_end: true }, { stripeAccount: account });
+      const subId = String(membership.stripe_subscription_id);
+      if (immediate) {
+        await stripe.subscriptions.cancel(subId, {}, { stripeAccount: account });
+        return;
+      }
+      if (opts?.atPeriodEnd === true && membership.status === "past_due") await voidOpenSubscriptionInvoices(stripe, account, subId);
+      await stripe.subscriptions.update(subId, { cancel_at_period_end: true }, { stripeAccount: account });
     });
   }
   const now = new Date().toISOString();
@@ -597,6 +619,8 @@ async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceC
   const first = String(customer.name ?? "").split(" ")[0] || "there";
   const token = String(customer.portal_token ?? "");
   const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
+  const manage = managePlanPageUrl(appUrl(), String(biz.lead_key ?? ""));
+  const again = managePlanAgainSentence(manage);
   const terms = renewalTerms(planName, priceCents, interval);
   const renews = periodEnd ? `Your next renewal date is ${longDate(periodEnd)}.` : "";
   await sendEmail({
@@ -604,19 +628,19 @@ async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceC
     replyTo: String(biz.email || "") || undefined,
     fromName: brand,
     subject: `Your ${planName} membership`,
-    text: `Hi ${first},\n\nYou're signed up. ${terms}\n\n${renews}\n\nCancel online anytime${portal ? `: ${portal}` : " from your customer portal"}.\n\n${brand}${biz.phone ? `\n${biz.phone}` : ""}`,
+    text: `Hi ${first},\n\nYou're signed up. ${terms}\n\n${renews}\n\nCancel online anytime${portal ? `: ${portal}` : " from your customer portal"}.\n\n${again}\n\n${brand}${biz.phone ? `\n${biz.phone}` : ""}`,
     html: emailHtml({
       brand,
       style: getStyle(biz.email_templates),
       heading: `You're a ${planName} member`,
-      paragraphs: [`Hi ${first}, you're signed up.`, terms, renews].filter(Boolean),
+      paragraphs: [`Hi ${first}, you're signed up.`, terms, renews, again].filter(Boolean),
       rows: [
         { label: "Plan", value: planName },
         { label: "Renews", value: `${dollars(priceCents)} / ${interval === "year" ? "year" : "month"}` },
         ...(periodEnd ? [{ label: "Next renewal", value: longDate(periodEnd) }] : []),
         { label: "Cancel", value: "Online, from your customer portal. No need to call." },
       ],
-      button: portal ? { label: "Manage or cancel", url: portal } : undefined,
+      button: portal ? { label: "Manage or cancel", url: portal } : manage ? { label: "Manage my plan", url: manage } : undefined,
       fine: biz.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email.",
     }),
   });
@@ -651,7 +675,7 @@ async function applySubscription(
 ) {
   const membership = await findMembership(db, sub, opts?.checkoutSessionId);
   if (!membership) return;
-  const { data: biz, error: bizErr } = await db.from("business").select("owner_id,name,phone,email,email_templates,stripe_account_id").eq("owner_id", membership.owner_id).maybeSingle();
+  const { data: biz, error: bizErr } = await db.from("business").select("owner_id,name,phone,email,email_templates,stripe_account_id,lead_key").eq("owner_id", membership.owner_id).maybeSingle();
   if (bizErr) throw bizErr;
   if (!biz?.stripe_account_id || biz.stripe_account_id !== account) return;
 
@@ -728,6 +752,43 @@ async function applySubscription(
   }
 }
 
+async function sendRenewalReceipt(db: Db, membershipId: string, amountCents: number) {
+  const { data: membership, error } = await db.from("memberships").select("id,owner_id,customer_id,plan_id").eq("id", membershipId).maybeSingle();
+  if (error) throw error;
+  if (!membership) return;
+  const [{ data: biz }, { data: customer }, { data: plan }] = await Promise.all([
+    db.from("business").select("name,phone,email,email_templates,lead_key").eq("owner_id", membership.owner_id).maybeSingle(),
+    db.from("customers").select("name,email,portal_token").eq("id", membership.customer_id).maybeSingle(),
+    db.from("membership_plans").select("name").eq("id", membership.plan_id).maybeSingle(),
+  ]);
+  const to = String(customer?.email ?? "").trim();
+  if (!to || !biz) return;
+  const brand = String(biz.name || "Your contractor");
+  const first = String(customer?.name ?? "").split(" ")[0] || "there";
+  const planName = String(plan?.name ?? "Membership");
+  const amt = dollars(amountCents);
+  const token = String(customer?.portal_token ?? "");
+  const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
+  const manage = managePlanPageUrl(appUrl(), biz.lead_key);
+  const again = managePlanAgainSentence(manage);
+  await sendEmail({
+    to,
+    replyTo: String(biz.email || "") || undefined,
+    fromName: brand,
+    subject: `Receipt for your ${planName} membership`,
+    text: `Hi ${first}, we received your ${planName} payment of ${amt}. Thank you.\n\nYou can update your card or cancel online${portal ? `: ${portal}` : ""}.\n\n${again}\n\n${brand}`,
+    html: emailHtml({
+      brand,
+      style: getStyle(biz.email_templates),
+      heading: "Thank you for your payment",
+      paragraphs: [`Hi ${first}, we received your ${planName} payment. Thank you for choosing ${brand}.`, again].filter(Boolean),
+      rows: [{ label: "Amount paid", value: amt }, { label: "Plan", value: planName }, { label: "Date", value: longDate(new Date().toISOString()) }],
+      button: portal ? { label: "Manage or cancel", url: portal } : manage ? { label: "Manage my plan", url: manage } : undefined,
+      fine: biz.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email.",
+    }),
+  });
+}
+
 async function recordPaidMembershipInvoice(db: Db, account: string, inv: Record<string, unknown>) {
   const subId = invoiceSubscriptionId(inv);
   if (!subId) return;
@@ -741,7 +802,21 @@ async function recordPaidMembershipInvoice(db: Db, account: string, inv: Record<
   if (bizErr) throw bizErr;
   if (biz?.stripe_account_id !== account) return;
   const paidUnix = refs.paidAtUnix || Math.floor(Date.now() / 1000);
+  let earlier = 0;
+  let already = false;
   try {
+    const prior = await db.from("membership_payments").select("id", { count: "exact", head: true }).eq("membership_id", membership.id);
+    if (prior.error) throw prior.error;
+    earlier = prior.count ?? 0;
+    if (refs.invoiceId) {
+      const found = await db.from("membership_payments").select("id").eq("stripe_invoice_id", refs.invoiceId).maybeSingle();
+      if (found.error) throw found.error;
+      already = Boolean(found.data);
+    } else if (refs.chargeId) {
+      const found = await db.from("membership_payments").select("id").eq("stripe_charge_id", refs.chargeId).maybeSingle();
+      if (found.error) throw found.error;
+      already = Boolean(found.data);
+    }
     await upsertMembershipPayment(db, {
       owner_id: membership.owner_id,
       membership_id: membership.id,
@@ -760,6 +835,14 @@ async function recordPaidMembershipInvoice(db: Db, account: string, inv: Record<
       return;
     }
     throw e;
+  }
+  // The first charge is the signup confirmation. Later charges get a receipt with the manage-plan page.
+  if (!already && earlier > 0) {
+    try {
+      await sendRenewalReceipt(db, membership.id, refs.amountCents);
+    } catch (e) {
+      console.error("membership receipt", e);
+    }
   }
 }
 

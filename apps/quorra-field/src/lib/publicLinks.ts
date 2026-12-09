@@ -9,6 +9,8 @@ const root = () => `${location.origin}${import.meta.env.BASE_URL}`;
 export const quoteUrl = (token?: string) => (hasSupabase && token ? `${root()}quote.html?t=${token}` : "");
 export const portalUrl = (token?: string) => (hasSupabase && token ? `${root()}portal.html?t=${token}` : "");
 export const leadFormUrl = (key?: string | null, name?: string) => (hasSupabase && key ? `${root()}lead.html?k=${key}${name ? `&n=${encodeURIComponent(name)}` : ""}` : "");
+/** Public page where a customer asks for their own portal link. The key is the contractor's website form key. */
+export const managePlanUrl = (key?: string | null) => (hasSupabase && key ? `${root()}manage.html?k=${encodeURIComponent(key)}` : "");
 /** Sample customer portal with made-up data (demo mode and before going live). */
 export const portalPreviewUrl = () => `${root()}portal.html?demo=1`;
 /** Preview of the form that does not send anything (used in demo mode and before going live). */
