@@ -1,3 +1,4 @@
+import { brandingChanged } from "./brandAccent";
 import type { Business, CollectionName, Collections, Customer, Invoice, Job, New, Payment } from "./types";
 import { quoConnectedFromRpc } from "./integrationCard";
 import type { Store } from "./store";
@@ -102,7 +103,13 @@ export function createSupabaseStore(): Store {
         .select()
         .single();
       if (error) throw error;
-      return { ...current, ...(data as Business), ...(await quoStatus()) };
+      const saved = data as Business & { stripe_account_id?: string | null };
+      const linked = Boolean(saved.stripe_account_id) || saved.stripe_connected || current.stripe_connected;
+      // Checkout and invoices read branding from Stripe. A failure must not undo the save.
+      if (linked && brandingChanged(current, saved)) {
+        try { await invoke("stripe-connect-branding", {}); } catch (e) { console.error("stripe branding", e); }
+      }
+      return { ...current, ...saved, ...(await quoStatus()) };
     },
 
     listCustomers: () => list<Customer>("customers", "name", true),

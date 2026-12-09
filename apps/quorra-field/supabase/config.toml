@@ -44,6 +44,10 @@ verify_jwt = true
 [functions.house-view]
 verify_jwt = true
 
+# Contractor logo and accent on the connected Stripe account. Signed in. Backfill is platform-admin only.
+[functions.stripe-connect-branding]
+verify_jwt = true
+
 # Quo texting. The phone is signed in. quo-connect is owner/manager only; send-customer-text is any teammate.
 [functions.quo-connect]
 verify_jwt = true

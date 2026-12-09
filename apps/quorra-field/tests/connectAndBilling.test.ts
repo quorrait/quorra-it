@@ -15,6 +15,23 @@ import {
   V2_CARD_PAYMENTS_EVENT,
 } from "../supabase/functions/_shared/connectAccount.ts";
 import {
+  brandingChanged,
+  cssHex,
+  decodeBrandFiles,
+  encodeBrandFiles,
+  explicitAccent,
+  fitIcon,
+  fitLogo,
+  jpegSize,
+  readPng,
+  STRIPE_BRANDING_VERSION,
+  syncContractorBranding,
+  v1BrandingForm,
+  v2BrandingNeedsV1,
+  v2MerchantBrandingBody,
+  writePng,
+} from "../supabase/functions/_shared/connectBranding.ts";
+import {
   authUserIsMissing,
   isGoneAccountWrite,
   promoFailureDetail,
@@ -292,6 +309,215 @@ test("the promo schedule is tried a second time, then kept as a Hub flag", async
   if (recovered.ok) assert.equal(recovered.value, "ready");
   assert.deepEqual(promoFixPatch({ needed: false, detail: "" }), { promo_fix_needed: false, promo_fix_detail: null });
   assert.equal(promoFixPatch(null), null);
+});
+
+test("a new connected account stores the business name and no logo, icon, or colors", () => {
+  const body = standardConnectedAccountBody({ email: "ada@example.com", name: "Ada Heating" });
+  assert.equal(body.display_name, "Ada Heating");
+  const raw = JSON.stringify(body);
+  assert.equal(raw.includes("branding"), false);
+  assert.equal(raw.includes("primary_color"), false);
+  assert.equal(raw.includes("secondary_color"), false);
+  assert.equal(raw.includes("logo"), false);
+  assert.equal(raw.includes("icon"), false);
+});
+
+test("the accent is a color the contractor saved, never a built-in default", () => {
+  assert.equal(explicitAccent({}), null);
+  assert.equal(explicitAccent({ doc_settings: {} }), null);
+  assert.equal(explicitAccent({ doc_settings: { accent: "navy" } }), null);
+  assert.equal(cssHex("#abc"), "#AABBCC");
+  assert.equal(explicitAccent({ doc_settings: { accent: "#0F2742" } }), "#0F2742");
+  assert.equal(explicitAccent({ email_templates: { _style: { accent: "#EA580C" } } }), "#EA580C");
+  assert.equal(explicitAccent({ doc_settings: { accent: "" }, lead_form: { accent: "#123456" } }), "#123456");
+  assert.equal(explicitAccent({
+    doc_settings: { accent: "#112233" },
+    email_templates: { _style: { accent: "#445566" } },
+    lead_form: { accent: "#778899" },
+  }), "#112233");
+  const before = { logo: "data:image/png;base64,aa", doc_settings: { accent: "#112233" } };
+  assert.equal(brandingChanged(before, { ...before, logo: "data:image/png;base64,bb" }), true);
+  assert.equal(brandingChanged(before, { ...before, doc_settings: { accent: "#445566" } }), true);
+  assert.equal(brandingChanged(before, { ...before, doc_settings: { accent: "#112233", footer: "Thanks" } }), false);
+});
+
+test("branding updates use Accounts v2 merchant branding, and v1 settings when v2 cannot", () => {
+  assert.equal(STRIPE_BRANDING_VERSION, "2026-11-18.endive");
+  const body = v2MerchantBrandingBody({
+    icon: "file_icon",
+    logo: "file_logo",
+    color: "#112233",
+    metadata: { dispatch_branding: "abc" },
+  });
+  assert.deepEqual(body.configuration, {
+    merchant: { branding: { icon: "file_icon", logo: "file_logo", primary_color: "#112233", secondary_color: "#112233" } },
+  });
+  assert.deepEqual(body.include, ["configuration.merchant"]);
+  const bare = v2MerchantBrandingBody({ logo: "file_logo", color: null, metadata: {} });
+  assert.deepEqual((bare.configuration as { merchant: { branding: object } }).merchant.branding, { logo: "file_logo" });
+  const form = v1BrandingForm({ icon: "file_icon", logo: "file_logo", color: "#112233", metadata: { dispatch_branding: "abc" } });
+  assert.equal(form.get("settings[branding][icon]"), "file_icon");
+  assert.equal(form.get("settings[branding][logo]"), "file_logo");
+  assert.equal(form.get("settings[branding][primary_color]"), "#112233");
+  assert.equal(form.get("settings[branding][secondary_color]"), "#112233");
+  assert.equal(form.get("metadata[dispatch_branding]"), "abc");
+  assert.equal(v2BrandingNeedsV1(400, { error: { code: "account_not_yet_compatible_with_v2" } }), true);
+  assert.equal(v2BrandingNeedsV1(404, {}), true);
+  assert.equal(v2BrandingNeedsV1(400, { error: { code: "document_invalid", message: "bad file" } }), false);
+  assert.equal(v2BrandingNeedsV1(500, {}), false);
+  assert.equal(decodeBrandFiles(encodeBrandFiles("a".repeat(64), "file_icon", "file_logo"))?.iconId, "file_icon");
+  assert.equal(decodeBrandFiles("nope"), null);
+});
+
+test("a logo is padded to Stripe's 128px minimum and the icon is square", async () => {
+  const tiny = { width: 1, height: 1, data: Uint8Array.of(255, 0, 0, 128) };
+  const icon = fitIcon(tiny);
+  assert.equal(icon.width, 128);
+  assert.equal(icon.height, 128);
+  const center = (63 * 128 + 63) * 4;
+  assert.equal(icon.data[center], 255);
+  assert.equal(icon.data[center + 1], 127);
+  assert.equal(icon.data[center + 2], 127);
+  assert.equal(icon.data[center + 3], 255);
+  assert.equal(icon.data[3], 255);
+  const wide = new Uint8Array(300 * 20 * 4);
+  const logo = fitLogo({ width: 300, height: 20, data: wide });
+  assert.equal(logo.width, 300);
+  assert.equal(logo.height, 128);
+
+  const encoded = await writePng({ width: 2, height: 2, data: Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16) });
+  assert.equal(encoded[0], 137);
+  let idat = -1;
+  for (let i = 8; i + 8 < encoded.length; i++) {
+    if (encoded[i] === 73 && encoded[i + 1] === 68 && encoded[i + 2] === 65 && encoded[i + 3] === 84) { idat = i + 4; break; }
+  }
+  assert.equal(encoded[idat], 0x78);
+  const back = await readPng(encoded);
+  assert.deepEqual(back && [...back.data], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+
+  const mark = new Uint8Array(readFileSync(new URL("../public/logo-mark-v2.png", import.meta.url)));
+  const image = await readPng(mark);
+  assert.ok(image);
+  assert.equal(image.width, 393);
+  assert.equal(image.height, 400);
+  const pixel = (11 * 393 + 176) * 4;
+  assert.deepEqual([...image.data.subarray(pixel, pixel + 4)], [242, 132, 66, 205]);
+  const squared = fitIcon(image);
+  assert.equal(squared.width, squared.height);
+  assert.ok(squared.width >= 128);
+
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x80, 0x00, 0x80, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9);
+  assert.deepEqual(jpegSize(jpeg), { width: 128, height: 128 });
+  assert.equal(jpegSize(Uint8Array.of(1, 2, 3)), null);
+});
+
+test("branding sync uploads the contractor logo once and skips when nothing changed", async () => {
+  const png = await writePng({ width: 2, height: 2, data: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255) });
+  const logo = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+  const calls: { url: string; method: string; headers: Headers; body: string }[] = [];
+  let metadata: Record<string, string> = {};
+  let v2Status = 200;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    const raw = init?.body;
+    const body = typeof raw === "string" ? raw : raw instanceof Uint8Array ? new TextDecoder().decode(raw) : "";
+    calls.push({ url, method: init?.method ?? "GET", headers, body });
+    const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
+    if (url.includes("/v1/accounts/") && (init?.method ?? "GET") === "GET") return json({ id: "acct_123", metadata });
+    if (url.includes("files.stripe.com")) {
+      const head = body.slice(0, 500);
+      return json({ id: head.includes("business_icon") ? "file_icon" : "file_logo" });
+    }
+    if (url.includes("/v2/core/accounts/")) {
+      if (v2Status !== 200) return json({ error: { code: "account_not_yet_compatible_with_v2", message: "not yet" } }, v2Status);
+      metadata = { ...metadata, ...(JSON.parse(body).metadata ?? {}) };
+      return json({ id: "acct_123" });
+    }
+    if (url.includes("/v1/accounts/") && init?.method === "POST") {
+      const params = new URLSearchParams(body);
+      for (const [key, value] of params) {
+        const match = /^metadata\[(.+)\]$/.exec(key);
+        if (match) metadata[match[1]] = value;
+      }
+      return json({ id: "acct_123" });
+    }
+    return json({ error: { message: "unexpected" } }, 500);
+  };
+
+  const none = await syncContractorBranding("sk_test_brand", "acct_123", { logo: null, doc_settings: { accent: "#112233" } }, fetchImpl);
+  assert.deepEqual(none, { ok: true, status: "no_logo" });
+  assert.equal(calls.length, 0);
+  const blank = await syncContractorBranding("sk_test_brand", "acct_123", { logo: "  " }, fetchImpl);
+  assert.deepEqual(blank, { ok: true, status: "no_logo" });
+  const platform = await syncContractorBranding("sk_test_brand", "acct_123", { logo: "https://quorradispatch.com/logo-mark-v2.png" }, fetchImpl);
+  assert.deepEqual(platform, { ok: false, status: "error" });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await syncContractorBranding("sk_test_brand", "  ", { logo }, fetchImpl), { ok: true, status: "not_connected" });
+
+  const business = { logo, doc_settings: { accent: "#112233" } };
+  const first = await syncContractorBranding("sk_test_brand", "acct_123", business, fetchImpl);
+  assert.deepEqual(first, { ok: true, status: "updated", via: "v2" });
+  const uploads = calls.filter((call) => call.url.includes("files.stripe.com"));
+  assert.equal(uploads.length, 2);
+  assert.equal(uploads[0].headers.get("Stripe-Account"), "acct_123");
+  assert.equal(uploads[0].headers.get("Authorization"), "Bearer sk_test_brand");
+  assert.equal(uploads[0].headers.get("Idempotency-Key"), null);
+  assert.match(uploads[0].body.slice(0, 500), /name="purpose"\r\n\r\nbusiness_icon/);
+  assert.match(uploads[1].body.slice(0, 500), /name="purpose"\r\n\r\nbusiness_logo/);
+  const v2 = calls.find((call) => call.url.includes("/v2/core/accounts/"));
+  assert.ok(v2);
+  assert.equal(v2.headers.get("Stripe-Version"), STRIPE_BRANDING_VERSION);
+  const sent = JSON.parse(v2.body);
+  assert.equal(sent.configuration.merchant.branding.icon, "file_icon");
+  assert.equal(sent.configuration.merchant.branding.logo, "file_logo");
+  assert.equal(sent.configuration.merchant.branding.primary_color, "#112233");
+  assert.equal(sent.configuration.merchant.branding.secondary_color, "#112233");
+  assert.equal(JSON.stringify(sent).toLowerCase().includes("quorra"), false);
+  assert.equal(JSON.stringify(sent).includes("logo-mark"), false);
+
+  const again = await syncContractorBranding("sk_test_brand", "acct_123", business, fetchImpl);
+  assert.deepEqual(again, { ok: true, status: "unchanged" });
+  assert.equal(calls.filter((call) => call.url.includes("files.stripe.com")).length, 2);
+
+  calls.length = 0;
+  const recolored = await syncContractorBranding("sk_test_brand", "acct_123", { logo, doc_settings: { accent: "#445566" } }, fetchImpl);
+  assert.deepEqual(recolored, { ok: true, status: "updated", via: "v2" });
+  assert.equal(calls.filter((call) => call.url.includes("files.stripe.com")).length, 0);
+  assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.primary_color, "#445566");
+  assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.icon, "file_icon");
+
+  metadata = {};
+  calls.length = 0;
+  v2Status = 400;
+  const legacy = await syncContractorBranding("sk_test_brand", "acct_123", business, fetchImpl);
+  assert.deepEqual(legacy, { ok: true, status: "updated", via: "v1" });
+  const v1 = calls.find((call) => call.url.includes("/v1/accounts/") && call.method === "POST");
+  assert.ok(v1);
+  assert.equal(v1.headers.get("Stripe-Version"), null);
+  const params = new URLSearchParams(v1.body);
+  assert.equal(params.get("settings[branding][icon]"), "file_icon");
+  assert.equal(params.get("settings[branding][logo]"), "file_logo");
+  assert.equal(params.get("settings[branding][primary_color]"), "#112233");
+
+  calls.length = 0;
+  v2Status = 500;
+  const failed = await syncContractorBranding("sk_test_brand", "acct_123", { logo, doc_settings: { accent: "#998877" } }, fetchImpl);
+  assert.deepEqual(failed, { ok: false, status: "error" });
+  assert.equal(calls.some((call) => call.url.includes("/v1/accounts/") && call.method === "POST"), false);
+});
+
+test("connecting Stripe and saving a logo sync branding without failing the save or the connection", () => {
+  const link = readFileSync(new URL("../supabase/functions/stripe-connect-link/index.ts", import.meta.url), "utf8");
+  assert.match(link, /syncContractorBranding/);
+  assert.match(link, /stripe branding sync failed/);
+  const save = readFileSync(new URL("../src/lib/supabaseStore.ts", import.meta.url), "utf8");
+  assert.match(save, /invoke\("stripe-connect-branding"/);
+  assert.match(save, /stripe branding/);
+  const fn = readFileSync(new URL("../supabase/functions/stripe-connect-branding/index.ts", import.meta.url), "utf8");
+  assert.match(fn, /action === "backfill"/);
+  assert.match(fn, /is_platform_admin/);
+  assert.equal(fn.includes("logo-mark"), false);
 });
 
 test("a deleted subscription is finished when the login or the company is already gone", () => {
