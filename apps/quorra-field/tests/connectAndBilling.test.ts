@@ -18,6 +18,7 @@ import {
   brandingChanged,
   brandingFileId,
   brandingSettingsRejected,
+  fileIdToSend,
   checkoutBrandFromAccount,
   checkoutBrandingSettings,
   CHECKOUT_BACKGROUND,
@@ -430,6 +431,7 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
   const logo = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
   const calls: { url: string; method: string; headers: Headers; body: string }[] = [];
   let metadata: Record<string, string> = {};
+  let attached = { icon: null as string | null, logo: null as string | null };
   let v2Status = 200;
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
@@ -438,7 +440,9 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
     const body = typeof raw === "string" ? raw : raw instanceof Uint8Array ? new TextDecoder().decode(raw) : "";
     calls.push({ url, method: init?.method ?? "GET", headers, body });
     const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
-    if (url.includes("/v1/accounts/") && (init?.method ?? "GET") === "GET") return json({ id: "acct_123", metadata });
+    if (url.includes("/v1/accounts/") && (init?.method ?? "GET") === "GET") {
+      return json({ id: "acct_123", metadata, settings: { branding: { icon: attached.icon, logo: attached.logo } } });
+    }
     if (url.includes("files.stripe.com")) {
       const head = body.slice(0, 500);
       const scope = headers.get("Stripe-Account") ? "connected" : "platform";
@@ -446,7 +450,11 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
     }
     if (url.includes("/v2/core/accounts/")) {
       if (v2Status !== 200) return json({ error: { code: "account_not_yet_compatible_with_v2", message: "not yet" } }, v2Status);
-      metadata = { ...metadata, ...(JSON.parse(body).metadata ?? {}) };
+      const parsed = JSON.parse(body) as { metadata?: Record<string, string>; configuration?: { merchant?: { branding?: { icon?: string; logo?: string } } } };
+      metadata = { ...metadata, ...(parsed.metadata ?? {}) };
+      const branding = parsed.configuration?.merchant?.branding;
+      if (branding?.icon) attached.icon = branding.icon;
+      if (branding?.logo) attached.logo = branding.logo;
       return json({ id: "acct_123" });
     }
     if (url.includes("/v1/accounts/") && init?.method === "POST") {
@@ -454,6 +462,8 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
       for (const [key, value] of params) {
         const match = /^metadata\[(.+)\]$/.exec(key);
         if (match) metadata[match[1]] = value;
+        if (key === "settings[branding][icon]") attached.icon = value;
+        if (key === "settings[branding][logo]") attached.logo = value;
       }
       return json({ id: "acct_123" });
     }
@@ -500,9 +510,11 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
   const recolored = await syncContractorBranding("sk_test_brand", "acct_123", { logo, doc_settings: { accent: "#445566" } }, fetchImpl);
   assert.deepEqual(recolored, { ok: true, status: "updated", via: "v2" });
   assert.equal(calls.filter((call) => call.url.includes("files.stripe.com")).length, 0);
-  assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.primary_color, "#445566");
-  assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.secondary_color, CHECKOUT_BACKGROUND);
-  assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.icon, "file_icon_platform");
+  const recoloredBody = JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body);
+  assert.equal(recoloredBody.configuration.merchant.branding.primary_color, "#445566");
+  assert.equal(recoloredBody.configuration.merchant.branding.secondary_color, CHECKOUT_BACKGROUND);
+  assert.equal(recoloredBody.configuration.merchant.branding.icon, undefined);
+  assert.equal(recoloredBody.configuration.merchant.branding.logo, undefined);
 
   metadata = {};
   calls.length = 0;
@@ -526,6 +538,47 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
   const failed = await syncContractorBranding("sk_test_brand", "acct_123", { logo, doc_settings: { accent: "#998877" } }, fetchImpl);
   assert.deepEqual(failed, { ok: false, status: "error" });
   assert.equal(calls.some((call) => call.url.includes("/v1/accounts/") && call.method === "POST"), false);
+});
+
+test("a color-only sync does not re-send the logo files already on the account", async () => {
+  const png = await writePng({ width: 2, height: 2, data: Uint8Array.of(4, 5, 6, 255, 7, 8, 9, 255, 1, 2, 3, 255, 9, 8, 7, 255) });
+  const logo = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+  let metadata: Record<string, string> = {};
+  let attached = { icon: null as string | null, logo: null as string | null };
+  let uploads = 0;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status });
+    if (url.includes("/v1/accounts/") && (init?.method ?? "GET") === "GET") {
+      return json({ id: "acct_1UkpxTBo0oBKd2SQ", metadata, settings: { branding: { icon: attached.icon, logo: attached.logo } } });
+    }
+    if (url.includes("files.stripe.com")) {
+      uploads += 1;
+      const raw = init?.body;
+      const body = raw instanceof Uint8Array ? new TextDecoder().decode(raw).slice(0, 400) : "";
+      return json({ id: body.includes("business_icon") ? "file_icon_live" : "file_logo_live" });
+    }
+    if (url.includes("/v2/core/accounts/")) {
+      const sent = JSON.parse(String(init?.body)) as { metadata?: Record<string, string>; configuration?: { merchant?: { branding?: { icon?: string; logo?: string } } } };
+      const branding = sent.configuration?.merchant?.branding ?? {};
+      if ((branding.icon && branding.icon === attached.icon) || (branding.logo && branding.logo === attached.logo)) {
+        return json({ error: { message: "configuration.merchant.branding.logo: That file is already attached to something else." } }, 400);
+      }
+      metadata = { ...metadata, ...(sent.metadata ?? {}) };
+      if (branding.icon) attached.icon = branding.icon;
+      if (branding.logo) attached.logo = branding.logo;
+      return json({ id: "acct_1UkpxTBo0oBKd2SQ" });
+    }
+    return json({ error: { message: "unexpected" } }, 500);
+  };
+  const first = await syncContractorBranding("sk_test_brand", "acct_1UkpxTBo0oBKd2SQ", { logo, doc_settings: { accent: "#112233" } }, fetchImpl);
+  assert.deepEqual(first, { ok: true, status: "updated", via: "v2" });
+  assert.equal(uploads, 2);
+  const recolored = await syncContractorBranding("sk_test_brand", "acct_1UkpxTBo0oBKd2SQ", { logo, doc_settings: { accent: "#EE5A00" } }, fetchImpl);
+  assert.deepEqual(recolored, { ok: true, status: "updated", via: "v2" });
+  assert.equal(uploads, 2);
+  assert.equal(fileIdToSend("file_logo_live", { icon: "file_icon_live", logo: "file_logo_live" }), undefined);
+  assert.equal(fileIdToSend("file_new", { icon: "file_icon_live", logo: "file_logo_live" }), "file_new");
 });
 
 test("a missing branding file stays an error and does not stamp the account", async () => {
