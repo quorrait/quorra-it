@@ -47,7 +47,7 @@ async function connect(req: Request): Promise<Response> {
     try {
       if (await acceptingCards(secret, stripe, account)) {
         await db.from("business").update({ stripe_connected: true }).eq("owner_id", ownerId);
-        return json({ url: `${appUrl()}/settings?stripe=done` });
+        return json({ url: `${appUrl()}/integrations?stripe=done` });
       }
     } catch (e) {
       if (!staleConnectedAccount(e)) throw e;
@@ -75,8 +75,8 @@ async function connect(req: Request): Promise<Response> {
   const link = await stripe.accountLinks.create({
     account,
     type: "account_onboarding",
-    refresh_url: `${appUrl()}/settings?stripe=retry`,
-    return_url: `${appUrl()}/settings?stripe=done`,
+    refresh_url: `${appUrl()}/integrations?stripe=retry`,
+    return_url: `${appUrl()}/integrations?stripe=done`,
   });
   return json({ url: link.url });
 }

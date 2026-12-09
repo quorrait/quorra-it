@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
+import { useSearchParams } from "react-router-dom";
 import { qboPending } from "../lib/qboSync";
 import { useData } from "../lib/app";
 import { Field, Icon, PasswordInput, Sheet, useToast } from "../components/ui";
@@ -45,6 +46,25 @@ export default function Integrations() {
   const [ask, setAsk] = useState(false);
   const [tap, setTap] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+
+  // Back from Stripe. "done" re-checks the account (Stripe can take a few seconds to confirm), "retry" reopens the Stripe card.
+  useEffect(() => {
+    const result = params.get("stripe");
+    if (!result) return;
+    setParams((p) => { p.delete("stripe"); return p; }, { replace: true });
+    const stripeItem = ITEMS.find((i) => i.id === "stripe") ?? null;
+    if (result === "retry") { setOpen(stripeItem); toast("Stripe setup was not finished. Tap Connect Stripe to pick up where you left off."); return; }
+    if (result !== "done") return;
+    setOpen(stripeItem);
+    void (async () => {
+      for (const wait of [0, 3000, 6000]) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        try { await refresh(); } catch { /* try again on the next pass */ }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function run(key: string, fn: () => Promise<void>, done?: string) {
     setBusy(key);
