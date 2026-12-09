@@ -8,6 +8,7 @@ import { sendEmail } from "./notify.ts";
 import { appUrl, HttpError } from "./util.ts";
 import { clientStripeMessage } from "./stripeError.ts";
 import { getStyle } from "./templates.ts";
+import { checkoutBrandFromAccount, createBrandedCheckout } from "./connectBranding.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
@@ -82,7 +83,7 @@ function invoiceSubscriptionId(inv: Record<string, unknown>): string | null {
 }
 
 async function businessFor(db: Db, ownerId: string): Promise<Row> {
-  const { data, error } = await db.from("business").select("name,phone,email,email_templates,stripe_account_id,stripe_connected,membership_portal_config_id").eq("owner_id", ownerId).maybeSingle();
+  const { data, error } = await db.from("business").select("name,phone,email,email_templates,doc_settings,lead_form,stripe_account_id,stripe_connected,membership_portal_config_id").eq("owner_id", ownerId).maybeSingle();
   if (error) throw error;
   if (!data) throw new HttpError(404, "Business not found");
   return data as Row;
@@ -262,8 +263,9 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
   const back = input.returnUrl;
   const success = checkoutPaidUrl(`${back}${back.includes("?") ? "&" : "?"}membership=1`);
   const hour = new Date().toISOString().slice(0, 13);
-  const session = await withStripe<Stripe.Checkout.Session>(() => stripe.checkout.sessions.create(
-    {
+  const brand = await checkoutBrandFromAccount(biz, () => stripe.accounts.retrieve(account));
+  const session = await withStripe<Stripe.Checkout.Session>(() => createBrandedCheckout(
+    (extra) => stripe.checkout.sessions.create({
       mode: "subscription",
       customer: stripeCustomerId,
       client_reference_id: String(membership.id),
@@ -273,8 +275,14 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
       custom_text: { submit: { message: renewalTerms(String(plan.name), cents, input.interval).slice(0, 1200) } },
       success_url: success,
       cancel_url: back,
-    },
-    { stripeAccount: account, idempotencyKey: `mchk-${membership.id}-${priced.priceId}-${hour}` },
+      ...(extra.branding_settings ? { branding_settings: extra.branding_settings } : {}),
+    } as Stripe.Checkout.SessionCreateParams, {
+      stripeAccount: account,
+      idempotencyKey: extra.idempotencyKey,
+      ...(extra.apiVersion ? { apiVersion: extra.apiVersion } : {}),
+    }),
+    brand,
+    `mchk-${membership.id}-${priced.priceId}-${hour}`,
   ));
   if (!session.url) throw new HttpError(502, "Stripe did not return a checkout link.");
   const { error: saveErr } = await db.from("memberships").update({

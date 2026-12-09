@@ -1,4 +1,4 @@
-import { explicitAccent, type BrandingBusiness } from "./brandAccent.ts";
+import { cssHex, explicitAccent, type BrandingBusiness } from "./brandAccent.ts";
 import { clientStripeMessage } from "./stripeError.ts";
 
 export { brandingChanged, cssHex, explicitAccent, type BrandingBusiness } from "./brandAccent.ts";
@@ -19,9 +19,12 @@ export { brandingChanged, cssHex, explicitAccent, type BrandingBusiness } from "
  * on the platform. v1 settings.branding still needs the file on the connected
  * account, so that fallback uploads again with Stripe-Account.
  *
- * primary_color is Stripe's brand color (invoices and the portal).
- * secondary_color is Stripe's accent color (Checkout). Dispatch stores one
- * accent, so both are set to that saved color.
+ * primary_color is Stripe's brand color: invoices, receipts, and the portal.
+ * The branding guide does not apply it to Checkout. secondary_color is the
+ * accent color, which Checkout does use, described as a background on pages.
+ * The accent stays on primary_color. secondary_color is white so the Checkout
+ * page is not painted with that accent. A Checkout Session then sets
+ * button_color to the accent and background_color to white.
  *
  * An account Stripe cannot update through v2 is updated with v1 settings.branding.
  * A missing file is not that case: the same ids would be missing there too.
@@ -30,8 +33,20 @@ export { brandingChanged, cssHex, explicitAccent, type BrandingBusiness } from "
  * A Stripe failure is logged and returned. Callers must not fail Connect or a payment.
  */
 
-/** Version the branding fields were checked against. Account create stays on STRIPE_V2_VERSION. */
+/** Version the branding fields and Checkout branding_settings were checked against. Account create stays on STRIPE_V2_VERSION. */
 export const STRIPE_BRANDING_VERSION = "2026-11-18.endive";
+
+/** Checkout page background. Not the contractor's accent. */
+export const CHECKOUT_BACKGROUND = "#FFFFFF";
+
+/**
+ * Brand color for invoices and the portal, and a white accent so Checkout's
+ * page background is not the contractor's color. Null when they have not saved an accent.
+ */
+export function accountBrandingColors(accent: string | null): { primary_color: string; secondary_color: string } | null {
+  if (!accent) return null;
+  return { primary_color: accent, secondary_color: CHECKOUT_BACKGROUND };
+}
 
 const BRAND_STAMP = "dispatch_branding";
 const BRAND_FILES = "dispatch_brand_files";
@@ -68,9 +83,10 @@ export function v2MerchantBrandingBody(input: {
   const branding: Record<string, string> = {};
   if (input.icon) branding.icon = input.icon;
   if (input.logo) branding.logo = input.logo;
-  if (input.color) {
-    branding.primary_color = input.color;
-    branding.secondary_color = input.color;
+  const colors = accountBrandingColors(input.color ?? null);
+  if (colors) {
+    branding.primary_color = colors.primary_color;
+    branding.secondary_color = colors.secondary_color;
   }
   return {
     metadata: input.metadata,
@@ -88,14 +104,130 @@ export function v1BrandingForm(input: {
   const params = new URLSearchParams();
   if (input.icon) params.set("settings[branding][icon]", input.icon);
   if (input.logo) params.set("settings[branding][logo]", input.logo);
-  if (input.color) {
-    params.set("settings[branding][primary_color]", input.color);
-    params.set("settings[branding][secondary_color]", input.color);
+  const colors = accountBrandingColors(input.color ?? null);
+  if (colors) {
+    params.set("settings[branding][primary_color]", colors.primary_color);
+    params.set("settings[branding][secondary_color]", colors.secondary_color);
   }
   for (const [key, value] of Object.entries(input.metadata)) {
     if (value) params.set(`metadata[${key}]`, value);
   }
   return params;
+}
+
+export interface SessionBrand {
+  name?: string | null;
+  accent?: string | null;
+  icon?: string | null;
+  logo?: string | null;
+}
+
+/** File id from a v1 account's settings.branding icon or logo, which may be a string or an expanded file. */
+export function brandingFileId(value: unknown): string | null {
+  if (typeof value === "string" && value.startsWith("file_")) return value;
+  if (value && typeof value === "object" && typeof (value as { id?: unknown }).id === "string") {
+    const id = (value as { id: string }).id;
+    return id.startsWith("file_") ? id : null;
+  }
+  return null;
+}
+
+/**
+ * Per-session Checkout brand. display_name overrides the name at the top of the page.
+ * button_color is the accent. background_color stays white. Icon and logo are the
+ * files already stored on the account from the last sync.
+ * Returns null when there is nothing of the contractor's to show.
+ */
+export function checkoutBrandingSettings(brand: SessionBrand): Record<string, unknown> | null {
+  const settings: Record<string, unknown> = {};
+  const name = (brand.name ?? "").trim().slice(0, 100);
+  if (name) settings.display_name = name;
+  const accent = cssHex(brand.accent);
+  if (accent) settings.button_color = accent;
+  if (name || accent) settings.background_color = CHECKOUT_BACKGROUND;
+  if (brand.icon) settings.icon = { type: "file", file: brand.icon };
+  if (brand.logo) settings.logo = { type: "file", file: brand.logo };
+  return Object.keys(settings).length ? settings : null;
+}
+
+export function withoutBrandingFiles(settings: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...settings };
+  delete next.icon;
+  delete next.logo;
+  return next;
+}
+
+function errorText(error: unknown): string {
+  if (!error || typeof error !== "object") return "";
+  const e = error as { message?: string; raw?: { message?: string }; error?: { message?: string } };
+  return `${e.raw?.message ?? ""} ${e.error?.message ?? ""} ${e.message ?? ""}`;
+}
+
+/** "drop" removes branding_settings. "files" retries without icon and logo. */
+export function brandingSettingsRejected(error: unknown): "drop" | "files" | null {
+  const message = errorText(error);
+  if (/no such file upload/i.test(message)) return "files";
+  if (/invalid api version|invalid stripe-version|unknown api version/i.test(message)) return "drop";
+  if (/branding_settings/i.test(message) && /unknown parameter|unrecognized|not allowed|unknown field/i.test(message)) return "drop";
+  return null;
+}
+
+/**
+ * Creates a Checkout Session with branding_settings when we have a brand.
+ * A rejected brand field is logged and the session is created without it.
+ * The plain retry uses a different idempotency key so Stripe does not replay the error.
+ */
+export async function createBrandedCheckout<T>(
+  create: (input: { branding_settings?: Record<string, unknown>; idempotencyKey?: string; apiVersion?: string }) => Promise<T>,
+  brand: SessionBrand | null,
+  idempotencyKey?: string,
+): Promise<T> {
+  const settings = brand ? checkoutBrandingSettings(brand) : null;
+  if (!settings) return create({ idempotencyKey });
+  try {
+    return await create({ branding_settings: settings, idempotencyKey, apiVersion: STRIPE_BRANDING_VERSION });
+  } catch (e) {
+    const kind = brandingSettingsRejected(e);
+    if (!kind) throw e;
+    console.error("checkout branding skipped", e);
+    if (kind === "files") {
+      try {
+        return await create({
+          branding_settings: withoutBrandingFiles(settings),
+          idempotencyKey: idempotencyKey ? `${idempotencyKey}-nofile` : undefined,
+          apiVersion: STRIPE_BRANDING_VERSION,
+        });
+      } catch (again) {
+        if (!brandingSettingsRejected(again)) throw again;
+        console.error("checkout branding skipped", again);
+      }
+    }
+    return create({ idempotencyKey: idempotencyKey ? `${idempotencyKey}-plain` : undefined });
+  }
+}
+
+/** Name and accent from Dispatch. Icon and logo from the connected account, if that read works. */
+export async function checkoutBrandFromAccount(
+  business: BrandingBusiness & { name?: unknown },
+  retrieve: () => Promise<unknown>,
+): Promise<SessionBrand> {
+  const brand: SessionBrand = {
+    name: typeof business.name === "string" ? business.name : null,
+    accent: explicitAccent(business),
+    icon: null,
+    logo: null,
+  };
+  try {
+    const json = await retrieve();
+    const branding = json && typeof json === "object"
+      ? (json as { settings?: { branding?: { icon?: unknown; logo?: unknown } } }).settings?.branding
+      : undefined;
+    brand.icon = brandingFileId(branding?.icon);
+    brand.logo = brandingFileId(branding?.logo);
+  } catch (e) {
+    console.error("checkout brand lookup failed", e);
+  }
+  return brand;
 }
 
 export function stripeErrorCode(body: unknown): string {
@@ -570,7 +702,12 @@ async function prepareFiles(logo: string, accent: string | null): Promise<Prepar
   }
   const imageBytes = concatBytes(icon ? [icon, logoBytes] : [logoBytes]);
   const logoHash = await sha256Hex(imageBytes);
-  const stamp = await sha256Hex(concatBytes([imageBytes, Uint8Array.of(0), new TextEncoder().encode(accent ?? "")]));
+  const colors = accountBrandingColors(accent);
+  const stamp = await sha256Hex(concatBytes([
+    imageBytes,
+    Uint8Array.of(0),
+    new TextEncoder().encode(`${accent ?? ""}|${colors?.primary_color ?? ""}|${colors?.secondary_color ?? ""}`),
+  ]));
   return { icon, logo: logoBytes, iconType, logoType, logoHash, stamp };
 }
 

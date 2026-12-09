@@ -1,5 +1,6 @@
 // Creates a Stripe Checkout page for an invoice's remaining balance, charged on the contractor's own Stripe account.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { checkoutBrandFromAccount, createBrandedCheckout } from "../_shared/connectBranding.ts";
 import { admin, appUrl, assertBilling, env, handler, HttpError, invoiceTotalCents, json, requireUser, accountOwner } from "../_shared/util.ts";
 
 handler(async (req) => {
@@ -14,7 +15,7 @@ handler(async (req) => {
   if (!inv) throw new HttpError(404, "Invoice not found");
   if (inv.status !== "sent") throw new HttpError(400, "Mark the invoice as sent before taking payment");
 
-  const { data: biz } = await db.from("business").select("name, stripe_account_id, stripe_connected").eq("owner_id", ownerId).maybeSingle();
+  const { data: biz } = await db.from("business").select("name, stripe_account_id, stripe_connected, doc_settings, email_templates, lead_form").eq("owner_id", ownerId).maybeSingle();
   if (!biz?.stripe_account_id || !biz.stripe_connected) throw new HttpError(400, "Connect Stripe in Settings first");
 
   const { data: pays } = await db.from("payments").select("amount_cents").eq("invoice_id", inv.id);
@@ -34,8 +35,10 @@ handler(async (req) => {
 
   const stripe = new Stripe(env("STRIPE_SECRET_KEY"), { httpClient: Stripe.createFetchHttpClient() });
   const meta = { invoice_id: inv.id, owner_id: ownerId };
-  const session = await stripe.checkout.sessions.create(
-    {
+  const account = biz.stripe_account_id;
+  const brand = await checkoutBrandFromAccount(biz, () => stripe.accounts.retrieve(account));
+  const session = await createBrandedCheckout(
+    (extra) => stripe.checkout.sessions.create({
       mode: "payment",
       customer_email: cust?.email || undefined,
       line_items: [
@@ -52,8 +55,13 @@ handler(async (req) => {
       payment_intent_data: { metadata: meta, description: `Invoice #${inv.number}` },
       success_url: `${portal}&paid=1`,
       cancel_url: portal,
-    },
-    { stripeAccount: biz.stripe_account_id },
+      ...(extra.branding_settings ? { branding_settings: extra.branding_settings } : {}),
+    } as Stripe.Checkout.SessionCreateParams, {
+      stripeAccount: account,
+      idempotencyKey: extra.idempotencyKey,
+      ...(extra.apiVersion ? { apiVersion: extra.apiVersion } : {}),
+    }),
+    brand,
   );
 
   return json({ url: session.url });
