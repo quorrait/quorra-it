@@ -122,6 +122,20 @@ export interface SessionBrand {
   logo?: string | null;
 }
 
+/** Icon and logo already stored on the account. Re-sending either id is rejected. */
+export function currentBrandingFiles(account: unknown): { icon: string | null; logo: string | null } {
+  const branding = account && typeof account === "object"
+    ? (account as { settings?: { branding?: { icon?: unknown; logo?: unknown } } }).settings?.branding
+    : undefined;
+  return { icon: brandingFileId(branding?.icon), logo: brandingFileId(branding?.logo) };
+}
+
+/** Drop a file id Stripe has already attached as this account's icon or logo. */
+export function fileIdToSend(fileId: string, current: { icon: string | null; logo: string | null }): string | undefined {
+  if (!fileId || fileId === current.icon || fileId === current.logo) return undefined;
+  return fileId;
+}
+
 /** File id from a v1 account's settings.branding icon or logo, which may be a string or an expanded file. */
 export function brandingFileId(value: unknown): string | null {
   if (typeof value === "string" && value.startsWith("file_")) return value;
@@ -779,10 +793,11 @@ function brandingUpdate(
   metadata: Record<string, string>,
   files: { iconId: string; logoId: string },
   where: BrandingFileHome,
+  current: { icon: string | null; logo: string | null },
 ) {
   return {
-    icon: files.iconId || undefined,
-    logo: files.logoId,
+    icon: fileIdToSend(files.iconId, current),
+    logo: fileIdToSend(files.logoId, current),
     color: accent,
     metadata: {
       ...metadata,
@@ -852,11 +867,14 @@ async function syncInner(
     return { ok: false, status: "error" };
   }
   const metadata = stringMap((current.json as { metadata?: unknown }).metadata);
+  const attached = currentBrandingFiles(current.json);
 
   if (metadata[BRAND_STAMP] === prepared.stamp) return { ok: true, status: "unchanged" };
 
   const cached = decodeBrandFiles(metadata[BRAND_FILES]);
   const sameLogo = cached?.logoHash === prepared.logoHash ? cached : null;
+  // A new logo needs new files. The same logo keeps the ids already on the account,
+  // and those ids are left out of the update so Stripe does not reject them as already attached.
   const platform = sameLogo?.where === "platform"
     ? { iconId: sameLogo.iconId, logoId: sameLogo.logoId }
     : await uploadBrandingFiles(fetchImpl, secret, account, prepared, signal, "platform");
@@ -871,7 +889,7 @@ async function syncInner(
     "POST",
     signal,
     {
-      body: JSON.stringify(v2MerchantBrandingBody(brandingUpdate(prepared, accent, metadata, platform, "platform"))),
+      body: JSON.stringify(v2MerchantBrandingBody(brandingUpdate(prepared, accent, metadata, platform, "platform", attached))),
       contentType: "application/json",
       version: STRIPE_BRANDING_VERSION,
     },
@@ -891,7 +909,7 @@ async function syncInner(
     `https://api.stripe.com/v1/accounts/${encodeURIComponent(account)}`,
     "POST",
     signal,
-    { body: v1BrandingForm(brandingUpdate(prepared, accent, metadata, connected, "connected")).toString(), contentType: "application/x-www-form-urlencoded" },
+    { body: v1BrandingForm(brandingUpdate(prepared, accent, metadata, connected, "connected", attached)).toString(), contentType: "application/x-www-form-urlencoded" },
   );
   if (v1.status >= 200 && v1.status < 300) return { ok: true, status: "updated", via: "v1" };
   logFailure(v1.status, v1.json);
