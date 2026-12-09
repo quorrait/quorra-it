@@ -74,6 +74,12 @@
     } else {
       h += '<div class="card"><div class="msg">This quote is not available to accept yet.</div></div>';
     }
+    var manageUrl = "";
+    try {
+      var manage = new URL(String(b.manage_url || ""));
+      if (manage.protocol === "https:" && /\/manage\.html$/.test(manage.pathname) && manage.searchParams.get("k")) manageUrl = manage.href;
+    } catch (e) { manageUrl = ""; }
+    if (manageUrl) h += '<p class="muted" style="text-align:center"><a href="' + esc(manageUrl) + '">Already a member? Manage your plan</a></p>';
     app.innerHTML = h;
 
     var out = function (cls, m) { var o = document.getElementById("out"); if (o) { o.className = "msg " + cls; o.textContent = m; } };

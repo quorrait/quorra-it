@@ -15,7 +15,8 @@
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { cardPaymentsActive, retrieveV2CardPayments, V2_CARD_PAYMENTS_EVENT } from "../_shared/connectAccount.ts";
 import { handleConnectMembership } from "../_shared/membership.ts";
-import { admin, env } from "../_shared/util.ts";
+import { managePlanAgainSentence, managePlanPageUrl } from "../_shared/managePlan.ts";
+import { admin, appUrl, env } from "../_shared/util.ts";
 import { sendEmail } from "../_shared/notify.ts";
 import { notifyAccount } from "../_shared/alert.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
@@ -92,8 +93,8 @@ Deno.serve(async (req) => {
     if (created) {
       try {
         const [{ data: b2 }, { data: cust }] = await Promise.all([
-          db.from("business").select("name,phone,email,email_templates").eq("owner_id", ownerId).maybeSingle(),
-          db.from("customers").select("name,email").eq("id", inv.customer_id).maybeSingle(),
+          db.from("business").select("name,phone,email,email_templates,lead_key").eq("owner_id", ownerId).maybeSingle(),
+          db.from("customers").select("name,email,portal_token").eq("id", inv.customer_id).maybeSingle(),
         ]);
         const amt = `$${(amountCents / 100).toFixed(2)}`;
         try {
@@ -107,11 +108,20 @@ Deno.serve(async (req) => {
         if (to) {
           const first = (cust?.name ?? "").split(" ")[0] || "there";
           const brand = b2?.name || "Your contractor";
+          const manage = managePlanPageUrl(appUrl(), b2?.lead_key);
+          const again = managePlanAgainSentence(manage);
+          const token = String(cust?.portal_token ?? "");
+          const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
           await sendEmail({
-            to, replyTo: b2?.email || undefined, fromName: brand, subject: `Payment received: ${amt}`, text: `Hi ${first}, we received your payment of ${amt}. Thank you! ${brand}`,
-            html: emailHtml({ brand, style: getStyle(b2?.email_templates), heading: "Thank you for your payment", paragraphs: [`Hi ${first}, we received your payment. Thank you for choosing ${brand}.`],
+            to, replyTo: b2?.email || undefined, fromName: brand, subject: `Payment received: ${amt}`,
+            text: `Hi ${first}, we received your payment of ${amt}. Thank you!${again ? `\n\n${again}` : ""}\n\n${brand}`,
+            html: emailHtml({
+              brand, style: getStyle(b2?.email_templates), heading: "Thank you for your payment",
+              paragraphs: [`Hi ${first}, we received your payment. Thank you for choosing ${brand}.`, again].filter(Boolean),
               rows: [{ label: "Amount paid", value: amt }, { label: "Invoice", value: `#${inv.number ?? ""}` }, { label: "Date", value: new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) }],
-              fine: b2?.phone ? `Questions about your bill? Call ${b2.phone} or reply to this email.` : "Questions about your bill? Reply to this email." }),
+              button: portal ? { label: "Manage or cancel", url: portal } : manage ? { label: "Manage my plan", url: manage } : undefined,
+              fine: b2?.phone ? `Questions about your bill? Call ${b2.phone} or reply to this email.` : "Questions about your bill? Reply to this email.",
+            }),
           });
         }
       } catch (e) { console.error("receipt email", e); }

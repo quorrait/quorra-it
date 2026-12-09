@@ -1,5 +1,6 @@
 // Public: update the card or cancel a membership from the customer portal. Deploy with --no-verify-jwt.
-// Cancel is one confirmation on our page, then Stripe stops the renewal. California requires online cancel when signup was online.
+// The card update is a Stripe Billing Portal session on the contractor's connected account.
+// Cancel is one confirmation on our page. It stops at period end, including a past-due plan, so the customer is not charged again. California requires that online signup can be canceled online.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { cancelCustomerMembership, membershipCardUrl } from "../_shared/membership.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
@@ -25,6 +26,6 @@ handler(async (req) => {
     const url = await membershipCardUrl(stripe, db, cust.owner_id, cust.id, back);
     return json({ url });
   }
-  const result = await cancelCustomerMembership(stripe, db, cust.owner_id, membership.id);
+  const result = await cancelCustomerMembership(stripe, db, cust.owner_id, membership.id, { atPeriodEnd: true });
   return json(result);
 });

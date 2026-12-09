@@ -6,6 +6,7 @@ import { money } from "../lib/money";
 import { fmtDate } from "../lib/dates";
 import { errMsg } from "../lib/errors";
 import { membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, renewalTerms, statusLabel, type MembershipListFilter } from "../lib/membership";
+import { managePlanUrl } from "../lib/publicLinks";
 import { quoTextingOn } from "../lib/integrationCard";
 import { centsToStr, strToCents } from "../components/LineItems";
 import SearchBox, { searchHit } from "../components/SearchBox";
@@ -435,6 +436,7 @@ export default function Memberships() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<MembershipListFilter>("open");
   const live = hasSupabase && store.mode === "supabase";
+  const manage = managePlanUrl(business.lead_key);
   const canRefund = live && roleReady && me.isOwner;
   useEffect(() => { const id = params.get("customer"); if (id) setEnroll(id); }, [params]);
 
@@ -588,7 +590,18 @@ export default function Memberships() {
           })}
         </div>
       </div>
-      <div className="small muted">Customers join, update their card, and cancel from their portal link. Canceling online stops the next charge. A membership that is set to cancel stays on Open and Active until that date, with a Cancels badge. Only the account owner can refund a charge or end one of those early.</div>
+      <div className="card stack">
+        <div className="bold">Manage my plan</div>
+        <p className="small muted" style={{ margin: 0 }}>Put this on your website. A customer enters the email or mobile number on their account, and we send their private link so they can view the plan, update the card, or cancel. A name or street address will not open a plan.</p>
+        <input className="input" readOnly value={manage || "Available on live accounts"} onFocus={(e) => e.currentTarget.select()} aria-label="Manage my plan link" />
+        {manage && (
+          <div className="row wrap">
+            <button className="btn" type="button" onClick={async () => { try { await navigator.clipboard.writeText(manage); toast("Link copied"); } catch { toast("Copy failed"); } }}>Copy link</button>
+            <a className="btn" href={manage} target="_blank" rel="noopener">Open page</a>
+          </div>
+        )}
+      </div>
+      <div className="small muted">Customers can also update a card or cancel from their portal link. Canceling online stops the next charge at the end of the paid period. A membership that is set to cancel stays on Open and Active until that date, with a Cancels badge. California automatic-renewal rules are why the signup terms and the cancel button are both on that page. Only the account owner can refund a charge or end one of those early.</div>
       {edit && <PlanForm plan={edit === "new" ? undefined : edit} rules={membershipRules} onClose={() => setEdit(null)} />}
       {enroll != null && <EnrollForm customerId={enroll} onClose={() => setEnroll(null)} />}
       {refundFor && <RefundForm membership={refundFor} payments={paymentsFor(refundFor.id, membershipPayments)} onClose={() => setRefundFor(null)} />}
