@@ -8,6 +8,7 @@
 // An id Stripe can no longer retrieve (deleted, or this key cannot access it)
 // is dropped and a new account is created.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { syncContractorBranding } from "../_shared/connectBranding.ts";
 import { businessStripeAccountUpdate, createStandardConnectedAccount, cardPaymentsActive, connectIdempotencyKey, retrieveV2CardPayments, StripeCallError } from "../_shared/connectAccount.ts";
 import { clientStripeMessage, staleConnectedAccount, STRIPE_ACCOUNT_CLIENT_MESSAGE, stripeFailure } from "../_shared/stripeError.ts";
 import { admin, appUrl, assertBilling, env, handler, HttpError, json, requireUser, billingOwner } from "../_shared/util.ts";
@@ -39,16 +40,14 @@ async function connect(req: Request): Promise<Response> {
   const secret = env("STRIPE_SECRET_KEY");
   const stripe = new Stripe(secret, { httpClient: Stripe.createFetchHttpClient() });
 
-  const { data: biz } = await db.from("business").select("name, email, stripe_account_id").eq("owner_id", ownerId).maybeSingle();
+  const { data: biz } = await db.from("business").select("name, email, stripe_account_id, logo, doc_settings, email_templates, lead_form").eq("owner_id", ownerId).maybeSingle();
   let account = biz?.stripe_account_id as string | null | undefined;
   let replacedAccount: string | null = null;
+  let ready = false;
 
   if (account) {
     try {
-      if (await acceptingCards(secret, stripe, account)) {
-        await db.from("business").update({ stripe_connected: true }).eq("owner_id", ownerId);
-        return json({ url: `${appUrl()}/integrations?stripe=done` });
-      }
+      ready = await acceptingCards(secret, stripe, account);
     } catch (e) {
       if (!staleConnectedAccount(e)) throw e;
       console.error("stored stripe account is missing or not accessible", account, e);
@@ -73,7 +72,19 @@ async function connect(req: Request): Promise<Response> {
     }
     const { error } = await db.from("business").update(businessStripeAccountUpdate(account, replacedAccount !== null)).eq("owner_id", ownerId);
     if (error) throw error;
+    ready = false;
   }
+
+  if (ready) {
+    await db.from("business").update({ stripe_connected: true }).eq("owner_id", ownerId);
+  }
+  // Branding is the contractor's logo and accent. A failure here must not stop onboarding.
+  try {
+    await syncContractorBranding(secret, account, biz ?? {});
+  } catch (e) {
+    console.error("stripe branding sync failed", e);
+  }
+  if (ready) return json({ url: `${appUrl()}/integrations?stripe=done` });
 
   const link = await stripe.accountLinks.create({
     account,

@@ -28,7 +28,11 @@ export interface ConnectAccountInput {
   name?: string | null;
 }
 
-/** Body for POST /v2/core/accounts. No v1 `type`, no customer configuration, no application fee. */
+/**
+ * Body for POST /v2/core/accounts. No v1 `type`, no customer configuration, no application fee.
+ * Branding is not set here. A logo has to be uploaded as a file after the account exists,
+ * and this body is hashed into the create idempotency key.
+ */
 export function standardConnectedAccountBody(input: ConnectAccountInput): Record<string, unknown> {
   const email = (input.email ?? "").trim();
   const name = (input.name ?? "").trim();
