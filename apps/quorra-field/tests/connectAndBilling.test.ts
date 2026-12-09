@@ -16,6 +16,12 @@ import {
 } from "../supabase/functions/_shared/connectAccount.ts";
 import {
   brandingChanged,
+  brandingFileId,
+  brandingSettingsRejected,
+  checkoutBrandFromAccount,
+  checkoutBrandingSettings,
+  CHECKOUT_BACKGROUND,
+  createBrandedCheckout,
   cssHex,
   decodeBrandFiles,
   encodeBrandFiles,
@@ -279,7 +285,7 @@ test("a repeat trial that ends before the promo is scheduled is flagged and not 
 test("invoice checkout stays a direct charge on the contractor account with no application fee", () => {
   for (const file of ["portal-pay/index.ts", "create-checkout/index.ts"]) {
     const src = readFileSync(new URL(`../supabase/functions/${file}`, import.meta.url), "utf8");
-    assert.match(src, /stripeAccount:\s*biz\.stripe_account_id/);
+    assert.match(src, /stripeAccount:\s*(?:biz\.stripe_account_id|account)/);
     assert.equal(src.includes("application_fee"), false);
   }
 });
@@ -350,8 +356,10 @@ test("branding updates use Accounts v2 merchant branding, and v1 settings when v
     metadata: { dispatch_branding: "abc" },
   });
   assert.deepEqual(body.configuration, {
-    merchant: { branding: { icon: "file_icon", logo: "file_logo", primary_color: "#112233", secondary_color: "#112233" } },
+    merchant: { branding: { icon: "file_icon", logo: "file_logo", primary_color: "#112233", secondary_color: CHECKOUT_BACKGROUND } },
   });
+  assert.equal(JSON.stringify(body).includes("business_profile"), false);
+  assert.equal(JSON.stringify(body).includes("statement_descriptor"), false);
   assert.deepEqual(body.include, ["configuration.merchant"]);
   const bare = v2MerchantBrandingBody({ logo: "file_logo", color: null, metadata: {} });
   assert.deepEqual((bare.configuration as { merchant: { branding: object } }).merchant.branding, { logo: "file_logo" });
@@ -359,7 +367,9 @@ test("branding updates use Accounts v2 merchant branding, and v1 settings when v
   assert.equal(form.get("settings[branding][icon]"), "file_icon");
   assert.equal(form.get("settings[branding][logo]"), "file_logo");
   assert.equal(form.get("settings[branding][primary_color]"), "#112233");
-  assert.equal(form.get("settings[branding][secondary_color]"), "#112233");
+  assert.equal(form.get("settings[branding][secondary_color]"), CHECKOUT_BACKGROUND);
+  assert.equal(form.has("business_profile[name]"), false);
+  assert.equal(form.has("settings[payments][statement_descriptor]"), false);
   assert.equal(form.get("metadata[dispatch_branding]"), "abc");
   assert.equal(v2BrandingNeedsV1(400, { error: { code: "account_not_yet_compatible_with_v2" } }), true);
   assert.equal(v2BrandingNeedsV1(404, {}), true);
@@ -478,7 +488,7 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
   assert.equal(sent.configuration.merchant.branding.icon, "file_icon_platform");
   assert.equal(sent.configuration.merchant.branding.logo, "file_logo_platform");
   assert.equal(sent.configuration.merchant.branding.primary_color, "#112233");
-  assert.equal(sent.configuration.merchant.branding.secondary_color, "#112233");
+  assert.equal(sent.configuration.merchant.branding.secondary_color, CHECKOUT_BACKGROUND);
   assert.equal(JSON.stringify(sent).toLowerCase().includes("quorra"), false);
   assert.equal(JSON.stringify(sent).includes("logo-mark"), false);
 
@@ -491,6 +501,7 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
   assert.deepEqual(recolored, { ok: true, status: "updated", via: "v2" });
   assert.equal(calls.filter((call) => call.url.includes("files.stripe.com")).length, 0);
   assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.primary_color, "#445566");
+  assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.secondary_color, CHECKOUT_BACKGROUND);
   assert.equal(JSON.parse(calls.find((call) => call.url.includes("/v2/"))!.body).configuration.merchant.branding.icon, "file_icon_platform");
 
   metadata = {};
@@ -505,6 +516,7 @@ test("branding sync uploads the contractor logo once and skips when nothing chan
   assert.equal(params.get("settings[branding][icon]"), "file_icon_connected");
   assert.equal(params.get("settings[branding][logo]"), "file_logo_connected");
   assert.equal(params.get("settings[branding][primary_color]"), "#112233");
+  assert.equal(params.get("settings[branding][secondary_color]"), CHECKOUT_BACKGROUND);
   const connectedUploads = calls.filter((call) => call.url.includes("files.stripe.com") && call.headers.get("Stripe-Account") === "acct_123");
   assert.equal(connectedUploads.length, 2);
   assert.equal(calls.filter((call) => call.url.includes("files.stripe.com") && call.headers.get("Stripe-Account") == null).length, 2);
@@ -550,6 +562,94 @@ test("a missing branding file stays an error and does not stamp the account", as
   assert.equal(stored.dispatch_branding, undefined);
 });
 
+test("checkout sessions carry the contractor name and button color, and drop branding that Stripe rejects", async () => {
+  const settings = checkoutBrandingSettings({
+    name: "Ada Heating",
+    accent: "#ee5a00",
+    icon: "file_icon",
+    logo: "file_logo",
+  });
+  assert.equal(settings?.display_name, "Ada Heating");
+  assert.equal(settings?.button_color, "#EE5A00");
+  assert.equal(settings?.background_color, CHECKOUT_BACKGROUND);
+  assert.deepEqual(settings?.icon, { type: "file", file: "file_icon" });
+  assert.deepEqual(settings?.logo, { type: "file", file: "file_logo" });
+  assert.equal(checkoutBrandingSettings({}), null);
+  assert.equal(brandingFileId("file_abc"), "file_abc");
+  assert.equal(brandingFileId({ id: "file_xyz" }), "file_xyz");
+  assert.equal(brandingFileId("acct_123"), null);
+
+  const looked = await checkoutBrandFromAccount(
+    { name: "Ada Heating", doc_settings: { accent: "#112233" } },
+    async () => ({ settings: { branding: { icon: "file_icon", logo: { id: "file_logo" } } } }),
+  );
+  assert.equal(looked.name, "Ada Heating");
+  assert.equal(looked.accent, "#112233");
+  assert.equal(looked.icon, "file_icon");
+  assert.equal(looked.logo, "file_logo");
+  const missed = await checkoutBrandFromAccount({ name: "Ada Heating" }, async () => { throw new Error("down"); });
+  assert.equal(missed.name, "Ada Heating");
+  assert.equal(missed.icon, null);
+
+  const unknown = Object.assign(new Error("Received unknown parameter: branding_settings"), { raw: { message: "Received unknown parameter: branding_settings" } });
+  assert.equal(brandingSettingsRejected(unknown), "drop");
+  const missing = Object.assign(new Error("No such file upload: 'file_1'"), { raw: { message: "No such file upload: 'file_1'" } });
+  assert.equal(brandingSettingsRejected(missing), "files");
+  assert.equal(brandingSettingsRejected(new Error("Your card was declined.")), null);
+
+  const calls: { branding: boolean; files: boolean; key?: string; version?: string }[] = [];
+  let mode: "ok" | "files" | "drop" = "ok";
+  const created = await createBrandedCheckout(async (input) => {
+    calls.push({
+      branding: Boolean(input.branding_settings),
+      files: Boolean(input.branding_settings && ("icon" in input.branding_settings || "logo" in input.branding_settings)),
+      key: input.idempotencyKey,
+      version: input.apiVersion,
+    });
+    if (mode === "drop" && input.branding_settings) throw unknown;
+    if (mode === "files" && input.branding_settings && ("icon" in input.branding_settings || "logo" in input.branding_settings)) throw missing;
+    return { id: "cs_1" };
+  }, { name: "Ada Heating", accent: "#112233", icon: "file_icon", logo: "file_logo" }, "mchk-1");
+  assert.equal(created.id, "cs_1");
+  assert.equal(calls[0].version, STRIPE_BRANDING_VERSION);
+  assert.equal(calls[0].files, true);
+  assert.equal(calls.length, 1);
+
+  calls.length = 0;
+  mode = "files";
+  await createBrandedCheckout(async (input) => {
+    calls.push({
+      branding: Boolean(input.branding_settings),
+      files: Boolean(input.branding_settings && ("icon" in input.branding_settings || "logo" in input.branding_settings)),
+      key: input.idempotencyKey,
+      version: input.apiVersion,
+    });
+    if (mode === "files" && input.branding_settings && ("icon" in input.branding_settings || "logo" in input.branding_settings)) throw missing;
+    return { id: "cs_2" };
+  }, { name: "Ada Heating", accent: "#112233", icon: "file_icon", logo: "file_logo" }, "mchk-2");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].files, false);
+  assert.equal(calls[1].branding, true);
+  assert.equal((calls[1] as { key?: string }).key, "mchk-2-nofile");
+
+  calls.length = 0;
+  mode = "drop";
+  await createBrandedCheckout(async (input) => {
+    calls.push({
+      branding: Boolean(input.branding_settings),
+      files: false,
+      key: input.idempotencyKey,
+      version: input.apiVersion,
+    });
+    if (input.branding_settings) throw unknown;
+    return { id: "cs_3" };
+  }, { name: "Ada Heating", accent: "#112233" }, "mchk-3");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].branding, false);
+  assert.equal(calls[1].key, "mchk-3-plain");
+  assert.equal(calls[1].version, undefined);
+});
+
 test("connecting Stripe and saving a logo sync branding without failing the save or the connection", () => {
   const link = readFileSync(new URL("../supabase/functions/stripe-connect-link/index.ts", import.meta.url), "utf8");
   assert.match(link, /syncContractorBranding/);
@@ -561,6 +661,12 @@ test("connecting Stripe and saving a logo sync branding without failing the save
   assert.match(fn, /action === "backfill"/);
   assert.match(fn, /is_platform_admin/);
   assert.equal(fn.includes("logo-mark"), false);
+  for (const file of ["create-checkout/index.ts", "portal-pay/index.ts", "../functions/_shared/membership.ts"]) {
+    const src = readFileSync(new URL(`../supabase/functions/${file}`, import.meta.url), "utf8");
+    assert.match(src, /createBrandedCheckout/);
+    assert.equal(src.includes("statement_descriptor"), false);
+    assert.equal(src.includes("business_profile"), file.endsWith("membership.ts"));
+  }
 });
 
 test("a deleted subscription is finished when the login or the company is already gone", () => {
