@@ -162,13 +162,40 @@ export function rulesForPlan(planId: string | undefined, rules: readonly MemberR
   return rules.filter((r) => r.plan_id === planId);
 }
 
-export function statusLabel(status: string, cancelAtPeriodEnd?: boolean): string {
-  if (status === "active" && cancelAtPeriodEnd) return "Cancels at period end";
+/** "Cancels Jan 9", or with the year when the period ends in another year. */
+export function cancelWhenLabel(periodEnd?: string | null, now = new Date()): string {
+  if (!periodEnd) return "Cancels at period end";
+  const d = new Date(periodEnd);
+  if (Number.isNaN(d.getTime())) return "Cancels at period end";
+  const endYear = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Los_Angeles" }).format(d);
+  const nowYear = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Los_Angeles" }).format(now);
+  const text = d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "America/Los_Angeles",
+    ...(endYear !== nowYear ? { year: "numeric" as const } : {}),
+  });
+  return `Cancels ${text}`;
+}
+
+export function statusLabel(status: string, cancelAtPeriodEnd?: boolean, periodEnd?: string | null): string {
+  if (status !== "canceled" && cancelAtPeriodEnd) {
+    const when = cancelWhenLabel(periodEnd);
+    return status === "past_due" ? `Past due · ${when}` : when;
+  }
   if (status === "active") return "Active";
   if (status === "past_due") return "Past due";
   if (status === "canceled") return "Canceled";
   if (status === "incomplete") return "Waiting for payment";
   return status;
+}
+
+/** Badge tone for a membership row. A scheduled cancel is never the green Active badge. */
+export function membershipBadgeTone(status: string, cancelAtPeriodEnd?: boolean): "good" | "warn" | "gray" {
+  if (status !== "canceled" && cancelAtPeriodEnd) return "warn";
+  if (status === "active") return "good";
+  if (status === "past_due") return "warn";
+  return "gray";
 }
 
 /** Open keeps the list the way it was: every membership that is not canceled. */

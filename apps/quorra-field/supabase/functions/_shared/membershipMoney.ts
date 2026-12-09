@@ -2,6 +2,17 @@
 
 export class RefundAmountError extends Error {}
 
+/**
+ * A full refund plus cancel ends the Stripe subscription now.
+ * A partial refund plus cancel keeps the period-end cancel.
+ * A membership that is not active already stops now, so a failed card is not retried.
+ */
+export function endsMembershipNow(input: { status: string; cancel: boolean; fullRefund: boolean }): boolean {
+  if (!input.cancel) return false;
+  if (input.status !== "active") return true;
+  return input.fullRefund;
+}
+
 /** How many cents to refund. A null request refunds whatever is left on the charge. */
 export function refundRequestCents(input: { chargeCents: number; alreadyRefundedCents: number; requestedCents: number | null }): { cents: number; full: boolean } {
   const charge = input.chargeCents;
