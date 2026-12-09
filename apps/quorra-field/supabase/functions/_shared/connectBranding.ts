@@ -1,7 +1,7 @@
+import { explicitAccent, type BrandingBusiness } from "./brandAccent.ts";
 import { clientStripeMessage } from "./stripeError.ts";
-import { explicitAccent, type BrandingBusiness } from "../../../src/lib/brandAccent.ts";
 
-export { brandingChanged, cssHex, explicitAccent, type BrandingBusiness } from "../../../src/lib/brandAccent.ts";
+export { brandingChanged, cssHex, explicitAccent, type BrandingBusiness } from "./brandAccent.ts";
 
 /**
  * Contractor branding on a connected Stripe account.
@@ -9,17 +9,22 @@ export { brandingChanged, cssHex, explicitAccent, type BrandingBusiness } from "
  * Checkout, the Billing Portal, and Stripe-hosted invoices use the connected
  * account's branding. With none set, Checkout shows the platform icon.
  * Accounts v2 stores it on configuration.merchant.branding (icon, logo,
- * primary_color, secondary_color). The file ids are v1 Files uploads on that
- * same connected account: purpose business_icon for the square icon, and
- * business_logo for the logo. Checked against the Accounts v2 update reference
- * and the Files API (Stripe-Version 2026-11-18.endive).
+ * primary_color, secondary_color). Checked against the Accounts v2 update
+ * reference and the Files API (Stripe-Version 2026-11-18.endive).
+ *
+ * The v2 update is a platform call (account id in the URL, no Stripe-Account
+ * header). File ids in that call are the platform's files. Uploading with
+ * Stripe-Account puts the file on the connected account, and v2 then returns
+ * "No such file upload". business_icon and business_logo for v2 are uploaded
+ * on the platform. v1 settings.branding still needs the file on the connected
+ * account, so that fallback uploads again with Stripe-Account.
  *
  * primary_color is Stripe's brand color (invoices and the portal).
  * secondary_color is Stripe's accent color (Checkout). Dispatch stores one
  * accent, so both are set to that saved color.
  *
- * An account Stripe cannot update through v2 is updated with v1 settings.branding
- * instead. The same file ids work for both.
+ * An account Stripe cannot update through v2 is updated with v1 settings.branding.
+ * A missing file is not that case: the same ids would be missing there too.
  *
  * No logo: do nothing. Quorra Dispatch's mark and default colors are never sent.
  * A Stripe failure is logged and returned. Callers must not fail Connect or a payment.
@@ -103,8 +108,14 @@ function stripeErrorMessage(body: unknown): string {
   return record.error?.message || record.message || "";
 }
 
+/** The v2 call cannot see this file. Uploading in the other account context is the fix, not a v1 retry with the same id. */
+export function fileUploadMissing(body: unknown): boolean {
+  return /no such file upload/i.test(stripeErrorMessage(body));
+}
+
 /** v2 cannot update this account, so settings.branding on v1 is the way through. */
 export function v2BrandingNeedsV1(status: number, body: unknown): boolean {
+  if (fileUploadMissing(body)) return false;
   if (status === 404) return true;
   if (status !== 400) return false;
   const code = stripeErrorCode(body);
@@ -127,15 +138,18 @@ export function stringMap(value: unknown): Record<string, string> {
   return out;
 }
 
-export function encodeBrandFiles(logoHash: string, iconId: string, logoId: string): string {
-  return `${logoHash}|${iconId}|${logoId}`;
+export type BrandingFileHome = "platform" | "connected";
+
+export function encodeBrandFiles(logoHash: string, iconId: string, logoId: string, where: BrandingFileHome): string {
+  return `${logoHash}|${iconId}|${logoId}|${where}`;
 }
 
-export function decodeBrandFiles(value: string | undefined): { logoHash: string; iconId: string; logoId: string } | null {
+export function decodeBrandFiles(value: string | undefined): { logoHash: string; iconId: string; logoId: string; where: BrandingFileHome } | null {
   if (!value) return null;
-  const [logoHash, iconId, logoId] = value.split("|");
+  const [logoHash, iconId, logoId, where] = value.split("|");
   if (!logoHash || logoHash.length !== 64 || !logoId) return null;
-  return { logoHash, iconId: iconId ?? "", logoId };
+  if (where !== "platform" && where !== "connected") return null;
+  return { logoHash, iconId: iconId ?? "", logoId, where };
 }
 
 export function decodeDataUrl(value: string): { mime: "image/png" | "image/jpeg"; bytes: Uint8Array } | null {
@@ -605,13 +619,14 @@ async function uploadFile(
   bytes: Uint8Array,
   type: string,
   signal: AbortSignal,
+  where: BrandingFileHome,
 ): Promise<string | null> {
   const filename = `${purpose === "business_icon" ? "icon" : "logo"}.${type === "image/jpeg" ? "jpg" : "png"}`;
   const form = multipart(purpose, filename, type, bytes);
   const { status, json } = await stripeCall(fetchImpl, secret, "https://files.stripe.com/v1/files", "POST", signal, {
     body: form.body as unknown as BodyInit,
     contentType: form.contentType,
-    stripeAccount: accountId,
+    stripeAccount: where === "connected" ? accountId : undefined,
   });
   const id = json && typeof json === "object" ? (json as { id?: string }).id : "";
   if (status < 200 || status >= 300 || !id) {
@@ -619,6 +634,44 @@ async function uploadFile(
     return null;
   }
   return id;
+}
+
+function brandingUpdate(
+  prepared: PreparedFiles,
+  accent: string | null,
+  metadata: Record<string, string>,
+  files: { iconId: string; logoId: string },
+  where: BrandingFileHome,
+) {
+  return {
+    icon: files.iconId || undefined,
+    logo: files.logoId,
+    color: accent,
+    metadata: {
+      ...metadata,
+      [BRAND_STAMP]: prepared.stamp,
+      [BRAND_FILES]: encodeBrandFiles(prepared.logoHash, files.iconId, files.logoId, where),
+    },
+  };
+}
+
+async function uploadBrandingFiles(
+  fetchImpl: FetchLike,
+  secret: string,
+  accountId: string,
+  prepared: PreparedFiles,
+  signal: AbortSignal,
+  where: BrandingFileHome,
+): Promise<{ iconId: string; logoId: string } | null> {
+  let iconId = "";
+  if (prepared.icon) {
+    const uploaded = await uploadFile(fetchImpl, secret, accountId, "business_icon", prepared.icon, prepared.iconType, signal, where);
+    if (!uploaded) return null;
+    iconId = uploaded;
+  }
+  const logoId = await uploadFile(fetchImpl, secret, accountId, "business_logo", prepared.logo, prepared.logoType, signal, where);
+  if (!logoId) return null;
+  return { iconId, logoId };
 }
 
 export async function syncContractorBranding(
@@ -666,47 +719,42 @@ async function syncInner(
   if (metadata[BRAND_STAMP] === prepared.stamp) return { ok: true, status: "unchanged" };
 
   const cached = decodeBrandFiles(metadata[BRAND_FILES]);
-  let iconId = cached && cached.logoHash === prepared.logoHash ? cached.iconId : "";
-  let logoId = cached && cached.logoHash === prepared.logoHash ? cached.logoId : "";
-  if (!logoId || (prepared.icon && !iconId)) {
-    iconId = "";
-    logoId = "";
-    if (prepared.icon) {
-      const uploaded = await uploadFile(fetchImpl, secret, account, "business_icon", prepared.icon, prepared.iconType, signal);
-      if (!uploaded) return { ok: false, status: "error" };
-      iconId = uploaded;
-    }
-    const uploadedLogo = await uploadFile(fetchImpl, secret, account, "business_logo", prepared.logo, prepared.logoType, signal);
-    if (!uploadedLogo) return { ok: false, status: "error" };
-    logoId = uploadedLogo;
-  }
+  const sameLogo = cached?.logoHash === prepared.logoHash ? cached : null;
+  const platform = sameLogo?.where === "platform"
+    ? { iconId: sameLogo.iconId, logoId: sameLogo.logoId }
+    : await uploadBrandingFiles(fetchImpl, secret, account, prepared, signal, "platform");
+  if (!platform || !platform.logoId || (prepared.icon && !platform.iconId)) return { ok: false, status: "error" };
 
-  const nextMeta = {
-    ...metadata,
-    [BRAND_STAMP]: prepared.stamp,
-    [BRAND_FILES]: encodeBrandFiles(prepared.logoHash, iconId, logoId),
-  };
-  const branding = { icon: iconId || undefined, logo: logoId, color: accent, metadata: nextMeta };
+  // The stamp rides on the branding update. Stripe rejects the whole body on 400,
+  // so a failed call does not leave dispatch_branding set.
   const v2 = await stripeCall(
     fetchImpl,
     secret,
     `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(account)}`,
     "POST",
     signal,
-    { body: JSON.stringify(v2MerchantBrandingBody(branding)), contentType: "application/json", version: STRIPE_BRANDING_VERSION },
+    {
+      body: JSON.stringify(v2MerchantBrandingBody(brandingUpdate(prepared, accent, metadata, platform, "platform"))),
+      contentType: "application/json",
+      version: STRIPE_BRANDING_VERSION,
+    },
   );
   if (v2.status >= 200 && v2.status < 300) return { ok: true, status: "updated", via: "v2" };
   if (!v2BrandingNeedsV1(v2.status, v2.json)) {
     logFailure(v2.status, v2.json);
     return { ok: false, status: "error" };
   }
+  const connected = sameLogo?.where === "connected"
+    ? { iconId: sameLogo.iconId, logoId: sameLogo.logoId }
+    : await uploadBrandingFiles(fetchImpl, secret, account, prepared, signal, "connected");
+  if (!connected || !connected.logoId || (prepared.icon && !connected.iconId)) return { ok: false, status: "error" };
   const v1 = await stripeCall(
     fetchImpl,
     secret,
     `https://api.stripe.com/v1/accounts/${encodeURIComponent(account)}`,
     "POST",
     signal,
-    { body: v1BrandingForm(branding).toString(), contentType: "application/x-www-form-urlencoded" },
+    { body: v1BrandingForm(brandingUpdate(prepared, accent, metadata, connected, "connected")).toString(), contentType: "application/x-www-form-urlencoded" },
   );
   if (v1.status >= 200 && v1.status < 300) return { ok: true, status: "updated", via: "v1" };
   logFailure(v1.status, v1.json);
