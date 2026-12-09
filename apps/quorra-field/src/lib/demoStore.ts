@@ -6,7 +6,7 @@ import { type Store, uid } from "./store";
 import { addDays, startOfDay } from "./dates";
 import { invoiceTotals, amountPaid } from "./money";
 
-const KEY = "quorra-field-demo-v5";
+const KEY = "quorra-field-demo-v6";
 
 interface DB {
   business: Business;
@@ -224,6 +224,23 @@ function seed(): DB {
     next_visit: addDays(today, inDays).toISOString().slice(0, 10), status, notes: "",
   }));
 
+  const careId = uid();
+  const membership_plans = [{
+    id: careId, name: "Care Plan", description: "Member pricing and a yearly inspection.",
+    perks: "Priority scheduling\nService call member price\nAnnual inspection",
+    monthly_price_cents: 1500, yearly_price_cents: 15900, active: true, include_visits: true,
+    visit_title: "Annual plumbing inspection", visit_interval_months: 12, visit_price_cents: 0,
+  }];
+  const membership_price_rules = [
+    { id: uid(), plan_id: careId, kind: "item" as const, price_item_id: price_items[0].id, category: null, member_price_cents: 3900, percent_off: null },
+    { id: uid(), plan_id: careId, kind: "category" as const, price_item_id: null, category: "Service" as const, member_price_cents: null, percent_off: 10 },
+  ];
+  const memberships = [{
+    id: uid(), customer_id: cust(0).id, plan_id: careId, status: "active" as const, interval: "year" as const,
+    price_cents: 15900, current_period_end: addDays(today, 300).toISOString(), cancel_at_period_end: false,
+    service_plan_id: service_plans[0]?.id ?? null,
+  }];
+
   const techByName = new Map(team.map((t) => [t.name, t]));
   const time_entries: TimeEntry[] = [];
   for (const j of jobs) {
@@ -269,7 +286,7 @@ function seed(): DB {
     jobs,
     invoices,
     payments,
-    rows: { price_items, estimates, leads, service_plans, team_members: team, time_entries, purchase_orders },
+    rows: { price_items, estimates, leads, service_plans, membership_plans, membership_price_rules, memberships, team_members: team, time_entries, purchase_orders },
   };
 }
 

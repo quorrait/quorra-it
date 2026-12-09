@@ -19,7 +19,7 @@ export type PlanId = Plan["id"];
  * booking_rules is on every plan, including Basic, a trial, and a custom or
  * unknown plan (those resolve to Basic). custom_layout is the invoice and
  * estimate layout plus the website lead form; both use this one key.
- * Keep this list identical to plan_allows() in supabase/migrations/0069_integrations_plan.sql.
+ * Keep this list identical to plan_allows() in supabase/migrations/0070_memberships.sql.
  */
 export type GatedFeature =
   | "booking"
@@ -28,6 +28,7 @@ export type GatedFeature =
   | "timesheets"
   | "purchase_orders"
   | "service_plans"
+  | "memberships"
   | "qbo"
   | "custom_layout"
   | "reports"
@@ -35,7 +36,7 @@ export type GatedFeature =
   | "integrations";
 
 const EVERY_PLAN_FEATURES = ["booking_rules"] as const satisfies readonly GatedFeature[];
-const ESSENTIALS_FEATURES = ["booking", "reminders", "reschedule_texts", "timesheets", "purchase_orders", "service_plans", "custom_layout"] as const satisfies readonly GatedFeature[];
+const ESSENTIALS_FEATURES = ["booking", "reminders", "reschedule_texts", "timesheets", "purchase_orders", "service_plans", "memberships", "custom_layout"] as const satisfies readonly GatedFeature[];
 const ENTERPRISE_ONLY = ["qbo", "reports", "integrations"] as const satisfies readonly GatedFeature[];
 
 export const PLAN_FEATURES: Record<PlanId, readonly GatedFeature[]> = {
@@ -54,6 +55,7 @@ export const FEATURE_PLAN: Record<GatedFeature, { id: PlanId; name: string }> = 
   timesheets: { id: "essentials", name: "Essentials" },
   purchase_orders: { id: "essentials", name: "Essentials" },
   service_plans: { id: "essentials", name: "Essentials" },
+  memberships: { id: "essentials", name: "Essentials" },
   qbo: { id: "enterprise", name: "Enterprise" },
   custom_layout: { id: "essentials", name: "Essentials" },
   reports: { id: "enterprise", name: "Enterprise" },
@@ -140,6 +142,7 @@ export const PLANS: Plan[] = [
     "Timesheets with overtime, edit history and custom pay periods",
     "Purchase orders with preset vendors",
     "Recurring service plans",
+    "Membership plans with member pricing, online signup and cancel",
     "Your own invoice layout and lead form design",
     "Priority email support",
   ] },
@@ -183,6 +186,7 @@ export const EVERY_PLAN = [
   "Purchase orders with preset vendors",
   "Price book, local price guide and CSV imports",
   "Recurring service plans",
+  "Membership plans customers can join, renew and cancel online",
   "Reports and earnings",
   "Open hours and booking rules you control",
 ];

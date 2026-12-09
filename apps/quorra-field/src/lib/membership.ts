@@ -1,0 +1,172 @@
+import type { LineItem, PriceCategory } from "./types";
+import { lineTotal, money } from "./money";
+
+export type MemberInterval = "month" | "year";
+export type MembershipStatus = "incomplete" | "active" | "past_due" | "canceled";
+
+/** Shown at signup and repeated in the acknowledgment. Keep the portal copy in step with this. */
+export const MEMBERSHIP_TERMS_VERSION = "ca-auto-renew-2026";
+
+export interface MemberRule {
+  id?: string;
+  plan_id: string;
+  kind: "item" | "category";
+  price_item_id?: string | null;
+  category?: string | null;
+  member_price_cents?: number | null;
+  percent_off?: number | string | null;
+}
+
+export interface PriceBookRef {
+  id: string;
+  name: string;
+  category: PriceCategory;
+  unit_cents: number;
+}
+
+/** A line the estimate and invoice editors can reprice. */
+export interface PriceRow {
+  description: string;
+  qty: string;
+  price: string;
+  price_item_id?: string;
+  category?: PriceCategory;
+  list_cents?: number;
+  member_label?: string;
+  /** The office typed a price. Member rules leave this line alone. */
+  price_override?: boolean;
+}
+
+export function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+export function renewalTerms(input: { planName: string; priceCents: number; interval: MemberInterval }): string {
+  const price = dollars(input.priceCents);
+  const every = input.interval === "year" ? "year" : "month";
+  return `${input.planName} renews automatically at ${price} every ${every} until you cancel. Your card is charged today and again at the start of each ${every}. You can cancel online anytime from your customer portal. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
+}
+
+export function formatPercent(n: number): string {
+  const rounded = Math.round(n * 100) / 100;
+  return String(rounded);
+}
+
+/** List price after a percent-off rule. Half away from zero, same rounding idea as tax. */
+export function percentOffCents(listCents: number, percentOff: number): number {
+  const pct = Math.min(100, Math.max(0, percentOff));
+  const [whole, frac = ""] = pct.toFixed(2).split(".");
+  const rate = BigInt(whole + frac);
+  const neg = listCents < 0;
+  const list = BigInt(Math.trunc(Math.abs(listCents)));
+  const off = (list * rate + 5000n) / 10000n;
+  const unit = list - off;
+  const n = Number(unit > 0n ? unit : 0n);
+  return neg ? -n : n;
+}
+
+function rulePercent(rule: MemberRule): number {
+  const n = typeof rule.percent_off === "number" ? rule.percent_off : Number(rule.percent_off);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function centsOf(price: string): number {
+  return Math.round((parseFloat(price) || 0) * 100);
+}
+
+/**
+ * Apply one plan's rules to a line.
+ * A fixed price for that price-book item wins over a percent off its category.
+ * Inactive members are put back on the list price when a member price had been applied.
+ */
+export function priceRow(row: PriceRow, rules: readonly MemberRule[], active: boolean, priceItems?: readonly PriceBookRef[]): PriceRow {
+  if (row.price_override) return row;
+  let next = row;
+  if (!next.price_item_id && priceItems && next.description.trim()) {
+    const hit = priceItems.find((p) => p.name.trim().toLowerCase() === next.description.trim().toLowerCase());
+    if (hit && centsOf(next.price) === hit.unit_cents) {
+      next = { ...next, price_item_id: hit.id, category: hit.category, list_cents: next.list_cents ?? hit.unit_cents };
+    }
+  }
+  if (!next.price_item_id && !next.category) return next;
+  const list = next.list_cents ?? centsOf(next.price);
+  if (!active) {
+    if (next.member_label && next.list_cents != null) {
+      return { ...next, price: (next.list_cents / 100).toFixed(2), member_label: undefined };
+    }
+    return next;
+  }
+  const item = next.price_item_id
+    ? rules.find((r) => r.kind === "item" && r.price_item_id === next.price_item_id && r.member_price_cents != null)
+    : undefined;
+  if (item && item.member_price_cents != null) {
+    const member = item.member_price_cents;
+    return {
+      ...next,
+      list_cents: list,
+      price: (member / 100).toFixed(2),
+      member_label: member !== list ? "Member price" : undefined,
+    };
+  }
+  const cat = next.category ? rules.find((r) => r.kind === "category" && r.category === next.category) : undefined;
+  const pct = cat ? rulePercent(cat) : 0;
+  if (cat && pct > 0) {
+    const member = percentOffCents(list, pct);
+    return {
+      ...next,
+      list_cents: list,
+      price: (member / 100).toFixed(2),
+      member_label: member < list ? `${formatPercent(pct)}% member discount` : undefined,
+    };
+  }
+  if (next.member_label && next.list_cents != null) {
+    return { ...next, price: (next.list_cents / 100).toFixed(2), member_label: undefined };
+  }
+  return { ...next, list_cents: list, member_label: undefined };
+}
+
+export function priceRows(rows: PriceRow[], rules: readonly MemberRule[], active: boolean, priceItems?: readonly PriceBookRef[]): PriceRow[] {
+  return rows.map((r) => priceRow(r, rules, active, priceItems));
+}
+
+export function memberLineText(li: Pick<LineItem, "unit_cents" | "member_label" | "list_unit_cents">): string | null {
+  if (!li.member_label) return null;
+  if (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) {
+    return `${li.member_label} · was ${money(li.list_unit_cents)}`;
+  }
+  return li.member_label;
+}
+
+/** How much member pricing took off, in cents. Already reflected in the line prices. */
+export function memberSavingsCents(items: readonly Pick<LineItem, "qty" | "unit_cents" | "list_unit_cents" | "member_label">[]): number {
+  return items.reduce((sum, li) => {
+    if (!li.member_label || li.list_unit_cents == null || li.list_unit_cents <= li.unit_cents) return sum;
+    return sum + lineTotal({ qty: li.qty, unit_cents: li.list_unit_cents - li.unit_cents });
+  }, 0);
+}
+
+export function documentHasMemberPrice(items: readonly { member_label?: string | null }[]): boolean {
+  return items.some((li) => Boolean(li.member_label));
+}
+
+export function openMembership<T extends { customer_id: string; status: string }>(customerId: string, memberships: readonly T[]): T | undefined {
+  return memberships.find((m) => m.customer_id === customerId && (m.status === "active" || m.status === "past_due" || m.status === "incomplete"));
+}
+
+export function activeMember<T extends { customer_id: string; status: string }>(customerId: string, memberships: readonly T[]): T | undefined {
+  return memberships.find((m) => m.customer_id === customerId && m.status === "active");
+}
+
+export function rulesForPlan(planId: string | undefined, rules: readonly MemberRule[]): MemberRule[] {
+  if (!planId) return [];
+  return rules.filter((r) => r.plan_id === planId);
+}
+
+export function statusLabel(status: string, cancelAtPeriodEnd?: boolean): string {
+  if (status === "active" && cancelAtPeriodEnd) return "Cancels at period end";
+  if (status === "active") return "Active";
+  if (status === "past_due") return "Past due";
+  if (status === "canceled") return "Canceled";
+  if (status === "incomplete") return "Waiting for payment";
+  return status;
+}

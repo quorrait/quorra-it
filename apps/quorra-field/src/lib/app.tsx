@@ -3,7 +3,7 @@ import { claimSession, watchSession } from "./session";
 import { disablePush, enablePush } from "./push";
 import { errMsg } from "./errors";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Business, Customer, Estimate, Invoice, Job, Lead, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TimeEntry } from "./types";
+import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TimeEntry } from "./types";
 import { acceptInvite, pendingInviteCode, rememberInvite } from "./team";
 import type { Store } from "./store";
 import { canAccess, type Feature, type RoleAccess } from "./access";
@@ -200,6 +200,9 @@ interface DataCtx {
   estimates: Estimate[];
   leads: Lead[];
   plans: ServicePlan[];
+  membershipPlans: MembershipPlan[];
+  membershipRules: MembershipPriceRule[];
+  memberships: Membership[];
   team: TeamMember[];
   timeEntries: TimeEntry[];
   purchaseOrders: PurchaseOrder[];
@@ -239,6 +242,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [plans, setPlans] = useState<ServicePlan[]>([]);
+  const [membershipPlans, setMembershipPlans] = useState<MembershipPlan[]>([]);
+  const [membershipRules, setMembershipRules] = useState<MembershipPriceRule[]>([]);
+  const [memberships, setMemberships] = useState<Membership[]>([]);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
@@ -320,7 +326,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const failed: string[] = [];
       const part = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
         p.catch((e) => { failed.push(`${label}: ${errMsg(e, "failed")}`); return fallback; });
-      const [b, c, j, i, p, pi, es, ld, sp, tm, te, po, dt] = await Promise.all([
+      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, tm, te, po, dt] = await Promise.all([
         store.getBusiness(), // includes a fresh quo_public_status() read
         part("customers", store.listCustomers(), [] as Customer[]),
         part("jobs", store.listJobs(), [] as Job[]),
@@ -330,6 +336,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         part("estimates", store.listRows("estimates"), [] as Estimate[]),
         part("leads", store.listRows("leads"), [] as Lead[]),
         part("service plans", store.listRows("service_plans"), [] as ServicePlan[]),
+        store.listRows("membership_plans").catch(() => [] as MembershipPlan[]),
+        store.listRows("membership_price_rules").catch(() => [] as MembershipPriceRule[]),
+        store.listRows("memberships").catch(() => [] as Membership[]),
         part("team", store.listRows("team_members"), [] as TeamMember[]),
         part("time entries", store.listRows("time_entries"), [] as TimeEntry[]),
         part("purchase orders", store.listRows("purchase_orders"), [] as PurchaseOrder[]),
@@ -345,6 +354,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setEstimates(es);
       setLeads(ld);
       setPlans(sp);
+      setMembershipPlans(mp);
+      setMembershipRules(mr);
+      setMemberships(ms);
       setTeam(tm);
       if (!hasSupabase) setActiveLogins(1 + tm.filter((t) => t.role !== "Owner" && t.active !== false && !demoOff.includes(t.id)).length);
       setTimeEntries(te);
@@ -460,6 +472,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       estimates,
       leads,
       plans,
+      membershipPlans,
+      membershipRules,
+      memberships,
       team,
       timeEntries,
       purchaseOrders,
@@ -471,7 +486,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, team, timeEntries, purchaseOrders, docTemplates, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, team, timeEntries, purchaseOrders, docTemplates, refresh, me.id, me.role, me.name, visibleJobs],
   );
 
   if (loginOff) {

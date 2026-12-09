@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useData } from "../lib/app";
 import { money, moneyShort } from "../lib/money";
 import { errMsg } from "../lib/errors";
@@ -93,7 +94,10 @@ export default function ServicePlans() {
     <div className="stack">
       <div className="page-head">
         <div><h1 className="page-title">Service plans</h1><p className="page-sub">Recurring maintenance that keeps revenue steady.</p></div>
-        <button className="btn primary" onClick={() => setEdit("new")}>{Icon.plus} New plan</button>
+        <div className="row wrap">
+          <Link className="btn" to="/memberships">Memberships</Link>
+          <button className="btn primary" onClick={() => setEdit("new")}>{Icon.plus} New plan</button>
+        </div>
       </div>
       <div className="kpi-grid">
         <div className="kpi"><div className="lbl">Active plans</div><div className="val">{active.length}</div></div>

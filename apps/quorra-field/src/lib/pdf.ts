@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import type { Business, Customer, LineItem } from "./types";
 import { invoiceTotals, lineTotal, money, taxPercent } from "./money";
+import { documentHasMemberPrice, memberLineText, memberSavingsCents } from "./membership";
 import { docSettings, hexToRgb, readableOn } from "./docSettings";
 import { renderTemplate } from "./customHtml";
 
@@ -81,6 +82,13 @@ export function buildPdf(o: DocInput): jsPDF {
   // Bill to + dates
   pdf.setFont("helvetica", "bold").setFontSize(8.5).setTextColor(130).text("BILL TO", M, y - 14);
   pdf.setFont("helvetica", "bold").setFontSize(11.5).setTextColor(20).text(o.customer?.name ?? "", M, y);
+  if (documentHasMemberPrice(o.items)) {
+    const nameW = pdf.getTextWidth(o.customer?.name ?? "");
+    if (nameW < 240) {
+      pdf.setFillColor(19, 122, 60).roundedRect(M + nameW + 8, y - 10, 58, 14, 3, 3, "F");
+      pdf.setFont("helvetica", "bold").setFontSize(8).setTextColor(255).text("MEMBER", M + nameW + 14, y);
+    }
+  }
   pdf.setFont("helvetica", "normal").setFontSize(10).setTextColor(80);
   const to = [o.customer?.address, o.customer?.phone, o.customer?.email].filter(Boolean) as string[];
   pdf.text(to, M, y + 14);
@@ -107,10 +115,13 @@ export function buildPdf(o: DocInput): jsPDF {
     const lines = pdf.splitTextToSize(li.description || "Item", 270) as string[];
     if (y + lines.length * 13 > 680) { pdf.addPage(); y = 56; }
     pdf.setTextColor(20).text(lines, M + 8, y);
+    const note = memberLineText(li);
+    if (note) pdf.setFontSize(8.5).setTextColor(19, 122, 60).text(note, M + 8, y + lines.length * 13);
+    pdf.setFontSize(10.5).setTextColor(20);
     pdf.text(String(li.qty), 370, y, { align: "right" });
     pdf.text(money(li.unit_cents), 450, y, { align: "right" });
     pdf.text(money(lineTotal(li)), W - M - 8, y, { align: "right" });
-    y += lines.length * 13 + 14;
+    y += lines.length * 13 + (note ? 12 : 0) + 14;
     pdf.setDrawColor(228).line(M, y - 15, W - M, y - 15);
   }
 
@@ -123,6 +134,8 @@ export function buildPdf(o: DocInput): jsPDF {
     pdf.setTextColor(20).text(val, W - M - 8, y, { align: "right" });
     y += 16;
   };
+  const saved = memberSavingsCents(o.items);
+  if (saved > 0) row("Member savings (included)", money(saved));
   row("Subtotal", money(t.subtotal));
   row(`Tax (${taxPercent(o.tax_rate)}%)`, money(t.tax));
   row("Total", money(t.total));

@@ -1,0 +1,652 @@
+// Memberships bill the contractor's connected Stripe account. No application fee.
+// public.subscriptions and the billing-* functions are Quorra's own SaaS billing. Do not mix them.
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import type Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { notifyAccount } from "./alert.ts";
+import { emailHtml } from "./emailTemplate.ts";
+import { sendEmail } from "./notify.ts";
+import { appUrl, HttpError } from "./util.ts";
+import { clientStripeMessage } from "./stripeError.ts";
+import { getStyle } from "./templates.ts";
+import { checkoutPaidUrl } from "./safeUrl.ts";
+
+export const TERMS_VERSION = "ca-auto-renew-2026";
+
+export type MemberInterval = "month" | "year";
+
+type Db = SupabaseClient;
+type Row = Record<string, unknown>;
+
+export function renewalTerms(planName: string, priceCents: number, interval: MemberInterval): string {
+  const price = `$${(priceCents / 100).toFixed(2)}`;
+  const every = interval === "year" ? "year" : "month";
+  return `${planName} renews automatically at ${price} every ${every} until you cancel. Your card is charged today and again at the start of each ${every}. You can cancel online anytime from your customer portal. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
+}
+
+export async function withStripe<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    const err = e as { type?: string; message?: string; statusCode?: number };
+    if (err?.type && err.message) {
+      const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 502;
+      throw new HttpError(status, clientStripeMessage(err.message));
+    }
+    throw e;
+  }
+}
+
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function longDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" });
+}
+
+function addMonthsYmd(months: number): string {
+  const d = new Date();
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d.toISOString().slice(0, 10);
+}
+
+export function membershipStatus(stripeStatus: string): "incomplete" | "active" | "past_due" | "canceled" {
+  if (stripeStatus === "active" || stripeStatus === "trialing") return "active";
+  if (stripeStatus === "past_due" || stripeStatus === "unpaid" || stripeStatus === "paused") return "past_due";
+  if (stripeStatus === "canceled" || stripeStatus === "incomplete_expired") return "canceled";
+  return "incomplete";
+}
+
+function periodEndIso(sub: { current_period_end?: number | null; items?: { data?: { current_period_end?: number | null }[] } }): string | null {
+  const unix = sub.current_period_end || sub.items?.data?.[0]?.current_period_end || null;
+  if (!unix) return null;
+  return new Date(unix * 1000).toISOString();
+}
+
+function subscriptionIdOf(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object" && "id" in value && typeof (value as { id?: unknown }).id === "string") return (value as { id: string }).id;
+  return null;
+}
+
+function invoiceSubscriptionId(inv: Record<string, unknown>): string | null {
+  const direct = subscriptionIdOf(inv.subscription);
+  if (direct) return direct;
+  const parent = inv.parent as { subscription_details?: { subscription?: unknown } } | undefined;
+  return subscriptionIdOf(parent?.subscription_details?.subscription);
+}
+
+async function businessFor(db: Db, ownerId: string): Promise<Row> {
+  const { data, error } = await db.from("business").select("name,phone,email,email_templates,stripe_account_id,stripe_connected,membership_portal_config_id").eq("owner_id", ownerId).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new HttpError(404, "Business not found");
+  return data as Row;
+}
+
+function requireConnected(biz: Row): string {
+  const account = String(biz.stripe_account_id ?? "");
+  if (!account || biz.stripe_connected !== true) {
+    throw new HttpError(400, "Connect Stripe in Integrations before selling memberships. Charges go to your Stripe account.");
+  }
+  return account;
+}
+
+async function loadPlan(db: Db, ownerId: string, planId: string): Promise<Row> {
+  const { data, error } = await db.from("membership_plans").select("*").eq("id", planId).eq("owner_id", ownerId).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new HttpError(404, "Membership plan not found");
+  return data as Row;
+}
+
+async function loadCustomer(db: Db, ownerId: string, customerId: string): Promise<Row> {
+  const { data, error } = await db.from("customers").select("id,name,email,phone,portal_token").eq("id", customerId).eq("owner_id", ownerId).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new HttpError(404, "Customer not found");
+  return data as Row;
+}
+
+function planPrice(plan: Row, interval: MemberInterval): number {
+  const cents = interval === "year" ? plan.yearly_price_cents : plan.monthly_price_cents;
+  if (typeof cents !== "number") throw new HttpError(400, interval === "year" ? "This plan has no yearly price." : "This plan has no monthly price.");
+  return cents;
+}
+
+async function ensureProduct(stripe: Stripe, account: string, plan: Row): Promise<string> {
+  const name = String(plan.name);
+  const description = [plan.description, plan.perks].map((s) => String(s ?? "").trim()).filter(Boolean).join("\n").slice(0, 500) || undefined;
+  let productId = String(plan.stripe_product_id ?? "");
+  let replaced = false;
+  if (productId) {
+    try {
+      await stripe.products.update(productId, { name, description }, { stripeAccount: account });
+      return productId;
+    } catch {
+      replaced = true;
+      productId = "";
+    }
+  }
+  const created = await stripe.products.create(
+    { name, description, metadata: { membership_plan_id: String(plan.id), kind: "membership" } },
+    { stripeAccount: account, idempotencyKey: replaced ? `mprod-${plan.id}-b` : `mprod-${plan.id}` },
+  );
+  return created.id;
+}
+
+async function ensurePrice(stripe: Stripe, db: Db, account: string, plan: Row, interval: MemberInterval): Promise<{ priceId: string; productId: string; cents: number }> {
+  const cents = planPrice(plan, interval);
+  const productId = await ensureProduct(stripe, account, plan);
+  const column = interval === "year" ? "stripe_price_year_id" : "stripe_price_month_id";
+  const existingId = String(plan[column] ?? "");
+  if (existingId) {
+    try {
+      const price = await stripe.prices.retrieve(existingId, { stripeAccount: account });
+      if (price.unit_amount === cents && price.active && price.recurring?.interval === interval) {
+        if (productId !== plan.stripe_product_id) {
+          await db.from("membership_plans").update({ stripe_product_id: productId }).eq("id", plan.id);
+        }
+        return { priceId: existingId, productId, cents };
+      }
+      if (price.active) await stripe.prices.update(existingId, { active: false }, { stripeAccount: account });
+    } catch {
+      /* create a replacement price */
+    }
+  }
+  const created = await stripe.prices.create(
+    {
+      product: productId,
+      currency: "usd",
+      unit_amount: cents,
+      recurring: { interval },
+      metadata: { membership_plan_id: String(plan.id), interval },
+    },
+    { stripeAccount: account, idempotencyKey: `mprice-${plan.id}-${interval}-${cents}-${existingId || "new"}` },
+  );
+  await db.from("membership_plans").update({ stripe_product_id: productId, [column]: created.id }).eq("id", plan.id);
+  plan.stripe_product_id = productId;
+  plan[column] = created.id;
+  return { priceId: created.id, productId, cents };
+}
+
+async function ensureStripeCustomer(stripe: Stripe, account: string, customer: Row, existing: string | null): Promise<string> {
+  if (existing) {
+    try {
+      const found = await stripe.customers.retrieve(existing, { stripeAccount: account });
+      if (!("deleted" in found) || !found.deleted) return existing;
+    } catch {
+      /* create a new customer */
+    }
+  }
+  const email = String(customer.email ?? "").trim();
+  const created = await stripe.customers.create(
+    {
+      name: String(customer.name ?? ""),
+      email: email || undefined,
+      metadata: { customer_id: String(customer.id), kind: "membership" },
+    },
+    { stripeAccount: account },
+  );
+  return created.id;
+}
+
+export interface CheckoutInput {
+  ownerId: string;
+  customerId: string;
+  planId: string;
+  interval: MemberInterval;
+  /** True when the customer checked the auto-renew box. Staff-sent links set this on payment instead. */
+  termsAccepted: boolean;
+  servicePlanId?: string | null;
+  returnUrl: string;
+  sendEmail?: boolean;
+}
+
+export async function startMembershipCheckout(stripe: Stripe, db: Db, input: CheckoutInput): Promise<{ url: string; membershipId: string }> {
+  const biz = await businessFor(db, input.ownerId);
+  const account = requireConnected(biz);
+  const plan = await loadPlan(db, input.ownerId, input.planId);
+  if (plan.active === false) throw new HttpError(400, "This membership plan is not offered right now.");
+  const customer = await loadCustomer(db, input.ownerId, input.customerId);
+  const cents = planPrice(plan, input.interval);
+  if (input.servicePlanId) {
+    const { data: sp, error } = await db.from("service_plans").select("id").eq("id", input.servicePlanId).eq("owner_id", input.ownerId).eq("customer_id", input.customerId).maybeSingle();
+    if (error) throw error;
+    if (!sp) throw new HttpError(400, "That service plan is not this customer's.");
+  }
+  const { data: open, error: openErr } = await db.from("memberships").select("*").eq("customer_id", input.customerId).in("status", ["incomplete", "active", "past_due"]).maybeSingle();
+  if (openErr) throw openErr;
+  if (open && (open.status === "active" || open.status === "past_due")) {
+    throw new HttpError(409, "This customer already has a membership. Cancel it before starting another.");
+  }
+
+  const now = new Date().toISOString();
+  const patch = {
+    owner_id: input.ownerId,
+    customer_id: input.customerId,
+    plan_id: input.planId,
+    status: "incomplete",
+    interval: input.interval,
+    price_cents: cents,
+    service_plan_id: input.servicePlanId || (open?.service_plan_id ?? null),
+    terms_accepted_at: input.termsAccepted ? (open?.terms_accepted_at ?? now) : (open?.terms_accepted_at ?? null),
+    terms_version: input.termsAccepted ? TERMS_VERSION : (open?.terms_version ?? null),
+    cancel_at_period_end: false,
+  };
+  let membership = open as Row | null;
+  if (membership) {
+    const { data, error } = await db.from("memberships").update(patch).eq("id", membership.id).select("*").single();
+    if (error) throw error;
+    membership = data as Row;
+  } else {
+    const { data, error } = await db.from("memberships").insert(patch).select("*").single();
+    if (error) {
+      if ((error as { code?: string }).code === "23505") throw new HttpError(409, "This customer already has a membership. Cancel it before starting another.");
+      throw error;
+    }
+    membership = data as Row;
+  }
+
+  const stripeCustomerId = await withStripe(() => ensureStripeCustomer(stripe, account, customer, String(membership?.stripe_customer_id ?? "") || null));
+  const priced = await withStripe(() => ensurePrice(stripe, db, account, plan, input.interval));
+  const meta = {
+    kind: "membership",
+    owner_id: input.ownerId,
+    customer_id: input.customerId,
+    plan_id: input.planId,
+    membership_id: String(membership.id),
+  };
+  const back = input.returnUrl;
+  const success = checkoutPaidUrl(`${back}${back.includes("?") ? "&" : "?"}membership=1`);
+  const hour = new Date().toISOString().slice(0, 13);
+  const session = await withStripe<Stripe.Checkout.Session>(() => stripe.checkout.sessions.create(
+    {
+      mode: "subscription",
+      customer: stripeCustomerId,
+      client_reference_id: String(membership.id),
+      line_items: [{ price: priced.priceId, quantity: 1 }],
+      metadata: meta,
+      subscription_data: { metadata: meta, description: `${plan.name} membership` },
+      custom_text: { submit: { message: renewalTerms(String(plan.name), cents, input.interval).slice(0, 1200) } },
+      success_url: success,
+      cancel_url: back,
+    },
+    { stripeAccount: account, idempotencyKey: `mchk-${membership.id}-${priced.priceId}-${hour}` },
+  ));
+  if (!session.url) throw new HttpError(502, "Stripe did not return a checkout link.");
+  const { error: saveErr } = await db.from("memberships").update({
+    stripe_customer_id: stripeCustomerId,
+    stripe_checkout_session_id: session.id,
+    price_cents: cents,
+  }).eq("id", membership.id);
+  if (saveErr) throw saveErr;
+
+  if (input.sendEmail && String(customer.email ?? "").trim()) {
+    const brand = String(biz.name || "Your contractor");
+    const terms = renewalTerms(String(plan.name), cents, input.interval);
+    try {
+      await sendEmail({
+        to: String(customer.email),
+        replyTo: String(biz.email || "") || undefined,
+        fromName: brand,
+        subject: `Join the ${plan.name} membership`,
+        text: `Hi ${String(customer.name || "there").split(" ")[0]},\n\n${terms}\n\nSign up and enter your card: ${session.url}\n\nYou can cancel online anytime after you join.\n\n${brand}`,
+        html: emailHtml({
+          brand,
+          style: getStyle(biz.email_templates),
+          heading: `Join ${plan.name}`,
+          paragraphs: [`Hi ${String(customer.name || "there").split(" ")[0]},`, terms],
+          button: { label: "Sign up", url: session.url },
+          fine: "Automatic renewal. You can cancel online from your customer portal after you join.",
+        }),
+      });
+    } catch (e) {
+      console.error("membership signup email", e);
+    }
+  }
+  return { url: session.url, membershipId: String(membership.id) };
+}
+
+async function portalConfiguration(stripe: Stripe, db: Db, ownerId: string, account: string, existing: string | null, businessName: string): Promise<string> {
+  if (existing) {
+    try {
+      const cfg = await stripe.billingPortal.configurations.retrieve(existing, { stripeAccount: account });
+      if (cfg.active) return existing;
+    } catch {
+      /* create a new configuration */
+    }
+  }
+  const cfg = await stripe.billingPortal.configurations.create(
+    {
+      business_profile: { headline: `${businessName} membership`.slice(0, 60) },
+      features: {
+        payment_method_update: { enabled: true },
+        invoice_history: { enabled: true },
+        subscription_cancel: { enabled: true, mode: "at_period_end", proration_behavior: "none" },
+      },
+    },
+    { stripeAccount: account },
+  );
+  await db.from("business").update({ membership_portal_config_id: cfg.id }).eq("owner_id", ownerId);
+  return cfg.id;
+}
+
+export async function membershipCardUrl(stripe: Stripe, db: Db, ownerId: string, customerId: string, returnUrl: string): Promise<string> {
+  const biz = await businessFor(db, ownerId);
+  const account = requireConnected(biz);
+  const { data: membership, error } = await db.from("memberships").select("*").eq("customer_id", customerId).in("status", ["active", "past_due", "incomplete"]).maybeSingle();
+  if (error) throw error;
+  if (!membership?.stripe_customer_id) throw new HttpError(400, "There is no card on file yet. Join a membership first.");
+  const config = await withStripe(() => portalConfiguration(stripe, db, ownerId, account, String(biz.membership_portal_config_id ?? "") || null, String(biz.name || "Membership")));
+  const session = await withStripe<Stripe.BillingPortal.Session>(() => stripe.billingPortal.sessions.create(
+    {
+      customer: String(membership.stripe_customer_id),
+      return_url: returnUrl,
+      configuration: config,
+      flow_data: { type: "payment_method_update" },
+    },
+    { stripeAccount: account },
+  ));
+  return session.url;
+}
+
+/** Active memberships stop at period end. A failed renewal stops now so Stripe does not keep retrying the card. */
+export async function cancelCustomerMembership(stripe: Stripe, db: Db, ownerId: string, membershipId: string): Promise<{ status: string; cancel_at_period_end: boolean; current_period_end: string | null }> {
+  const biz = await businessFor(db, ownerId);
+  const account = String(biz.stripe_account_id ?? "");
+  const { data: membership, error } = await db.from("memberships").select("*").eq("id", membershipId).eq("owner_id", ownerId).maybeSingle();
+  if (error) throw error;
+  if (!membership) throw new HttpError(404, "Membership not found");
+  if (membership.status === "canceled") {
+    return { status: "canceled", cancel_at_period_end: false, current_period_end: membership.current_period_end ?? null };
+  }
+  const immediate = membership.status !== "active";
+  if (membership.stripe_subscription_id && account) {
+    await withStripe(async () => {
+      if (immediate) await stripe.subscriptions.cancel(String(membership.stripe_subscription_id), {}, { stripeAccount: account });
+      else await stripe.subscriptions.update(String(membership.stripe_subscription_id), { cancel_at_period_end: true }, { stripeAccount: account });
+    });
+  }
+  const now = new Date().toISOString();
+  const next = immediate
+    ? { status: "canceled", cancel_at_period_end: false, canceled_at: now }
+    : { cancel_at_period_end: true };
+  const { error: updErr } = await db.from("memberships").update(next).eq("id", membership.id);
+  if (updErr) throw updErr;
+  if (immediate && membership.service_plan_id) {
+    await db.from("service_plans").update({ status: "canceled" }).eq("id", membership.service_plan_id).eq("owner_id", ownerId);
+  }
+  return {
+    status: immediate ? "canceled" : String(membership.status),
+    cancel_at_period_end: !immediate,
+    current_period_end: (membership.current_period_end as string | null) ?? null,
+  };
+}
+
+async function findMembership(db: Db, sub: Stripe.Subscription, checkoutSessionId?: string): Promise<Row | null> {
+  const metaId = sub.metadata?.membership_id;
+  if (metaId) {
+    const { data, error } = await db.from("memberships").select("*").eq("id", metaId).maybeSingle();
+    if (error) throw error;
+    if (data) return data as Row;
+  }
+  const { data, error } = await db.from("memberships").select("*").eq("stripe_subscription_id", sub.id).maybeSingle();
+  if (error) throw error;
+  if (data) return data as Row;
+  if (checkoutSessionId) {
+    const bySession = await db.from("memberships").select("*").eq("stripe_checkout_session_id", checkoutSessionId).maybeSingle();
+    if (bySession.error) throw bySession.error;
+    if (bySession.data) return bySession.data as Row;
+  }
+  return null;
+}
+
+async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceCents: number, interval: MemberInterval, periodEnd: string | null) {
+  const to = String(customer.email ?? "").trim();
+  if (!to) return;
+  const brand = String(biz.name || "Your contractor");
+  const first = String(customer.name ?? "").split(" ")[0] || "there";
+  const token = String(customer.portal_token ?? "");
+  const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
+  const terms = renewalTerms(planName, priceCents, interval);
+  const renews = periodEnd ? `Your next renewal date is ${longDate(periodEnd)}.` : "";
+  await sendEmail({
+    to,
+    replyTo: String(biz.email || "") || undefined,
+    fromName: brand,
+    subject: `Your ${planName} membership`,
+    text: `Hi ${first},\n\nYou're signed up. ${terms}\n\n${renews}\n\nCancel online anytime${portal ? `: ${portal}` : " from your customer portal"}.\n\n${brand}${biz.phone ? `\n${biz.phone}` : ""}`,
+    html: emailHtml({
+      brand,
+      style: getStyle(biz.email_templates),
+      heading: `You're a ${planName} member`,
+      paragraphs: [`Hi ${first}, you're signed up.`, terms, renews].filter(Boolean),
+      rows: [
+        { label: "Plan", value: planName },
+        { label: "Renews", value: `${dollars(priceCents)} / ${interval === "year" ? "year" : "month"}` },
+        ...(periodEnd ? [{ label: "Next renewal", value: longDate(periodEnd) }] : []),
+        { label: "Cancel", value: "Online, from your customer portal. No need to call." },
+      ],
+      button: portal ? { label: "Manage or cancel", url: portal } : undefined,
+      fine: biz.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email.",
+    }),
+  });
+}
+
+async function ensureIncludedVisits(db: Db, membership: Row, plan: Row) {
+  if (membership.service_plan_id || plan.include_visits !== true) return;
+  const months = Number(plan.visit_interval_months);
+  const title = String(plan.visit_title || plan.name || "").trim();
+  if (!months || !title) return;
+  const { data: sp, error } = await db.from("service_plans").insert({
+    owner_id: membership.owner_id,
+    customer_id: membership.customer_id,
+    name: String(plan.name),
+    visit_title: title,
+    price_cents: Number(plan.visit_price_cents) || 0,
+    interval_months: months,
+    next_visit: addMonthsYmd(months),
+    status: "active",
+    notes: "Included with membership",
+  }).select("id").single();
+  if (error) throw error;
+  await db.from("memberships").update({ service_plan_id: sp.id }).eq("id", membership.id).is("service_plan_id", null);
+}
+
+async function applySubscription(
+  stripe: Stripe,
+  db: Db,
+  account: string,
+  sub: Stripe.Subscription,
+  opts?: { checkoutSessionId?: string; forcePastDue?: boolean; deleted?: boolean },
+) {
+  const membership = await findMembership(db, sub, opts?.checkoutSessionId);
+  if (!membership) return;
+  const { data: biz, error: bizErr } = await db.from("business").select("owner_id,name,phone,email,email_templates,stripe_account_id").eq("owner_id", membership.owner_id).maybeSingle();
+  if (bizErr) throw bizErr;
+  if (!biz?.stripe_account_id || biz.stripe_account_id !== account) return;
+
+  const item = sub.items?.data?.[0];
+  const interval: MemberInterval = item?.price?.recurring?.interval === "year" ? "year" : item?.price?.recurring?.interval === "month" ? "month" : (membership.interval === "year" ? "year" : "month");
+  const priceCents = typeof item?.price?.unit_amount === "number" ? item.price.unit_amount : Number(membership.price_cents);
+  let status = membershipStatus(sub.status);
+  if (opts?.deleted) status = "canceled";
+  else if (opts?.forcePastDue && status === "active") status = "past_due";
+  const periodEnd = periodEndIso(sub);
+  const stripeCustomer = subscriptionIdOf(sub.customer);
+  const was = String(membership.status);
+  const wasCancel = membership.cancel_at_period_end === true;
+  const now = new Date().toISOString();
+  const { error } = await db.from("memberships").update({
+    status,
+    interval,
+    price_cents: priceCents,
+    stripe_subscription_id: sub.id,
+    stripe_customer_id: stripeCustomer || membership.stripe_customer_id,
+    current_period_end: periodEnd,
+    cancel_at_period_end: status === "canceled" ? false : Boolean(sub.cancel_at_period_end),
+    canceled_at: status === "canceled" ? (membership.canceled_at ?? now) : membership.canceled_at,
+    terms_accepted_at: membership.terms_accepted_at ?? (status === "active" ? now : null),
+    terms_version: membership.terms_version ?? (status === "active" ? TERMS_VERSION : null),
+  }).eq("id", membership.id);
+  if (error) throw error;
+
+  const { data: plan } = await db.from("membership_plans").select("*").eq("id", membership.plan_id).maybeSingle();
+  if (status === "active" && plan) await ensureIncludedVisits(db, membership, plan as Row);
+  if (status === "canceled" && membership.service_plan_id && was !== "canceled") {
+    await db.from("service_plans").update({ status: "canceled" }).eq("id", membership.service_plan_id).eq("owner_id", membership.owner_id);
+  }
+
+  const planName = String(plan?.name ?? "Membership");
+  const { data: customer } = await db.from("customers").select("id,name,email,portal_token").eq("id", membership.customer_id).maybeSingle();
+  const customerName = String(customer?.name ?? "A customer");
+
+  if (status === "active" && !membership.ack_sent_at && customer) {
+    const claimed = await db.from("memberships").update({ ack_sent_at: now }).eq("id", membership.id).is("ack_sent_at", null).select("id");
+    if (claimed.error) throw claimed.error;
+    if (claimed.data && claimed.data.length) {
+      try {
+        await sendAck(db, biz as Row, customer as Row, planName, priceCents, interval, periodEnd);
+      } catch (e) {
+        await db.from("memberships").update({ ack_sent_at: null }).eq("id", membership.id);
+        throw e;
+      }
+    }
+  }
+
+  try {
+    if (status === "past_due" && was !== "past_due") {
+      await notifyAccount(db, String(membership.owner_id), {
+        title: `Membership payment failed`,
+        body: `${customerName}'s ${planName} payment did not go through. They can update their card from the customer portal.`,
+        link: "/memberships",
+      });
+    } else if (status === "canceled" && was !== "canceled") {
+      await notifyAccount(db, String(membership.owner_id), {
+        title: `Membership canceled`,
+        body: `${customerName}'s ${planName} membership is canceled.`,
+        link: "/memberships",
+      });
+    } else if (!wasCancel && sub.cancel_at_period_end && status === "active") {
+      await notifyAccount(db, String(membership.owner_id), {
+        title: `Membership will cancel`,
+        body: `${customerName}'s ${planName} membership cancels on ${longDate(periodEnd) || "the renewal date"}. Member pricing stays until then.`,
+        link: "/memberships",
+      });
+    }
+  } catch (e) {
+    console.error("membership notice", e);
+  }
+}
+
+async function notifyChargeRisk(stripe: Stripe, db: Db, account: string, chargeId: string, title: string, detail: string) {
+  const charge = await stripe.charges.retrieve(chargeId, { stripeAccount: account });
+  const invoiceId = subscriptionIdOf(charge.invoice);
+  if (!invoiceId) return;
+  const inv = await stripe.invoices.retrieve(invoiceId, { stripeAccount: account });
+  const subId = invoiceSubscriptionId(inv as unknown as Record<string, unknown>);
+  if (!subId) return;
+  const { data: membership } = await db.from("memberships").select("id,owner_id,customer_id,plan_id").eq("stripe_subscription_id", subId).maybeSingle();
+  if (!membership) return;
+  const { data: biz } = await db.from("business").select("stripe_account_id").eq("owner_id", membership.owner_id).maybeSingle();
+  if (biz?.stripe_account_id !== account) return;
+  const [{ data: customer }, { data: plan }] = await Promise.all([
+    db.from("customers").select("name").eq("id", membership.customer_id).maybeSingle(),
+    db.from("membership_plans").select("name").eq("id", membership.plan_id).maybeSingle(),
+  ]);
+  await notifyAccount(db, membership.owner_id, {
+    title,
+    body: `${customer?.name ?? "A member"}'s ${plan?.name ?? "membership"} charge: ${detail}`,
+    link: "/memberships",
+  });
+}
+
+/** Connect webhook events for memberships. Ignores one-time invoice payments. Throws on a retryable failure. */
+export async function handleConnectMembership(stripe: Stripe, db: Db, event: { type: string; account?: string | null; data: { object: unknown } }): Promise<void> {
+  const account = event.account || "";
+  if (!account) return;
+  const obj = (event.data.object ?? {}) as Record<string, unknown>;
+  const type = event.type;
+
+  if (type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") {
+    const meta = (obj.metadata ?? {}) as Record<string, string>;
+    if (obj.mode !== "subscription" && meta.kind !== "membership") return;
+    const paid = obj.payment_status === "paid" || obj.payment_status === "no_payment_required";
+    if (!paid) return;
+    const subId = subscriptionIdOf(obj.subscription);
+    if (!subId) return;
+    const sub = await stripe.subscriptions.retrieve(subId, { stripeAccount: account });
+    await applySubscription(stripe, db, account, sub, { checkoutSessionId: typeof obj.id === "string" ? obj.id : undefined });
+    return;
+  }
+
+  if (type === "customer.subscription.created" || type === "customer.subscription.updated" || type === "customer.subscription.deleted") {
+    await applySubscription(stripe, db, account, obj as unknown as Stripe.Subscription, { deleted: type === "customer.subscription.deleted" });
+    return;
+  }
+
+  if (type === "invoice.paid" || type === "invoice.payment_failed") {
+    const subId = invoiceSubscriptionId(obj);
+    if (!subId) return;
+    const sub = await stripe.subscriptions.retrieve(subId, { stripeAccount: account });
+    await applySubscription(stripe, db, account, sub, { forcePastDue: type === "invoice.payment_failed" });
+    return;
+  }
+
+  if (type === "charge.refunded") {
+    const id = typeof obj.id === "string" ? obj.id : "";
+    if (!id) return;
+    const amount = typeof obj.amount_refunded === "number" ? obj.amount_refunded : 0;
+    await notifyChargeRisk(stripe, db, account, id, "Membership charge refunded", `${dollars(amount)} was refunded.`);
+    return;
+  }
+
+  if (type === "charge.dispute.created") {
+    const chargeId = subscriptionIdOf(obj.charge);
+    if (!chargeId) return;
+    await notifyChargeRisk(stripe, db, account, chargeId, "Membership charge disputed", "The cardholder opened a dispute. Answer it in your Stripe dashboard.");
+    return;
+  }
+
+  if (type === "radar.early_fraud_warning.created") {
+    const chargeId = subscriptionIdOf(obj.charge);
+    if (!chargeId) return;
+    await notifyChargeRisk(stripe, db, account, chargeId, "Membership charge flagged", "Stripe Radar flagged this charge. Review it in your Stripe dashboard.");
+  }
+}
+
+export async function portalMembershipPayload(db: Db, ownerId: string, customerId: string, stripeConnected: boolean, featureOn: boolean) {
+  const { data: rows, error } = await db.from("memberships").select("id,plan_id,status,interval,price_cents,current_period_end,cancel_at_period_end,created_at").eq("customer_id", customerId).order("created_at", { ascending: false });
+  if (error) {
+    console.error("membership portal", error);
+    return { membership: null, plans: [] as Row[], can_join: false };
+  }
+  const list = (rows ?? []) as Row[];
+  const open = list.find((m) => m.status === "active" || m.status === "past_due" || m.status === "incomplete") ?? null;
+  let membership: Row | null = null;
+  if (open) {
+    const { data: plan } = await db.from("membership_plans").select("name,perks,description").eq("id", open.plan_id).maybeSingle();
+    membership = {
+      id: open.id,
+      plan_name: plan?.name ?? "Membership",
+      perks: plan?.perks ?? "",
+      description: plan?.description ?? "",
+      status: open.status,
+      interval: open.interval,
+      price_cents: open.price_cents,
+      current_period_end: open.current_period_end,
+      cancel_at_period_end: open.cancel_at_period_end,
+    };
+  }
+  if (!featureOn) return { membership, plans: [] as Row[], can_join: false };
+  const { data: plans, error: planErr } = await db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents").eq("owner_id", ownerId).eq("active", true).order("name");
+  if (planErr) {
+    console.error("membership plans", planErr);
+    return { membership, plans: [], can_join: false };
+  }
+  const joining = !open || open.status === "canceled" || open.status === "incomplete";
+  return { membership, plans: plans ?? [], can_join: Boolean(stripeConnected) && joining && (plans ?? []).length > 0 };
+}

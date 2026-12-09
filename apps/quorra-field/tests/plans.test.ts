@@ -31,6 +31,10 @@ test("a trial keeps the plan that was picked", () => {
   assert.equal(planAllows("essentials", "reports"), false);
   assert.equal(planAllows("essentials", "integrations"), false);
   assert.equal(planAllows("basic", "integrations"), false);
+  assert.equal(planAllows("basic", "memberships"), false);
+  assert.equal(planAllows("essentials", "memberships"), true);
+  assert.equal(planAllows("enterprise", "memberships"), true);
+  assert.equal(FEATURE_PLAN.memberships.name, "Essentials");
 });
 
 test("invoice layout starts at Essentials and open hours are on every plan", () => {

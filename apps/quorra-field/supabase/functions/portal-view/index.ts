@@ -1,4 +1,6 @@
 // Public: a customer's portal. Returns their quotes and invoices by the customer's unguessable link token. Deploy with --no-verify-jwt.
+import { portalMembershipPayload } from "../_shared/membership.ts";
+import { featureOn } from "../_shared/plan.ts";
 import { admin, handler, HttpError, invoiceTotalCents, json, type LineItem } from "../_shared/util.ts";
 
 handler(async (req) => {
@@ -22,11 +24,16 @@ handler(async (req) => {
   }
   const showItems = (biz?.doc_settings as { portal_items?: boolean } | null)?.portal_items !== false;
   const { doc_settings: _ds, ...bizPublic } = (biz ?? { name: "" }) as Record<string, unknown>;
+  const allowed = await featureOn(cust.owner_id, "memberships");
+  const memberships = await portalMembershipPayload(db, cust.owner_id, cust.id, Boolean(biz?.stripe_connected), allowed);
   return json({
     customer: cust.name,
     business: bizPublic,
     can_pay: Boolean(biz?.stripe_connected),
     quotes: (ests ?? []).map((e) => ({ number: e.number, title: e.title, status: e.status, valid_until: e.valid_until, token: e.public_token, total_cents: invoiceTotalCents(e.items as LineItem[], Number(e.tax_rate)) })),
+    membership: memberships.membership,
+    plans: memberships.plans,
+    can_join: memberships.can_join,
     invoices: (invs ?? []).map((i) => {
       const total = invoiceTotalCents(i.items as LineItem[], Number(i.tax_rate));
       const paid = paidBy.get(i.id) ?? 0;

@@ -30,9 +30,66 @@
       { id: "d2", number: 1051, status: "sent", issued_at: day(-3), due_at: day(11), total_cents: 42500, paid_cents: 0, balance_cents: 42500, payments: [] },
       { id: "d3", number: 1018, status: "paid", issued_at: day(-70), due_at: day(-56), total_cents: 96000, paid_cents: 96000, balance_cents: 0, payments: [{ amount_cents: 96000, date: day(-60), method: "card" }] }
     ],
-    quotes: [{ number: 311, title: "Water heater replacement", status: "sent", token: "demo", total_cents: 289000 }, { number: 288, title: "Drain cleaning", status: "approved", token: "demo", total_cents: 18500 }]
+    quotes: [{ number: 311, title: "Water heater replacement", status: "sent", token: "demo", total_cents: 289000 }, { number: 288, title: "Drain cleaning", status: "approved", token: "demo", total_cents: 18500 }],
+    can_join: true,
+    membership: null,
+    plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900 }]
   };
 
+  function itemNote(li) {
+    if (!li || !li.member_label) return "";
+    var was = li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was " + money(li.list_unit_cents) : "";
+    return '<div class="muted" style="color:#137a3c">' + esc(li.member_label) + esc(was) + "</div>";
+  }
+  function renewalText(name, cents, interval) {
+    var every = interval === "year" ? "year" : "month";
+    return name + " renews automatically at " + money(cents) + " every " + every + " until you cancel. Your card is charged today and again at the start of each " + every + ". You can cancel online anytime from this page. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+  }
+  function membershipHtml(d) {
+    var m = d.membership;
+    var plans = d.plans || [];
+    if (!m && !plans.length) return "";
+    var h = '<div class="card" id="member"><h2>Membership</h2>';
+    if (q.get("membership")) h += '<div class="msg ok">You are signed up. This membership renews automatically until you cancel. You can cancel on this page.</div>';
+    if (m) {
+      var when = m.current_period_end ? fmt(m.current_period_end) : "";
+      var badge = m.status === "active" && !m.cancel_at_period_end ? "paid" : m.status === "past_due" ? "late" : "";
+      var label = m.status === "active" && m.cancel_at_period_end ? "Cancels " + esc(when) : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
+      h += '<div class="row"><div><b>' + esc(m.plan_name || "Membership") + '</b> <span class="badge ' + badge + '">' + label + '</span>';
+      h += '<div class="muted">' + esc(money(m.price_cents)) + " / " + (m.interval === "year" ? "year" : "month");
+      if (when && m.status === "active" && !m.cancel_at_period_end) h += " · renews " + esc(when);
+      if (when && m.cancel_at_period_end) h += " · member pricing until " + esc(when);
+      h += "</div></div></div>";
+      if (m.perks) h += "<ul class=\"perk\">" + String(m.perks).split(/\n/).filter(Boolean).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
+      if (m.status === "past_due") h += '<div class="msg err">The last renewal did not go through. Update your card to keep this membership.</div>';
+      if (m.cancel_at_period_end) h += '<div class="msg info">Automatic renewal is off. You will not be charged again.</div>';
+      h += '<div class="contact">';
+      if (m.status === "active" || m.status === "past_due") h += '<button type="button" class="alt" data-card="1">Update card</button>';
+      if ((m.status === "active" || m.status === "past_due" || m.status === "incomplete") && !m.cancel_at_period_end) h += '<button type="button" class="danger" data-cancel="1">Cancel membership</button>';
+      h += "</div>";
+      h += '<div class="muted" style="margin-top:8px">Canceling is online and does not require a phone call. An active membership stays in place until the period you already paid for ends.</div>';
+    }
+    if (d.can_join && plans.length && (!m || m.status === "incomplete" || m.status === "canceled")) {
+      plans.forEach(function (p) {
+        h += '<div class="terms"><b>' + esc(p.name) + "</b>";
+        if (p.description) h += '<div class="muted">' + esc(p.description) + "</div>";
+        if (p.perks) h += "<ul class=\"perk\">" + String(p.perks).split(/\n/).filter(Boolean).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
+        ["month", "year"].forEach(function (interval) {
+          var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
+          if (cents == null) return;
+          var id = p.id + "-" + interval;
+          h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval)) + "</p>";
+          h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> I agree that this membership renews automatically until I cancel.</label>';
+          h += '<button type="button" data-join="' + esc(p.id) + '" data-interval="' + interval + '" data-need="' + esc(id) + '" disabled>Join · ' + esc(money(cents)) + (interval === "year" ? "/yr" : "/mo") + "</button>";
+        });
+        h += "</div>";
+      });
+    } else if (!m && plans.length && !d.can_join) {
+      h += '<div class="msg info">Online signup is not available yet. Please contact ' + esc((d.business || {}).name || "the business") + ".</div>";
+    }
+    h += '<div id="mout"></div></div>';
+    return h;
+  }
   function render(d) {
     var b = d.business || {};
     var today = new Date().toISOString().slice(0, 10);
@@ -46,7 +103,8 @@
     h += '<div class="due"><div class="muted">Hi ' + esc(d.customer) + "</div>" +
       (totalDue > 0 ? '<div class="big">' + esc(money(totalDue)) + '</div><div class="muted">due across ' + esc(openInv.length) + (openInv.length === 1 ? " invoice" : " invoices") + "</div>" : d.invoices.length ? '<div class="big">All paid up</div><div class="muted">You have nothing due right now.</div>' : waiting ? '<div class="big">Your quote</div>' : '<div class="big">Welcome</div><div class="muted">Nothing here yet.</div>') +
       (waiting ? '<div class="muted" style="margin-top:8px">' + waiting + (waiting === 1 ? " quote is" : " quotes are") + " waiting for your answer.</div>" : "") + "</div>";
-    if (q.get("paid")) h += '<div class="msg ok">Thank you. Your payment is being processed and will show here shortly.</div>';
+    h += membershipHtml(d);
+    if (q.get("paid") && !q.get("membership")) h += '<div class="msg ok">Thank you. Your payment is being processed and will show here shortly.</div>';
     h += '<div id="out"></div>';
     if (d.invoices.length) h += '<div class="card"><h2>Invoices</h2>';
     d.invoices.forEach(function (i) {
@@ -59,7 +117,7 @@
         '<div class="right"><b>' + esc(money(open ? i.balance_cents : i.total_cents)) + "</b>" +
         (open && i.paid_cents > 0 ? '<div class="muted">of ' + esc(money(i.total_cents)) + "</div>" : "") +
         (open && d.can_pay ? '<div><button data-pay="' + esc(i.id) + '" style="margin-top:8px">Pay now</button></div>' : "") + "</div></div>" +
-        (i.items && i.items.length ? '<div class="items">' + i.items.map(function (li) { return "<div><span>" + esc(li.description || "Item") + ' <span class="muted">' + (li.qty !== 1 ? esc(li.qty) + " x " + esc(money(li.unit_cents)) : "") + "</span></span><span>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</span></div>"; }).join("") + "</div>" : "");
+        (i.items && i.items.length ? '<div class="items">' + i.items.map(function (li) { return "<div><span>" + esc(li.description || "Item") + itemNote(li) + ' <span class="muted">' + (li.qty !== 1 ? esc(li.qty) + " x " + esc(money(li.unit_cents)) : "") + "</span></span><span>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</span></div>"; }).join("") + "</div>" : "");
     });
     if (openInv.length && !d.can_pay) h += '<div class="msg info">To pay these, please contact ' + esc(b.name || "the business") + ".</div>";
     if (d.invoices.length) h += "</div>";
@@ -83,6 +141,45 @@
           .catch(function (e) { btn.disabled = false; btn.textContent = "Pay now"; document.getElementById("out").innerHTML = '<div class="msg err">' + esc(e.message) + "</div>"; });
       };
     });
+    function mout(cls, message) { var o = document.getElementById("mout"); if (o) o.innerHTML = '<div class="msg ' + cls + '">' + esc(message) + "</div>"; }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-agree]"), function (box) {
+      box.onchange = function () {
+        var id = box.getAttribute("data-agree");
+        Array.prototype.forEach.call(document.querySelectorAll('[data-need="' + id + '"]'), function (btn) { btn.disabled = !box.checked; });
+      };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-join]"), function (btn) {
+      btn.onclick = function () {
+        if (demo) { mout("info", "Preview only: on a live account this opens a secure page to add a card. The membership renews until the customer cancels."); return; }
+        var need = document.querySelector('[data-agree="' + btn.getAttribute("data-need") + '"]');
+        if (!need || !need.checked) { mout("err", "Agree to the automatic renewal terms to continue."); return; }
+        btn.disabled = true;
+        fetch(api + "/membership-checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t, plan_id: btn.getAttribute("data-join"), interval: btn.getAttribute("data-interval"), terms_accepted: true, return_to: here }) })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.url) throw new Error(j.error || "Could not start signup"); location.href = j.url; }); })
+          .catch(function (e) { btn.disabled = false; mout("err", e.message); });
+      };
+    });
+    var cardBtn = document.querySelector("[data-card]");
+    if (cardBtn) cardBtn.onclick = function () {
+      if (demo) { mout("info", "Preview only: on a live account this opens a secure page to update the card."); return; }
+      cardBtn.disabled = true;
+      fetch(api + "/membership-portal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t, action: "card", return_to: here }) })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.url) throw new Error(j.error || "Could not open card update"); location.href = j.url; }); })
+        .catch(function (e) { cardBtn.disabled = false; mout("err", e.message); });
+    };
+    var cancelBtn = document.querySelector("[data-cancel]");
+    if (cancelBtn) cancelBtn.onclick = function () {
+      if (demo) { mout("info", "Preview only: on a live account this cancels automatic renewal. The membership stays until the paid period ends."); return; }
+      var box = document.getElementById("mout");
+      if (!box) return;
+      box.innerHTML = '<div class="terms"><b>Cancel automatic renewal?</b><p>You keep member pricing until the end of the period you already paid for. You will not be charged again. This does not require a phone call.</p><button type="button" id="cancel-yes" class="danger">Confirm cancel</button></div>';
+      document.getElementById("cancel-yes").onclick = function () {
+        this.disabled = true;
+        fetch(api + "/membership-portal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t, action: "cancel", return_to: here }) })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Could not cancel"); location.href = here + (here.indexOf("?") >= 0 ? "&" : "?") + "canceled=1"; }); })
+          .catch(function (e) { mout("err", e.message); });
+      };
+    };
   }
   if (demo) return render(SAMPLE);
   fetch(api + "/portal-view?t=" + encodeURIComponent(t))

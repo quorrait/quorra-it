@@ -22,6 +22,7 @@ import Estimates from "./pages/Estimates";
 import EstimateDetail from "./pages/EstimateDetail";
 import PriceBook from "./pages/PriceBook";
 import ServicePlans from "./pages/ServicePlans";
+import Memberships from "./pages/Memberships";
 import PurchaseOrders from "./pages/PurchaseOrders";
 import Team from "./pages/Team";
 import Timesheets from "./pages/Timesheets";
@@ -158,6 +159,7 @@ function Gate() {
           <Route path="templates" element={<Guard path="/templates"><Templates /></Guard>} />
           <Route path="import" element={<Guard path="/import"><Import /></Guard>} />
           <Route path="service-plans" element={<Guard path="/service-plans"><PlanGate feature="service_plans"><ServicePlans /></PlanGate></Guard>} />
+          <Route path="memberships" element={<Guard path="/memberships"><PlanGate feature="memberships"><Memberships /></PlanGate></Guard>} />
           <Route path="plans" element={<IosSignupGate path="plans"><BillingPlansRedirect /></IosSignupGate>} />
           <Route path="purchase-orders" element={<Guard path="/purchase-orders"><PlanGate feature="purchase_orders"><PurchaseOrders /></PlanGate></Guard>} />
           <Route path="team" element={<Guard path="/team"><Team /></Guard>} />

@@ -267,6 +267,7 @@ h1, h2, h3, p { margin: 0; }
 .totals .t { display: flex; justify-content: space-between; }
 .totals .grand { font-size: 20px; font-weight: 800; }
 .li-row { display: grid; grid-template-columns: 1fr 64px 92px 44px; gap: 8px; align-items: center; }
+.li-member { grid-column: 1 / -1; margin-top: -4px; }
 .li-row .input { min-height: 44px; padding: 6px 10px; }
 @media (max-width: 520px) {
   .li-row { grid-template-columns: 1fr 1fr auto; }

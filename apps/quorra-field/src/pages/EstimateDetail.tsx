@@ -16,10 +16,11 @@ import SendSheet from "../components/SendSheet";
 import PrintHeader from "../components/PrintHeader";
 import type { EstimateStatus, TierId } from "../lib/types";
 import { customerQuote, needsChoice, tierLabel, tierTotal, validTiers, withChoice } from "../lib/tiers";
+import { activeMember, documentHasMemberPrice, memberLineText, memberSavingsCents } from "../lib/membership";
 
 export default function EstimateDetail() {
   const { id } = useParams();
-  const { loading, store, business, estimates, invoices, leads, customerById, refresh } = useData();
+  const { loading, store, business, estimates, invoices, leads, customerById, refresh, memberships } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -105,7 +106,7 @@ export default function EstimateDetail() {
         <div>
           <Link to="/estimates" className="small muted bold no-print">← Estimates</Link>
           <h1 className="page-title" style={{ fontSize: 24 }}>{est.title}</h1>
-          <p className="page-sub">#{est.number} · {customer?.name} · valid until {fmtDate(est.valid_until)}</p>
+          <p className="page-sub">#{est.number} · {customer?.name} {(activeMember(est.customer_id, memberships) || documentHasMemberPrice(quotedItems)) && <span className="badge good">Member</span>} · valid until {fmtDate(est.valid_until)}</p>
         </div>
         <EstimateBadge status={est.status} />
       </div>
@@ -120,7 +121,7 @@ export default function EstimateDetail() {
                 <div className="row between"><b>{tierLabel(t)}</b><b className="num">{money(tierTotal(t, est.tax_rate))}</b></div>
                 {t.summary && <div className="small muted">{t.summary}</div>}
                 {t.items.map((li, i) => (
-                  <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span></span><span className="num">{money(lineTotal(li))}</span></div>
+                  <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span>{memberLineText(li) && <span style={{ color: "var(--good)" }}> · {memberLineText(li)}</span>}</span><span className="num">{money(lineTotal(li))}</span></div>
                 ))}
               </div>
             ))}
@@ -132,11 +133,13 @@ export default function EstimateDetail() {
             <div className="grow">
               <div className="bold">{li.description || "Item"}</div>
               <div className="small muted">{li.qty} × {money(li.unit_cents)}</div>
+              {memberLineText(li) && <div className="small" style={{ color: "var(--good)" }}>{memberLineText(li)}</div>}
             </div>
             <div className="bold num">{money(lineTotal(li))}</div>
           </div>
         ))}
         {!(waiting && tiers && est.status === "draft") && <div className="totals">
+          {memberSavingsCents(quotedItems) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(quotedItems))}</span></div>}
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax ({est.tax_rate}%)</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
