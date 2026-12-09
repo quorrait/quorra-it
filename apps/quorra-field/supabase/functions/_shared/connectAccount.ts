@@ -102,14 +102,60 @@ export function messageFromStripeBody(body: unknown, status: number): { status: 
   return { status: status >= 400 && status < 500 ? status : 502, message };
 }
 
+const IDEMPOTENCY_HASH_CHARS = 16;
+
+/** First 16 hex chars of SHA-256. Enough to tell two create bodies apart. */
+async function shortHash(value: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, IDEMPOTENCY_HASH_CHARS);
+}
+
 /**
- * First create uses a stable key so a double submit does not open two accounts.
- * Replacing a stale id must use a different key: Stripe would otherwise replay
- * the original create for 24 hours and hand back the account we cannot access.
+ * `connect-<ownerId>-<hash of the POST body>`.
+ * The hash covers contact email, display name, country, and every other field
+ * sent to /v2/core/accounts. The same body still dedupes a double submit.
+ * A new email, name, country, or any other field is a new key, so Stripe does
+ * not replay `connect-<ownerId>` for 24 hours or reject the call because the
+ * parameters changed. A cleared account id is not that old key either.
+ * Replacing a stale id keeps its own suffix: Stripe would otherwise replay the
+ * original create and hand back the account we cannot access.
  */
-export function connectIdempotencyKey(ownerId: string, replacingAccountId: string | null): string {
-  if (replacingAccountId) return `connect-${ownerId}-replace-${replacingAccountId}`;
-  return `connect-${ownerId}`;
+export async function connectIdempotencyKey(
+  ownerId: string,
+  input: ConnectAccountInput,
+  replacingAccountId: string | null,
+): Promise<string> {
+  const hash = await shortHash(JSON.stringify(standardConnectedAccountBody(input)));
+  const base = `connect-${ownerId}-${hash}`;
+  if (replacingAccountId) return `${base}-replace-${replacingAccountId}`;
+  return base;
+}
+
+/** A second key after Stripe rejects the stable one. Used once, then dropped. */
+export function nonceIdempotencyKey(idempotencyKey: string): string {
+  return `${idempotencyKey}-n-${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+/**
+ * Stripe's idempotency conflict: the SDK's StripeIdempotencyError, the API's
+ * idempotency_error / idempotency_key_in_use, or the parameter-mismatch text.
+ */
+export function isStripeIdempotencyError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as {
+    type?: string;
+    rawType?: string;
+    code?: string;
+    message?: string;
+    raw?: { type?: string; code?: string; message?: string };
+    error?: { type?: string; code?: string; message?: string };
+  };
+  const types = [e.type, e.rawType, e.raw?.type, e.error?.type];
+  if (types.some((type) => type === "StripeIdempotencyError" || type === "idempotency_error")) return true;
+  const codes = [e.code, e.raw?.code, e.error?.code];
+  if (codes.some((code) => code === "idempotency_key_in_use")) return true;
+  const message = `${e.message ?? ""} ${e.raw?.message ?? ""} ${e.error?.message ?? ""}`;
+  return /same parameters they were first used with/i.test(message);
 }
 
 /** Columns written on business when a connected account id is saved. */
@@ -148,17 +194,7 @@ export async function stripeV2(
   return { status: res.status, json };
 }
 
-export async function createStandardConnectedAccount(
-  secret: string,
-  input: ConnectAccountInput & { idempotencyKey: string },
-): Promise<{ id: string }> {
-  const { status, json } = await stripeV2(
-    secret,
-    "POST",
-    "/v2/core/accounts",
-    standardConnectedAccountBody(input),
-    input.idempotencyKey,
-  );
+function accountFromCreate(status: number, json: unknown): { id: string } {
   if (status < 200 || status >= 300) {
     const parsed = messageFromStripeBody(json, status);
     throw new StripeCallError(parsed.status, parsed.message);
@@ -168,6 +204,20 @@ export async function createStandardConnectedAccount(
   if (mismatch) throw new StripeCallError(502, mismatch);
   if (!account.id) throw new StripeCallError(502, "Stripe did not return an account id.");
   return { id: account.id };
+}
+
+export async function createStandardConnectedAccount(
+  secret: string,
+  input: ConnectAccountInput & { idempotencyKey: string },
+): Promise<{ id: string }> {
+  const body = standardConnectedAccountBody(input);
+  const first = await stripeV2(secret, "POST", "/v2/core/accounts", body, input.idempotencyKey);
+  if ((first.status < 200 || first.status >= 300) && isStripeIdempotencyError(first.json)) {
+    console.error("stripe connect create hit an idempotency conflict; retrying once");
+    const second = await stripeV2(secret, "POST", "/v2/core/accounts", body, nonceIdempotencyKey(input.idempotencyKey));
+    return accountFromCreate(second.status, second.json);
+  }
+  return accountFromCreate(first.status, first.json);
 }
 
 /** Look up card-payment capability. 4xx means "use the v1 snapshot"; 429/5xx should be retried. */

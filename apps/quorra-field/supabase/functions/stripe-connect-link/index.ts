@@ -58,10 +58,13 @@ async function connect(req: Request): Promise<Response> {
   }
 
   if (!account) {
-    const created = await createStandardConnectedAccount(secret, {
+    const accountInput = {
       email: biz?.email || user.email || undefined,
       name: biz?.name || undefined,
-      idempotencyKey: connectIdempotencyKey(ownerId, replacedAccount),
+    };
+    const created = await createStandardConnectedAccount(secret, {
+      ...accountInput,
+      idempotencyKey: await connectIdempotencyKey(ownerId, accountInput, replacedAccount),
     });
     account = created.id;
     if (replacedAccount && account === replacedAccount) {

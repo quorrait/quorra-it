@@ -5,9 +5,13 @@ import {
   businessStripeAccountUpdate,
   cardPaymentsActive,
   connectIdempotencyKey,
+  createStandardConnectedAccount,
+  isStripeIdempotencyError,
   messageFromStripeBody,
+  nonceIdempotencyKey,
   standardConnectedAccountBody,
   standardStyleMismatch,
+  StripeCallError,
   V2_CARD_PAYMENTS_EVENT,
 } from "../supabase/functions/_shared/connectAccount.ts";
 import {
@@ -112,7 +116,12 @@ test("a key fragment or an account-access error is not returned to the browser",
   assert.equal(messageFromStripeBody({ error: { message: keyLeak } }, 403).message, STRIPE_ACCOUNT_CLIENT_MESSAGE);
 });
 
-test("a missing or inaccessible connected account is replaced, and the old idempotency key is not reused", () => {
+async function sha16(value: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+}
+
+test("a missing or inaccessible connected account is replaced, and the old idempotency key is not reused", async () => {
   assert.equal(staleConnectedAccount({ code: "account_invalid", message: keyLeak, raw: { message: keyLeak } }), true);
   assert.equal(staleConnectedAccount({ code: "resource_missing", message: "No such account: 'acct_123'" }), true);
   assert.equal(staleConnectedAccount({ raw: { code: "resource_missing", message: "No such checkout.session: cs_missing" } }), false);
@@ -120,14 +129,117 @@ test("a missing or inaccessible connected account is replaced, and the old idemp
   assert.equal(staleConnectedAccount(new Error("network down")), false);
   assert.equal(staleConnectedAccount(null), false);
 
-  assert.equal(connectIdempotencyKey("owner-1", null), "connect-owner-1");
-  assert.equal(connectIdempotencyKey("owner-1", "acct_old"), "connect-owner-1-replace-acct_old");
+  const input = { email: "ada@example.com", name: "Ada Heating" };
+  const body = standardConnectedAccountBody(input);
+  assert.equal((body.identity as { country: string }).country, "us");
+  assert.equal(body.contact_email, "ada@example.com");
+  assert.equal(body.display_name, "Ada Heating");
+  const hash = await sha16(JSON.stringify(body));
+  const key = await connectIdempotencyKey("owner-1", input, null);
+  assert.equal(key, `connect-owner-1-${hash}`);
+  assert.notEqual(key, "connect-owner-1");
+  assert.equal(await connectIdempotencyKey("owner-1", { email: "  ada@example.com ", name: " Ada Heating " }, null), key);
+  assert.notEqual(await connectIdempotencyKey("owner-1", { email: "ada@example.com", name: "Ada Cooling" }, null), key);
+  assert.notEqual(await connectIdempotencyKey("owner-1", { email: "other@example.com", name: "Ada Heating" }, null), key);
+  assert.notEqual(await connectIdempotencyKey("owner-2", input, null), key);
+
+  const replaced = await connectIdempotencyKey("owner-1", input, "acct_old");
+  assert.equal(replaced, `${key}-replace-acct_old`);
+  assert.notEqual(replaced, key);
+  assert.notEqual(replaced, "connect-owner-1-replace-acct_old");
+  assert.notEqual(await connectIdempotencyKey("owner-1", input, "acct_other"), replaced);
+  const cleared = await connectIdempotencyKey("owner-1", input, null);
+  assert.equal(cleared, key);
+  assert.notEqual(cleared, replaced);
+
   assert.deepEqual(businessStripeAccountUpdate("acct_new", false), { stripe_account_id: "acct_new" });
   assert.deepEqual(businessStripeAccountUpdate("acct_new", true), {
     stripe_account_id: "acct_new",
     stripe_connected: false,
     terminal_location_id: null,
   });
+});
+
+const parameterMismatch = {
+  error: {
+    type: "idempotency_error",
+    message: "Keys for idempotent requests can only be used with the same parameters they were first used with. Try using a key other than 'connect-owner-1'.",
+  },
+};
+
+const createdAccount = {
+  id: "acct_new",
+  dashboard: "full",
+  defaults: { responsibilities: { fees_collector: "stripe", losses_collector: "stripe" } },
+  configuration: { merchant: { capabilities: { card_payments: { status: "pending" } } } },
+};
+
+test("an idempotency conflict is retried once with a new key, and other Stripe errors are not", async () => {
+  assert.equal(isStripeIdempotencyError(parameterMismatch), true);
+  assert.equal(isStripeIdempotencyError({ error: { code: "idempotency_key_in_use", type: "idempotency_error", message: "in progress" } }), true);
+  assert.equal(isStripeIdempotencyError({ type: "StripeIdempotencyError", raw: { type: "idempotency_error" }, message: "Keys for idempotent requests can only be used with the same parameters they were first used with." }), true);
+  assert.equal(isStripeIdempotencyError({ type: "StripeInvalidRequestError", message: "No such account: 'acct_123'" }), false);
+  assert.equal(isStripeIdempotencyError(null), false);
+
+  const nonce = nonceIdempotencyKey("connect-owner-1-abc");
+  assert.match(nonce, /^connect-owner-1-abc-n-[0-9a-f]+$/);
+  assert.notEqual(nonceIdempotencyKey("connect-owner-1-abc"), nonce);
+
+  const original = globalThis.fetch;
+  const input = { email: "ada@example.com", name: "Ada Heating", idempotencyKey: "connect-owner-1-abc" };
+  try {
+    const keys: string[] = [];
+    globalThis.fetch = async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("Stripe-Version"), "2026-10-28.endive");
+      keys.push(headers.get("Idempotency-Key") || "");
+      const conflict = keys.length === 1;
+      return new Response(JSON.stringify(conflict ? parameterMismatch : createdAccount), { status: conflict ? 400 : 200 });
+    };
+    const created = await createStandardConnectedAccount("sk_test", input);
+    assert.equal(created.id, "acct_new");
+    assert.equal(keys.length, 2);
+    assert.equal(keys[0], "connect-owner-1-abc");
+    assert.match(keys[1], /^connect-owner-1-abc-n-[0-9a-f]+$/);
+
+    let inUse = 0;
+    globalThis.fetch = async (_url, init) => {
+      inUse += 1;
+      assert.equal(new Headers(init?.headers).get("Stripe-Version"), "2026-10-28.endive");
+      if (inUse === 1) {
+        return new Response(JSON.stringify({
+          error: { code: "idempotency_key_in_use", type: "idempotency_error", message: "There is currently another in-progress request using this Idempotency Key." },
+        }), { status: 409 });
+      }
+      return new Response(JSON.stringify(createdAccount), { status: 200 });
+    };
+    assert.equal((await createStandardConnectedAccount("sk_test", input)).id, "acct_new");
+    assert.equal(inUse, 2);
+
+    let other = 0;
+    globalThis.fetch = async () => {
+      other += 1;
+      return new Response(JSON.stringify({ error: { type: "invalid_request_error", message: "Invalid email." } }), { status: 400 });
+    };
+    await assert.rejects(
+      () => createStandardConnectedAccount("sk_test", input),
+      (err: unknown) => err instanceof StripeCallError && err.message === "Invalid email.",
+    );
+    assert.equal(other, 1);
+
+    let again = 0;
+    globalThis.fetch = async () => {
+      again += 1;
+      return new Response(JSON.stringify(parameterMismatch), { status: 400 });
+    };
+    await assert.rejects(
+      () => createStandardConnectedAccount("sk_test", input),
+      (err: unknown) => err instanceof StripeCallError && /same parameters/i.test(err.message),
+    );
+    assert.equal(again, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("a repeat trial that ends before the promo is scheduled is flagged and not repriced", () => {
