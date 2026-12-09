@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { memberSavingsCents, membershipInFilter, membershipSearchParts, membershipSignupText, percentOffCents, priceRow, renewalTerms, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
+import { cancelWhenLabel, memberSavingsCents, membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, percentOffCents, priceRow, renewalTerms, statusLabel, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
 
 function wordsHit(query: string, parts: (string | undefined)[]): boolean {
   const hay = parts.filter((p) => p).join(" ").toLowerCase();
@@ -49,6 +49,16 @@ test("member savings is the difference already included in the line", () => {
     { qty: 2, unit_cents: 1000, list_unit_cents: 1000, member_label: "Member price" },
   ]);
   assert.equal(saved, 9000);
+});
+
+test("a membership set to cancel shows the end date instead of Active", () => {
+  const now = new Date("2026-12-09T20:00:00.000Z");
+  assert.equal(cancelWhenLabel("2026-01-09T20:00:00.000Z", now), "Cancels Jan 9");
+  assert.equal(cancelWhenLabel("2027-01-09T20:00:00.000Z", now), "Cancels Jan 9, 2027");
+  assert.equal(statusLabel("active", true, "2099-06-02T20:00:00.000Z"), "Cancels Jun 2, 2099");
+  assert.equal(statusLabel("active", false), "Active");
+  assert.equal(membershipBadgeTone("active", true), "warn");
+  assert.equal(membershipBadgeTone("active", false), "good");
 });
 
 test("members list filters by status and still hides canceled people on Open", () => {

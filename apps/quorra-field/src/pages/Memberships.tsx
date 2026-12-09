@@ -5,7 +5,7 @@ import { hasSupabase, supabase } from "../lib/supabase";
 import { money } from "../lib/money";
 import { fmtDate } from "../lib/dates";
 import { errMsg } from "../lib/errors";
-import { membershipInFilter, membershipSearchParts, membershipSignupText, renewalTerms, statusLabel, type MembershipListFilter } from "../lib/membership";
+import { membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, renewalTerms, statusLabel, type MembershipListFilter } from "../lib/membership";
 import { managePlanUrl } from "../lib/publicLinks";
 import { quoTextingOn } from "../lib/integrationCard";
 import { centsToStr, strToCents } from "../components/LineItems";
@@ -321,7 +321,7 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
             </select>
           </Field>
         )}
-        {already && already.status !== "incomplete" && <div className="notice">This customer already has a membership ({statusLabel(already.status, already.cancel_at_period_end)}). Cancel it before starting another.</div>}
+        {already && already.status !== "incomplete" && <div className="notice">This customer already has a membership ({statusLabel(already.status, already.cancel_at_period_end, already.current_period_end)}). Cancel it before starting another.</div>}
         <div className="row wrap">
           <button className="btn primary" type="button" disabled={busy || (live && !business.stripe_connected)} onClick={() => void (live ? copyLink() : send(false))}>{live ? "Copy signup link" : "Add sample member"}</button>
           {live && <button className="btn" type="button" disabled={busy || !business.stripe_connected || !customer?.email} onClick={() => void send(true)}>Email signup link</button>}
@@ -366,9 +366,10 @@ function RefundForm({ membership, payments, onClose }: { membership: Membership;
     if (cents != null && cents < 1) return toast("Enter a refund of at least $0.01.");
     if (remaining != null && cents != null && cents > remaining) return toast("That is more than the amount left to refund.");
     const shown = cents == null ? (remaining != null ? money(remaining) : "the full remaining amount") : money(cents);
-    const cancelNote = !alsoCancel || membership.status === "canceled" ? "" : membership.status === "active"
-      ? " Renewal stops at the end of the paid period."
-      : " The membership is canceled now.";
+    const fullNow = membership.status !== "active" || cents == null || (remaining != null && cents >= remaining);
+    const cancelNote = !alsoCancel || membership.status === "canceled" ? "" : fullNow
+      ? " The membership ends now, and member pricing stops today."
+      : " This is a partial refund, so renewal stops at the end of the paid period.";
     if (!(await ask({
       title: alsoCancel && membership.status !== "canceled" ? "Refund and cancel?" : "Refund this payment?",
       message: `Refund ${shown} to the card that paid ${name}'s latest membership charge. The money comes out of your Stripe balance. This cannot be undone from Dispatch.${cancelNote}`,
@@ -417,7 +418,7 @@ function RefundForm({ membership, payments, onClose }: { membership: Membership;
             Refund and cancel
           </label>
         )}
-        {alsoCancel && membership.status !== "canceled" && <div className="small muted">{membership.status === "active" ? "Cancel stops renewal at the end of the paid period. Member pricing stays until then." : "Cancel stops the membership now."}</div>}
+        {alsoCancel && membership.status !== "canceled" && <div className="small muted">{membership.status === "active" && amount.trim() && (remaining == null || strToCents(amount) < remaining) ? "A partial refund keeps the membership until the end of the paid period. Member pricing stays until then." : "A refund of the full remaining charge cancels the membership now. Member pricing stops today."}</div>}
         <button className="btn danger block" type="button" disabled={busy || remaining === 0} onClick={() => void refund()}>{busy ? "Refunding..." : alsoCancel && membership.status !== "canceled" ? "Refund and cancel" : "Refund"}</button>
       </div>
     </Sheet>
@@ -451,7 +452,7 @@ export default function Memberships() {
           email: customer?.email,
           phone: customer?.phone,
           plan: plan?.name,
-          status: statusLabel(m.status, m.cancel_at_period_end),
+          status: statusLabel(m.status, m.cancel_at_period_end, m.current_period_end),
         }), m.price_cents);
       })
       .sort((a, b) => rank(a.status) - rank(b.status));
@@ -471,8 +472,25 @@ export default function Memberships() {
       if (live) await callMembership({ action: "cancel", membership_id: m.id });
       else await store.saveRow("memberships", { ...m, status: "canceled", cancel_at_period_end: false });
       await refresh();
-      toast(m.status === "active" ? "Membership will cancel at the end of the period" : "Membership canceled");
+      toast(m.status === "active" ? `Membership will cancel on ${m.current_period_end ? fmtDate(m.current_period_end) : "the renewal date"}` : "Membership canceled");
     } catch (e) { toast(errMsg(e, "Could not cancel the membership.")); }
+  }
+
+  async function endNow(m: Membership) {
+    const name = customerById(m.customer_id)?.name ?? "This customer";
+    const when = m.current_period_end ? ` on ${fmtDate(m.current_period_end)}` : " at the end of the paid period";
+    if (!(await ask({
+      title: "End this membership now?",
+      message: `${name} is set to cancel${when}. Ending it now stops member pricing today. The card will not be charged again.`,
+      confirmLabel: "End now",
+      danger: true,
+    }))) return;
+    try {
+      if (live) await callMembership({ action: "end", membership_id: m.id });
+      else await store.saveRow("memberships", { ...m, status: "canceled", cancel_at_period_end: false, canceled_at: new Date().toISOString() });
+      await refresh();
+      toast("Membership ended");
+    } catch (e) { toast(errMsg(e, "Could not end the membership.")); }
   }
 
   function priceLine(p: MembershipPlan) {
@@ -543,12 +561,14 @@ export default function Memberships() {
             const fullyRefunded = Boolean(latest && latest.refunded_cents >= latest.amount_cents);
             const partialRefund = Boolean(latest && latest.refunded_cents > 0 && latest.refunded_cents < latest.amount_cents);
             const offerRefund = canRefund && m.status !== "incomplete" && (!latest || latest.refunded_cents < latest.amount_cents);
-            const badge = m.status === "active" && !m.cancel_at_period_end ? "good" : m.status === "past_due" ? "warn" : "gray";
+            const scheduled = m.status !== "canceled" && m.cancel_at_period_end;
+            const offerEnd = canRefund && scheduled;
+            const badge = membershipBadgeTone(m.status, m.cancel_at_period_end);
             return (
               <div key={m.id} className="list-item" style={{ alignItems: "flex-start" }}>
                 <div className="grow">
-                  <div className="title">{customerById(m.customer_id)?.name ?? "Customer"} <span className={`badge ${badge}`}>{statusLabel(m.status, m.cancel_at_period_end)}</span>{fullyRefunded && <span className="badge gray">Refunded</span>}{partialRefund && <span className="badge warn">Partial refund</span>}</div>
-                  <div className="small muted">{plan?.name ?? "Membership"} · {money(m.price_cents)} / {m.interval === "year" ? "year" : "month"}{m.current_period_end ? ` · ${m.cancel_at_period_end || m.status === "canceled" ? "ends" : "renews"} ${fmtDate(m.current_period_end)}` : ""}</div>
+                  <div className="title">{customerById(m.customer_id)?.name ?? "Customer"} <span className={`badge ${badge}`}>{statusLabel(m.status, m.cancel_at_period_end, m.current_period_end)}</span>{fullyRefunded && <span className="badge gray">Refunded</span>}{partialRefund && <span className="badge warn">Partial refund</span>}</div>
+                  <div className="small muted">{plan?.name ?? "Membership"} · {money(m.price_cents)} / {m.interval === "year" ? "year" : "month"}{m.current_period_end ? ` · ${scheduled || m.status === "canceled" ? "ends" : "renews"} ${fmtDate(m.current_period_end)}` : ""}</div>
                   {pays.length > 0 && (
                     <div className="small" style={{ marginTop: 6 }}>
                       {pays.slice(0, 3).map((p) => (
@@ -559,7 +579,8 @@ export default function Memberships() {
                   )}
                   {(m.status !== "canceled" || offerRefund) && (
                     <div className="row wrap" style={{ marginTop: 8 }}>
-                      {m.status !== "canceled" && <button className="btn sm" onClick={() => void cancel(m)}>Cancel</button>}
+                      {m.status !== "canceled" && !scheduled && <button className="btn sm" onClick={() => void cancel(m)}>Cancel</button>}
+                      {offerEnd && <button className="btn sm danger" onClick={() => void endNow(m)}>End now</button>}
                       {offerRefund && <button className="btn sm" onClick={() => setRefundFor(m)}>Refund</button>}
                     </div>
                   )}
@@ -580,7 +601,7 @@ export default function Memberships() {
           </div>
         )}
       </div>
-      <div className="small muted">Customers can also update a card or cancel from the portal link you already send. Canceling online stops the next charge at the end of the paid period. California automatic-renewal rules are why the signup terms and the cancel button are both on that page. Only the account owner can refund a membership charge.</div>
+      <div className="small muted">Customers can also update a card or cancel from their portal link. Canceling online stops the next charge at the end of the paid period. A membership that is set to cancel stays on Open and Active until that date, with a Cancels badge. California automatic-renewal rules are why the signup terms and the cancel button are both on that page. Only the account owner can refund a charge or end one of those early.</div>
       {edit && <PlanForm plan={edit === "new" ? undefined : edit} rules={membershipRules} onClose={() => setEdit(null)} />}
       {enroll != null && <EnrollForm customerId={enroll} onClose={() => setEnroll(null)} />}
       {refundFor && <RefundForm membership={refundFor} payments={paymentsFor(refundFor.id, membershipPayments)} onClose={() => setRefundFor(null)} />}

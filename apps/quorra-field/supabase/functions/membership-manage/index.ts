@@ -1,5 +1,5 @@
 // Signed-in staff: email or copy a membership signup link, or cancel a membership.
-// The account owner can also refund the latest paid invoice on the connected account.
+// The account owner can also refund the latest paid invoice, or end a membership that is already set to cancel.
 // Checkout and refunds run on the contractor's connected account. No application fee. Leave Verify JWT ON.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { cancelCustomerMembership, refundCustomerMembership, startMembershipCheckout, type MemberInterval } from "../_shared/membership.ts";
@@ -12,7 +12,7 @@ handler(async (req) => {
   const user = await requireUser(req);
   const owner = await accountOwner(user.id);
   const body = await req.json().catch(() => ({}));
-  const action = body.action === "checkout" || body.action === "cancel" || body.action === "refund" ? body.action : "";
+  const action = body.action === "checkout" || body.action === "cancel" || body.action === "refund" || body.action === "end" ? body.action : "";
   if (!action) throw new HttpError(400, "Invalid request");
   const db = admin();
   const stripe = new Stripe(env("STRIPE_SECRET_KEY"), { httpClient: Stripe.createFetchHttpClient() });
@@ -27,6 +27,13 @@ handler(async (req) => {
       amount = body.amount_cents;
     }
     return json(await refundCustomerMembership(stripe, db, ownerId, id, { amountCents: amount, cancel: body.cancel === true }));
+  }
+
+  if (action === "end") {
+    const ownerId = await billingOwner(user.id, ["Owner"], "Only the account owner can end a membership now.");
+    const id = typeof body.membership_id === "string" ? body.membership_id : "";
+    if (!id) throw new HttpError(400, "Missing membership");
+    return json(await cancelCustomerMembership(stripe, db, ownerId, id, { immediate: true, requireScheduled: true }));
   }
 
   if (action === "cancel") {

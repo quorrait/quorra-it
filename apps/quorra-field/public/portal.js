@@ -53,15 +53,26 @@
     if (q.get("membership")) h += '<div class="msg ok">You are signed up. This membership renews automatically until you cancel. You can cancel on this page.</div>';
     if (m) {
       var when = m.current_period_end ? fmt(m.current_period_end) : "";
-      var badge = m.status === "active" && !m.cancel_at_period_end ? "paid" : m.status === "past_due" ? "late" : "";
-      var label = m.cancel_at_period_end ? "Cancels " + esc(when || "at period end") : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
+      var cancelWhen = "";
+      if (m.current_period_end) {
+        var end = new Date(m.current_period_end);
+        var endYear = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Los_Angeles" }).format(end);
+        var nowYear = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Los_Angeles" }).format(new Date());
+        var dateOpts = { month: "short", day: "numeric", timeZone: "America/Los_Angeles" };
+        if (endYear !== nowYear) dateOpts.year = "numeric";
+        cancelWhen = end.toLocaleDateString("en-US", dateOpts);
+      }
+      var scheduled = m.status !== "canceled" && m.cancel_at_period_end;
+      var badge = m.status === "active" && !m.cancel_at_period_end ? "paid" : m.status === "past_due" || scheduled ? "late" : "";
+      var cancelLabel = (m.status === "past_due" ? "Past due · " : "") + "Cancels " + esc(cancelWhen || "at period end");
+      var label = scheduled ? cancelLabel : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
       h += '<div class="row"><div><b>' + esc(m.plan_name || "Membership") + '</b> <span class="badge ' + badge + '">' + label + '</span>';
       h += '<div class="muted">' + esc(money(m.price_cents)) + " / " + (m.interval === "year" ? "year" : "month");
       if (when && m.status === "active" && !m.cancel_at_period_end) h += " · renews " + esc(when);
       if (when && m.cancel_at_period_end) h += " · member pricing until " + esc(when);
       h += "</div></div></div>";
       if (m.perks) h += "<ul class=\"perk\">" + String(m.perks).split(/\n/).filter(Boolean).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
-      if (m.status === "past_due") h += '<div class="msg err">The last renewal did not go through. Update your card to keep this membership.</div>';
+      if (m.status === "past_due" && !m.cancel_at_period_end) h += '<div class="msg err">The last renewal did not go through. Update your card to keep this membership.</div>';
       if (m.cancel_at_period_end) h += '<div class="msg info">Automatic renewal is off. You will not be charged again.</div>';
       h += '<div class="contact">';
       if (m.status === "active" || m.status === "past_due") h += '<button type="button" class="alt" data-card="1">Update card</button>';
