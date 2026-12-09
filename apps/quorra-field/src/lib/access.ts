@@ -35,7 +35,7 @@ export const isManager = (role: Role) => role === "Owner" || role === "Manager";
 /** Route path -> feature required */
 export const ROUTE_FEATURE: Record<string, Feature> = {
   "/calendar": "calendar", "/jobs": "jobs",
-  "/leads": "leads", "/estimates": "estimates", "/pricebook": "pricebook", "/templates": "templates", "/import": "import", "/service-plans": "plans",
+  "/leads": "leads", "/estimates": "estimates", "/pricebook": "pricebook", "/templates": "templates", "/import": "import", "/service-plans": "plans", "/memberships": "plans",
   "/purchase-orders": "purchase_orders", "/team": "team", "/timesheets": "timesheets", "/reports": "reports",
   "/settings": "settings", "/integrations": "settings", "/billing": "billing", "/invoices": "invoices", "/customers": "customers",
 };

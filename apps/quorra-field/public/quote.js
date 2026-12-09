@@ -30,10 +30,17 @@
     var logo = /^https:\/\//i.test(String(b.logo || "")) || /^data:image\//i.test(String(b.logo || "")) ? esc(b.logo) : "";
     var h = '<div class="card"><header>' + (logo ? '<img src="' + logo + '" alt="">' : "") +
       '<div><h1>' + esc(b.name) + '</h1><div class="muted">' + esc([b.phone, b.email].filter(Boolean).join(" · ")) + "</div></div></header></div>";
-    h += '<div class="card"><div class="muted">Quote #' + esc(d.number) + " for " + esc(d.customer) + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:6px\">" + esc(d.title) + "</h1>";
+    var member = (d.items || []).some(function (li) { return li.member_label; });
+    var saved = 0;
     (d.items || []).forEach(function (li) {
-      h += '<div class="li"><div>' + esc(li.description || "Item") + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
+      if (li.member_label && li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) saved += lineCents(li.qty, li.list_unit_cents - li.unit_cents);
     });
+    h += '<div class="card"><div class="muted">Quote #' + esc(d.number) + " for " + esc(d.customer) + (member ? ' <span style="display:inline-block;background:#137a3c;color:#fff;font-size:11px;font-weight:700;border-radius:99px;padding:1px 8px">Member</span>' : "") + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:6px\">" + esc(d.title) + "</h1>";
+    (d.items || []).forEach(function (li) {
+      var note = li.member_label ? '<div class="muted" style="color:#137a3c">' + esc(li.member_label) + (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was " + esc(money(li.list_unit_cents)) : "") + "</div>" : "";
+      h += '<div class="li"><div>' + esc(li.description || "Item") + note + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
+    });
+    if (saved > 0) h += '<div class="tot muted"><span>Member savings (included)</span><span>' + esc(money(saved)) + "</span></div>";
     h += '<div class="tot muted"><span>Subtotal</span><span>' + esc(money(d.subtotal_cents)) + "</span></div>";
     h += '<div class="tot muted"><span>Tax (' + esc(d.tax_rate) + '%)</span><span>' + esc(money(d.total_cents - d.subtotal_cents)) + "</span></div>";
     h += '<div class="tot g"><span>Total</span><span>' + esc(money(d.total_cents)) + "</span></div>";

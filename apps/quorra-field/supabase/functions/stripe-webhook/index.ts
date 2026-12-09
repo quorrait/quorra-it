@@ -1,6 +1,11 @@
 // Stripe Connect webhook. Deploy with --no-verify-jwt (Stripe calls it, not a signed-in user).
 // Connected accounts endpoint (keep this): checkout.session.completed,
 // checkout.session.async_payment_succeeded, payment_intent.succeeded, account.updated.
+// Memberships on the same endpoint also need: customer.subscription.created,
+// customer.subscription.updated, customer.subscription.deleted, invoice.paid,
+// invoice.payment_failed. Recommended: charge.refunded, charge.dispute.created,
+// radar.early_fraud_warning.created. Those membership charges are the contractor's,
+// with no application fee. They are not Quorra's SaaS billing webhook.
 // account.updated still fires for v1 and v2 accounts on the Connected accounts scope.
 // v2 card-payment capability changes also fire
 // v2.core.account[configuration.merchant].capability_status_updated on a separate
@@ -8,6 +13,7 @@
 // to its signing secret. Checkout and Tap to Pay both land here.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { cardPaymentsActive, retrieveV2CardPayments, V2_CARD_PAYMENTS_EVENT } from "../_shared/connectAccount.ts";
+import { handleConnectMembership } from "../_shared/membership.ts";
 import { admin, env } from "../_shared/util.ts";
 import { sendEmail } from "../_shared/notify.ts";
 import { notifyAccount } from "../_shared/alert.ts";
@@ -157,6 +163,13 @@ Deno.serve(async (req) => {
     }
   } catch (e) {
     console.error("account status", e);
+    return new Response("error", { status: 500 });
+  }
+
+  try {
+    await handleConnectMembership(stripe, db, event);
+  } catch (e) {
+    console.error("membership", e);
     return new Response("error", { status: 500 });
   }
 

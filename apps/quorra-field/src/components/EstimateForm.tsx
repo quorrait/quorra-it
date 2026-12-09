@@ -1,6 +1,6 @@
 import { FlagBanner, useBlockedGuard } from "./FlagBanner";
 import { errMsg } from "../lib/errors";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
 import type { Estimate, TierId } from "../lib/types";
@@ -13,6 +13,8 @@ import { defaultTaxRate } from "../lib/stateTax";
 import DurationField from "./DurationField";
 import { LineItemsEditor, type Row, rowsToItems, toRow } from "./LineItems";
 import { nextEstimateNumber } from "../lib/estimateNumber";
+import { memberSavingsCents } from "../lib/membership";
+import { useMemberPricing, useReprice } from "../lib/useMemberPricing";
 
 export default function EstimateForm({ estimate, customerId, title: defaultTitle, onClose, onSaved }: {
   estimate?: Estimate;
@@ -26,8 +28,10 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [cust, setCust] = useState(estimate?.customer_id ?? customerId ?? customers[0]?.id ?? "");
+  const { member, apply, ruleKey } = useMemberPricing(cust);
   const [title, setTitle] = useState(estimate?.title ?? defaultTitle ?? "");
   const [rows, setRows] = useState<Row[]>(estimate ? estimate.items.map(toRow) : [{ description: "", qty: "1", price: "" }]);
+  useReprice(cust, ruleKey, member, apply, setRows);
   const [taxRate, setTaxRate] = useState(String(estimate?.tax_rate ?? defaultTaxRate(business)));
   const [valid, setValid] = useState(toDateInput(estimate?.valid_until ?? addDays(new Date(), 30).toISOString()));
   const [notes, setNotes] = useState(estimate?.notes ?? "");
@@ -44,6 +48,11 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     good: existing?.[0].name || TIER_LABEL.good, better: existing?.[1].name || TIER_LABEL.better, best: existing?.[2].name || TIER_LABEL.best,
   });
   const [tierNote, setTierNote] = useState<Record<TierId, string>>({ good: existing?.[0].summary ?? "", better: existing?.[1].summary ?? "", best: existing?.[2].summary ?? "" });
+  useEffect(() => {
+    setTierRows((prev) => ({ good: apply(prev.good), better: apply(prev.better), best: apply(prev.best) }));
+    // apply is current for this customer and rule set. Listing it would reprice on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cust, ruleKey, member]);
   const canTiers = !estimate || ((estimate.status === "draft" || estimate.status === "sent") && !estimate.chosen_tier);
   function applySuggestion(base: ReturnType<typeof rowsToItems>) {
     const t = suggestTiers({
@@ -51,7 +60,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
       priceBook: priceItems,
       jobText: `${title} ${notes}`,
     });
-    setTierRows({ good: t[0].items.map(toRow), better: t[1].items.map(toRow), best: t[2].items.map(toRow) });
+    setTierRows({ good: apply(t[0].items.map(toRow)), better: apply(t[1].items.map(toRow)), best: apply(t[2].items.map(toRow)) });
     setTierName({ good: tierLabel(t[0]), better: tierLabel(t[1]), best: tierLabel(t[2]) });
     setTierNote({ good: t[0].summary, better: t[1].summary, best: t[2].summary });
     setActive("better");
@@ -139,7 +148,8 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
             <Field label="Phone"><input className="input" type="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="(916) 555-0100" /></Field>
           </div>
         )}
-        {!estimate && <TemplatePicker kind="estimate" onPick={(t) => { setTitle(t.title || t.name); setRows(t.items.map(toRow)); setNotes(t.notes); }} />}
+        {!estimate && <TemplatePicker kind="estimate" onPick={(t) => { setTitle(t.title || t.name); setRows(apply(t.items.map(toRow))); setNotes(t.notes); }} />}
+        {member && <div className="notice">Member pricing is on for this customer. Price book items use the membership price.</div>}
         <Field label="Title">
           <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Replace 3-ton AC condenser" />
         </Field>
@@ -161,10 +171,10 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
             <Field label="Short description">
               <input className="input" value={tierNote[active]} onChange={(e) => setTierNote({ ...tierNote, [active]: e.target.value })} placeholder={TIER_SUMMARY[active]} />
             </Field>
-            <LineItemsEditor rows={tierRows[active]} setRows={(r) => setTierRows({ ...tierRows, [active]: r })} />
+            <LineItemsEditor rows={tierRows[active]} setRows={(r) => setTierRows({ ...tierRows, [active]: r })} adjust={apply} />
           </>
         ) : (
-          <LineItemsEditor rows={rows} setRows={setRows} />
+          <LineItemsEditor rows={rows} setRows={setRows} adjust={apply} />
         )}
         <DurationField label="How long will the job take? (used for online booking)" value={hours} onChange={setHours} />
         <PriceGuide title={title} items={items} estimateId={estimate?.id} />
@@ -176,6 +186,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
           <textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Scope of work, warranty and payment terms" />
         </Field>
         <div className="totals" style={{ marginTop: 0 }}>
+          {memberSavingsCents(items) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(items))}</span></div>}
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>{tierOn ? `Total (${TIER_LABEL[active]})` : "Total"}</span><span className="num">{money(totals.total)}</span></div>

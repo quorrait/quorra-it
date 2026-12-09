@@ -1,6 +1,6 @@
 import { errMsg } from "../lib/errors";
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useData } from "../lib/app";
 import { Field, Icon, Sheet, Spinner, useConfirm, useToast } from "../components/ui";
 import { isManager } from "../lib/access";
@@ -9,6 +9,7 @@ import { balanceDue, money } from "../lib/money";
 import JobForm from "../components/JobForm";
 import { portalPreviewUrl, portalUrl } from "../lib/publicLinks";
 import { CustomerText } from "../components/CustomerText";
+import { openMembership, statusLabel } from "../lib/membership";
 
 function CustomerForm({ customer, onClose }: { customer?: Customer; onClose(): void }) {
   const { store, refresh } = useData();
@@ -88,7 +89,7 @@ function FlagSheet({ customer, kind, onClose }: { customer: Customer; kind: "cau
 
 export default function Customers() {
   const toast = useToast();
-  const { loading, customers, jobs, invoices, payments, store, refresh, me } = useData();
+  const { loading, customers, jobs, invoices, payments, store, refresh, me, memberships, allows } = useData();
   const ask = useConfirm();
   const flagBadge = (c: Customer) => c.flag === "blocked" ? <span className="badge bad">Do not serve</span> : c.flag === "caution" ? <span className="badge warn">Caution</span> : null;
   const nav = useNavigate();
@@ -120,7 +121,7 @@ export default function Customers() {
           {rows.map((c) => (
             <div key={c.id} className="list-item" onClick={() => setOpen(c)}>
               <div className="grow">
-                <div className="title">{c.name}</div>
+                <div className="title">{c.name} {openMembership(c.id, memberships)?.status === "active" && <span className="badge good">Member</span>}</div>
                 <div className="small muted">{c.address || c.phone}</div>
               </div>
               {flagBadge(c)}
@@ -134,6 +135,16 @@ export default function Customers() {
         <Sheet title={open.name} onClose={() => setOpen(null)}>
           <div className="stack">
             <div className="small muted copy">{open.address}<br />{open.phone} {open.email && `· ${open.email}`}</div>
+            {allows("memberships") && (() => {
+              const m = openMembership(open.id, memberships);
+              return (
+                <div className="stack" style={{ gap: 6 }}>
+                  <div className="bold small">Membership {m?.status === "active" && <span className="badge good">Member</span>}</div>
+                  <div className="small muted">{m ? statusLabel(m.status, m.cancel_at_period_end) : "Not a member"}</div>
+                  <Link className="btn" to={`/memberships?customer=${open.id}`} onClick={() => setOpen(null)}>{m ? "Manage membership" : "Enroll"}</Link>
+                </div>
+              );
+            })()}
             {open.flag && (
               <div className={`notice ${open.flag === "blocked" ? "bad" : "warn"}`}>
                 <b>{open.flag === "blocked" ? "Do not serve" : "Caution"}</b>

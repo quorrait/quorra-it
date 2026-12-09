@@ -76,6 +76,14 @@ export interface LineItem {
   description: string;
   qty: number;
   unit_cents: number;
+  price_item_id?: string;
+  category?: PriceCategory;
+  /** Price before member pricing, in cents. */
+  list_unit_cents?: number;
+  /** "Member price" or "10% member discount" when member pricing changed this line. */
+  member_label?: string;
+  /** The office typed this price. Member rules leave it alone. */
+  price_override?: boolean;
 }
 
 export type TierId = "good" | "better" | "best";
@@ -180,6 +188,51 @@ export interface ServicePlan {
   notes: string;
 }
 
+export type MembershipStatus = "incomplete" | "active" | "past_due" | "canceled";
+export type MembershipInterval = "month" | "year";
+
+/** A plan the contractor sells. Charged on their own Stripe account. */
+export interface MembershipPlan {
+  id: string;
+  name: string;
+  description: string;
+  perks: string;
+  monthly_price_cents: number | null;
+  yearly_price_cents: number | null;
+  active: boolean;
+  include_visits: boolean;
+  visit_title: string;
+  visit_interval_months: number | null;
+  visit_price_cents: number;
+  stripe_product_id?: string | null;
+  stripe_price_month_id?: string | null;
+  stripe_price_year_id?: string | null;
+}
+
+export interface MembershipPriceRule {
+  id: string;
+  plan_id: string;
+  kind: "item" | "category";
+  price_item_id: string | null;
+  category: PriceCategory | null;
+  member_price_cents: number | null;
+  percent_off: number | string | null;
+}
+
+/** One customer's membership. Status is kept in step with Stripe by the Connect webhook. */
+export interface Membership {
+  id: string;
+  customer_id: string;
+  plan_id: string;
+  status: MembershipStatus;
+  interval: MembershipInterval;
+  price_cents: number;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
+  canceled_at?: string | null;
+  service_plan_id: string | null;
+}
+
 export type Role = "Owner" | "Manager" | "Technician" | "Office" | "Sales";
 export interface TeamMember {
   id: string;
@@ -238,6 +291,9 @@ export interface Collections {
   estimates: Estimate;
   leads: Lead;
   service_plans: ServicePlan;
+  membership_plans: MembershipPlan;
+  membership_price_rules: MembershipPriceRule;
+  memberships: Membership;
   team_members: TeamMember;
   time_entries: TimeEntry;
   purchase_orders: PurchaseOrder;

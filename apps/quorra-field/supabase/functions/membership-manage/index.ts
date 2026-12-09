@@ -1,0 +1,46 @@
+// Signed-in staff: email or copy a membership signup link, or cancel a membership.
+// Checkout runs on the contractor's connected account. No application fee. Leave Verify JWT ON.
+import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { cancelCustomerMembership, startMembershipCheckout, type MemberInterval } from "../_shared/membership.ts";
+import { assertFeature } from "../_shared/plan.ts";
+import { portalPayReturn } from "../_shared/safeUrl.ts";
+import { accountOwner, admin, appUrl, assertBilling, env, handler, HttpError, json, requireUser } from "../_shared/util.ts";
+
+handler(async (req) => {
+  if (req.method !== "POST") throw new HttpError(405, "POST only");
+  const user = await requireUser(req);
+  const owner = await accountOwner(user.id);
+  const body = await req.json().catch(() => ({}));
+  const action = body.action === "checkout" || body.action === "cancel" ? body.action : "";
+  if (!action) throw new HttpError(400, "Invalid request");
+  const db = admin();
+  const stripe = new Stripe(env("STRIPE_SECRET_KEY"), { httpClient: Stripe.createFetchHttpClient() });
+
+  if (action === "cancel") {
+    const id = typeof body.membership_id === "string" ? body.membership_id : "";
+    if (!id) throw new HttpError(400, "Missing membership");
+    return json(await cancelCustomerMembership(stripe, db, owner, id));
+  }
+
+  await assertFeature(owner, "memberships");
+  await assertBilling(owner);
+  const customerId = typeof body.customer_id === "string" ? body.customer_id : "";
+  const planId = typeof body.plan_id === "string" ? body.plan_id : "";
+  const interval: MemberInterval | null = body.interval === "year" || body.interval === "month" ? body.interval : null;
+  if (!customerId || !planId || !interval) throw new HttpError(400, "Pick a customer, a plan, and monthly or yearly.");
+  const { data: cust } = await db.from("customers").select("portal_token").eq("id", customerId).eq("owner_id", owner).maybeSingle();
+  if (!cust) throw new HttpError(404, "Customer not found");
+  const token = String(cust.portal_token ?? "");
+  const back = token ? portalPayReturn(null, appUrl(), token) : `${appUrl()}/portal.html`;
+  const { url } = await startMembershipCheckout(stripe, db, {
+    ownerId: owner,
+    customerId,
+    planId,
+    interval,
+    termsAccepted: false,
+    servicePlanId: typeof body.service_plan_id === "string" && body.service_plan_id ? body.service_plan_id : null,
+    returnUrl: back,
+    sendEmail: body.send_email === true,
+  });
+  return json({ url });
+});

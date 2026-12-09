@@ -3,6 +3,12 @@
 verify_jwt = false
 [functions.portal-pay]
 verify_jwt = false
+[functions.membership-checkout]
+verify_jwt = false
+[functions.membership-portal]
+verify_jwt = false
+[functions.membership-manage]
+verify_jwt = true
 [functions.quote-view]
 verify_jwt = false
 [functions.quote-respond]

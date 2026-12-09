@@ -1,5 +1,6 @@
 import type { Business, Customer, LineItem } from "./types";
 import { invoiceTotals, lineTotal, money } from "./money";
+import { documentHasMemberPrice, memberLineText, memberSavingsCents } from "./membership";
 import { fmtDate } from "./dates";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
@@ -47,7 +48,7 @@ export const PLACEHOLDERS: [string, string][] = [
   ["{{title}}", "INVOICE or ESTIMATE"], ["{{number}}", "Document number"], ["{{issued}}", "Issue date"],
   ["{{date_label}}", "Due or Valid until"], ["{{date_value}}", "That date"],
   ["{{business_name}}", "Your business name"], ["{{business_phone}}", "Your phone"], ["{{business_email}}", "Your email"], ["{{business_address}}", "Your address"], ["{{logo}}", "Your logo (an image)"],
-  ["{{customer_name}}", "Customer name"], ["{{customer_address}}", "Customer address"], ["{{customer_phone}}", "Customer phone"], ["{{customer_email}}", "Customer email"],
+  ["{{customer_name}}", "Customer name"], ["{{member_badge}}", "Member badge, when member pricing is on this document"], ["{{member_savings}}", "Member savings already included in the prices"], ["{{customer_address}}", "Customer address"], ["{{customer_phone}}", "Customer phone"], ["{{customer_email}}", "Customer email"],
   ["{{items_table}}", "Whole table of line items"], ["{{items}}", "Just the table rows (<tr>), for your own table"],
   ["{{subtotal}}", "Subtotal"], ["{{tax}}", "Tax"], ["{{total}}", "Total"], ["{{paid}}", "Amount paid"], ["{{balance}}", "Balance due"], ["{{status}}", "Paid or Unpaid"], ["{{notes}}", "Notes"], ["{{accent}}", "Your header color (for CSS)"], ["{{footer}}", "Your footer line"], ["{{biz_style}}", "Put in style=\"\" on your company block (follows the alignment setting)"],
 ];
@@ -56,7 +57,12 @@ export function renderTemplate(tpl: string, d: DocData): string {
   const ds0 = d.business.doc_settings ?? {};
   const t = invoiceTotals({ items: d.items, tax_rate: d.tax_rate });
   const paid = d.paid ?? 0;
-  const rows = d.items.map((li) => `<tr><td>${esc(li.description || "Item")}</td><td style="text-align:right">${esc(li.qty)}</td><td style="text-align:right">${esc(money(li.unit_cents))}</td><td style="text-align:right">${esc(money(lineTotal(li)))}</td></tr>`).join("");
+  const member = documentHasMemberPrice(d.items);
+  const saved = memberSavingsCents(d.items);
+  const rows = d.items.map((li) => {
+    const note = memberLineText(li);
+    return `<tr><td>${esc(li.description || "Item")}${note ? `<div style="color:#137a3c;font-size:12px">${esc(note)}</div>` : ""}</td><td style="text-align:right">${esc(li.qty)}</td><td style="text-align:right">${esc(money(li.unit_cents))}</td><td style="text-align:right">${esc(money(lineTotal(li)))}</td></tr>`;
+  }).join("");
   const table = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr></thead><tbody>${rows}</tbody></table>`;
   const pos = ds0.logo_pos ?? "left", al = ds0.company_align ?? "left", px = { small: 36, medium: 60, large: 90 }[ds0.logo_size ?? "medium"];
   const justify = pos === "center" ? "center" : pos === "right" ? "flex-end" : "flex-start";
@@ -69,7 +75,10 @@ export function renderTemplate(tpl: string, d: DocData): string {
     business_name: ds.show_name === false ? "" : esc(d.business.name), business_phone: ds.show_phone === false ? "" : esc(d.business.phone), business_email: ds.show_email === false ? "" : esc(d.business.email), business_address: ds.show_address === false ? "" : esc(d.business.address ?? ""), logo: ds.show_logo === false ? "" : logo,
     footer: esc(ds.footer ?? ""),
     biz_style: al === "left" ? "" : `flex:1;text-align:${al}`,
-    customer_name: esc(d.customer?.name ?? ""), customer_address: esc(d.customer?.address ?? ""), customer_phone: esc(d.customer?.phone ?? ""), customer_email: esc(d.customer?.email ?? ""),
+    customer_name: `${esc(d.customer?.name ?? "")}${member ? ' <span style="display:inline-block;background:#137a3c;color:#fff;font-size:11px;font-weight:700;letter-spacing:.04em;border-radius:99px;padding:2px 8px;vertical-align:middle">MEMBER</span>' : ""}`,
+    member_badge: member ? "MEMBER" : "",
+    member_savings: saved > 0 ? esc(money(saved)) : "",
+    customer_address: esc(d.customer?.address ?? ""), customer_phone: esc(d.customer?.phone ?? ""), customer_email: esc(d.customer?.email ?? ""),
     items_table: table, items: rows,
     subtotal: esc(money(t.subtotal)), tax: esc(money(t.tax)), total: esc(money(t.total)), paid: esc(money(paid)), balance: esc(money(Math.max(0, t.total - paid))),
     accent: /^#[0-9a-f]{6}$/i.test(d.business.doc_settings?.accent ?? "") ? (d.business.doc_settings!.accent as string) : "#0F2742",

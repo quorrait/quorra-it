@@ -14,10 +14,11 @@ import SendSheet from "../components/SendSheet";
 import { isManager } from "../lib/access";
 import { CardPaySheet, ManualPaySheet, TakePaymentSheet } from "../components/PaySheet";
 import UpgradePrompt from "../components/UpgradePrompt";
+import { activeMember, documentHasMemberPrice, memberLineText, memberSavingsCents } from "../lib/membership";
 
 export default function InvoiceDetail() {
   const { id } = useParams();
-  const { loading, store, business, invoices, payments, customerById, refresh, me, allows } = useData();
+  const { loading, store, business, invoices, payments, customerById, refresh, me, allows, memberships } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -75,7 +76,7 @@ export default function InvoiceDetail() {
         <div>
           <Link to="/invoices" className="small muted bold">← Invoices</Link>
           <h1 className="page-title">Invoice #{inv.number}</h1>
-          <p className="page-sub">{customer?.name} · issued {fmtDate(inv.issued_at)}</p>
+          <p className="page-sub">{customer?.name} {(activeMember(inv.customer_id, memberships) || documentHasMemberPrice(inv.items)) && <span className="badge good">Member</span>} · issued {fmtDate(inv.issued_at)}</p>
         </div>
         <InvoiceBadge status={inv.status} overdue={isOverdue(inv, payments)} partial={paid > 0 && paid < totals.total} />
       </div>
@@ -87,11 +88,13 @@ export default function InvoiceDetail() {
             <div className="grow">
               <div className="bold">{li.description || "Item"}</div>
               <div className="small muted">{li.qty} × {money(li.unit_cents)}</div>
+              {memberLineText(li) && <div className="small" style={{ color: "var(--good)" }}>{memberLineText(li)}</div>}
             </div>
             <div className="bold num">{money(lineTotal(li))}</div>
           </div>
         ))}
         <div className="totals">
+          {memberSavingsCents(inv.items) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(inv.items))}</span></div>}
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax ({inv.tax_rate}%)</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>

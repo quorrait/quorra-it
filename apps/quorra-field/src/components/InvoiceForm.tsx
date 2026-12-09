@@ -1,6 +1,8 @@
 import { FlagBanner, useBlockedGuard } from "./FlagBanner";
 import { errMsg } from "../lib/errors";
 import { useState } from "react";
+import { memberSavingsCents } from "../lib/membership";
+import { useMemberPricing, useReprice } from "../lib/useMemberPricing";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
 import type { Estimate, Invoice, LineItem } from "../lib/types";
@@ -27,6 +29,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [cust, setCust] = useState(invoice?.customer_id ?? customerId ?? estimates.find((e) => e.id === estimateId)?.customer_id ?? job?.customer_id ?? customers[0]?.id ?? "");
+  const { member, apply, ruleKey } = useMemberPricing(cust);
   // A job copies only its own estimate. Otherwise only this customer's estimate. Never someone else's, even a higher number.
   const estsFor = (cid: string) => invoice ? [] : invoiceEstimates(estimates, { customerId: cid, jobId: job?.id, estimateId });
   const estFor = (cid: string) => estsFor(cid)[0];
@@ -43,6 +46,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
   const [rows, setRows] = useState<Row[]>(
     invoice ? invoice.items.map(toRow) : est0 ? fill(est0) : [{ description: job?.title ?? "", qty: "1", price: "" }],
   );
+  useReprice(cust, ruleKey, member, apply, setRows);
   const [taxRate, setTaxRate] = useState(String(invoice?.tax_rate ?? est0?.tax_rate ?? defaultTaxRate(business)));
   const [due, setDue] = useState(toDateInput(invoice?.due_at ?? addDays(new Date(), 14).toISOString()));
   const [issued, setIssued] = useState(toDateInput(invoice?.issued_at ?? new Date().toISOString()));
@@ -113,7 +117,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
             if (!invoice) {
               const e2 = estFor(e.target.value);
               setFromEst(e2);
-              if (e2) { setRows(fill(e2)); setTaxRate(String(e2.tax_rate)); setNotes(`For estimate #${e2.number}: ${e2.title}`); }
+              if (e2) { setRows(apply(fill(e2))); setTaxRate(String(e2.tax_rate)); setNotes(`For estimate #${e2.number}: ${e2.title}`); }
               else { setRows([{ description: job?.title ?? "", qty: "1", price: "" }]); setTaxRate(String(defaultTaxRate(business))); setNotes(""); }
             }
           }}>
@@ -132,7 +136,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
           <Field label="Start from estimate">
             <select className="select" value={fromEst?.id ?? ""} onChange={(e) => {
               const x = estimates.find((q) => q.id === e.target.value); setFromEst(x); setTouched(true);
-              if (x) { setRows(fill(x)); setTaxRate(String(x.tax_rate)); setNotes(`For estimate #${x.number}: ${x.title}`); }
+              if (x) { setRows(apply(fill(x))); setTaxRate(String(x.tax_rate)); setNotes(`For estimate #${x.number}: ${x.title}`); }
               else { setRows([{ description: job?.title ?? "", qty: "1", price: "" }]); setTaxRate(String(defaultTaxRate(business))); setNotes(""); }
             }}>
               <option value="">None (blank invoice)</option>
@@ -140,8 +144,9 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
             </select>
           </Field>
         )}
-        {!invoice && <TemplatePicker kind="estimate" onPick={(t) => { setTouched(true); setFromEst(undefined); setRows(t.items.map(toRow)); }} />}
-        <LineItemsEditor rows={rows} setRows={(r) => { setTouched(true); setRows(r); }} />
+        {member && <div className="notice">Member pricing is on for this customer. Price book items use the membership price.</div>}
+        {!invoice && <TemplatePicker kind="estimate" onPick={(t) => { setTouched(true); setFromEst(undefined); setRows(apply(t.items.map(toRow))); }} />}
+        <LineItemsEditor rows={rows} setRows={(r) => { setTouched(true); setRows(r); }} adjust={apply} />
         {!fromEst && !invoice && <PriceGuide title={job?.title ?? ""} items={rowsToItems(rows)} />}
 
         <div className="grid2 stack-sm">
@@ -162,6 +167,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
         </Field>
 
         <div className="totals" style={{ marginTop: 0 }}>
+          {memberSavingsCents(items) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(items))}</span></div>}
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
