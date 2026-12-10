@@ -39,6 +39,7 @@ ${PRINT}
 </div>
 <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>{{items}}</tbody></table>
 <div class="totals">
+  {{member_savings_row}}
   <div><span>Subtotal</span><span>{{subtotal}}</span></div>
   <div><span>Tax</span><span>{{tax}}</span></div>
   <div><span>Paid</span><span>{{paid}}</span></div>
@@ -85,6 +86,7 @@ ${PRINT}
   </div>
   <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>{{items}}</tbody></table>
   <div class="totals">
+    {{member_savings_row}}
     <div><span>Subtotal</span><span>{{subtotal}}</span></div>
     <div><span>Tax</span><span>{{tax}}</span></div>
     <div><span>Paid</span><span>{{paid}}</span></div>
@@ -134,6 +136,7 @@ ${PRINT}
   </div>
   <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>{{items}}</tbody></table>
   <div class="totals">
+    {{member_savings_row}}
     <div><span>Subtotal</span><span>{{subtotal}}</span></div>
     <div><span>Tax</span><span>{{tax}}</span></div>
     <div><span>Paid</span><span>{{paid}}</span></div>
@@ -184,6 +187,7 @@ ${PRINT}
 <div class="lower">
   <div class="n"><div class="k">Notes and terms</div>{{notes}}</div>
   <div class="totals">
+    {{member_savings_row}}
     <div><span>Subtotal</span><span>{{subtotal}}</span></div>
     <div><span>Tax</span><span>{{tax}}</span></div>
     <div><span>Paid</span><span>{{paid}}</span></div>
@@ -262,6 +266,7 @@ td{padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top;colo
   <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>{{items}}</tbody></table>
 </div>
 <div class="tot">
+  {{member_savings_row}}
   <div class="l"><span>Subtotal</span><span>{{subtotal}}</span></div>
   <div class="l"><span>Tax</span><span>{{tax}}</span></div>
   <div class="l"><span>Paid</span><span>{{paid}}</span></div>

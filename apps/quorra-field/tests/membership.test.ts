@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { cancelWhenLabel, memberSavingsCents, membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, percentOffCents, priceRow, renewalTerms, statusLabel, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
+import { emailHtml } from "../src/lib/emailHtml.ts";
+import { memberSavingsRowHtml, withMemberSavingsLine } from "../src/lib/customHtml.ts";
+import { invoiceTotals, taxCents } from "../src/lib/money.ts";
+import { cancelWhenLabel, memberSavingsAmount, memberSavingsCents, memberWasCents, membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, percentOffCents, priceRow, renewalTerms, statusLabel, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
 
 function wordsHit(query: string, parts: (string | undefined)[]): boolean {
   const hay = parts.filter((p) => p).join(" ").toLowerCase();
@@ -49,6 +53,49 @@ test("member savings is the difference already included in the line", () => {
     { qty: 2, unit_cents: 1000, list_unit_cents: 1000, member_label: "Member price" },
   ]);
   assert.equal(saved, 9000);
+});
+
+test("member savings displays as a negative amount and is not taken off the total again", () => {
+  const items = [
+    { qty: 1, unit_cents: 3900, list_unit_cents: 12900, member_label: "Member price" },
+    { qty: 1, unit_cents: 15750, list_unit_cents: 17500, member_label: "10% member discount" },
+  ];
+  assert.equal(memberSavingsCents(items), 10750);
+  assert.equal(memberSavingsAmount(11000), "\u2212$110.00");
+  assert.equal(memberSavingsAmount(10750), "\u2212$107.50");
+  assert.equal(memberWasCents(items[0]), 12900);
+  assert.equal(memberWasCents({ unit_cents: 1000, list_unit_cents: 1000, member_label: "Member price" }), null);
+  const totals = invoiceTotals({ items, tax_rate: 8.25 });
+  assert.equal(totals.subtotal, 19650);
+  assert.equal(totals.tax, taxCents(19650, 8.25));
+  assert.equal(totals.total, totals.subtotal + totals.tax);
+  const shown = /^\u2212\$\d{1,3}(?:,\d{3})*\.\d{2}$/;
+  assert.match(memberSavingsAmount(11000), shown);
+  assert.match(memberSavingsAmount(110000), shown);
+  const row = memberSavingsRowHtml(11000);
+  assert.match(row, /Member savings/);
+  assert.match(row, /\u2212\$110\.00/);
+  assert.match(row, /#137a3c/);
+  assert.equal(memberSavingsRowHtml(0), "");
+  const oldTpl = `<div class="totals"><div><span>Subtotal</span><span>{{subtotal}}</span></div></div>`;
+  const injected = withMemberSavingsLine(oldTpl, 11000);
+  assert.ok(injected.indexOf("Member savings") < injected.indexOf("Subtotal"));
+  assert.equal(withMemberSavingsLine("{{member_savings_row}}<div><span>Subtotal</span></div>", 11000).includes("\u2212$110.00"), false);
+  const html = emailHtml({ heading: "Quote", rows: [{ label: "Member savings", value: memberSavingsAmount(11000), good: true }, { label: "Total", value: "$890.00" }] });
+  assert.match(html, /color:#137a3c[^>]*>Member savings/);
+  assert.match(html, /\u2212\$110\.00/);
+  assert.match(html, />\$890\.00</);
+});
+
+test("the quote page and customer portal show member savings as a green negative line", () => {
+  for (const file of ["../public/quote.js", "../public/portal.js"]) {
+    const src = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(src, /Member savings/);
+    assert.match(src, /\\u2212/);
+    assert.match(src, /#137a3c/);
+    assert.match(src, /<s>/);
+    assert.doesNotMatch(src, /Member savings \(included\)/);
+  }
 });
 
 test("a membership set to cancel shows the end date instead of Active", () => {

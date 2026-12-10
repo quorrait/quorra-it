@@ -4,7 +4,7 @@ import { Sheet } from "./ui";
 import { useData } from "../lib/app";
 import type { LineItem, PriceCategory } from "../lib/types";
 import { lineTotal, money } from "../lib/money";
-import { memberLineText } from "../lib/membership";
+import { MemberPriceNote } from "./MemberSavings";
 
 export interface Row {
   description: string;
@@ -132,7 +132,7 @@ export function LineItemsEditor({ rows, setRows, useCost, priceLabel = "Price", 
           <input className="input" inputMode="decimal" value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} aria-label="Quantity" />
           <input className="input" inputMode="decimal" placeholder="0.00" value={r.price} onChange={(e) => set(i, { price: e.target.value, member_label: undefined, price_override: true, list_cents: strToCents(e.target.value) })} aria-label="Unit price" />
           <button className="x" onClick={() => setRows(rows.length > 1 ? rows.filter((_, k) => k !== i) : [blank])} aria-label="Remove line">×</button>
-          {r.member_label && <div className="li-member small" style={{ color: "var(--good)" }}>{memberLineText({ unit_cents: strToCents(r.price), member_label: r.member_label, list_unit_cents: r.list_cents })}</div>}
+          {r.member_label && <div className="li-member small" style={{ color: "var(--good)" }}><MemberPriceNote li={{ unit_cents: strToCents(r.price), member_label: r.member_label, list_unit_cents: r.list_cents }} /></div>}
         </div>
       ))}
       <div className="row wrap">

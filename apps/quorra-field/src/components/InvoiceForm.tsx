@@ -1,7 +1,7 @@
 import { FlagBanner, useBlockedGuard } from "./FlagBanner";
 import { errMsg } from "../lib/errors";
 import { useState } from "react";
-import { memberSavingsCents } from "../lib/membership";
+import { MemberSavingsLine } from "./MemberSavings";
 import { useMemberPricing, useReprice } from "../lib/useMemberPricing";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
@@ -167,7 +167,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
         </Field>
 
         <div className="totals" style={{ marginTop: 0 }}>
-          {memberSavingsCents(items) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(items))}</span></div>}
+          <MemberSavingsLine items={items} />
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>

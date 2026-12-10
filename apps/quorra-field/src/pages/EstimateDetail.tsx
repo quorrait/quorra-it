@@ -16,7 +16,8 @@ import SendSheet from "../components/SendSheet";
 import PrintHeader from "../components/PrintHeader";
 import type { EstimateStatus, TierId } from "../lib/types";
 import { customerQuote, needsChoice, tierLabel, tierTotal, validTiers, withChoice } from "../lib/tiers";
-import { activeMember, documentHasMemberPrice, memberLineText, memberSavingsCents } from "../lib/membership";
+import { MemberPriceNote, MemberSavingsLine } from "../components/MemberSavings";
+import { activeMember, documentHasMemberPrice, memberSavingsAmount, memberSavingsCents } from "../lib/membership";
 
 export default function EstimateDetail() {
   const { id } = useParams();
@@ -96,7 +97,9 @@ export default function EstimateDetail() {
   const link = quoteUrl(est.public_token);
   const first = customer?.name.split(" ")[0] ?? "there";
   const subject = `Estimate #${est.number} from ${business.name}`;
-  const body = `Hi ${first},\n\nYour estimate for ${est.title} is attached: ${money(totals.total)}, valid until ${fmtDate(est.valid_until)}.${link ? `\n\nView and accept it online: ${link}` : "\n\nReply to approve and we will schedule your service."}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
+  const saved = memberSavingsCents(quotedItems);
+  const savingsLine = saved > 0 ? `\nMember savings: ${memberSavingsAmount(saved)}` : "";
+  const body = `Hi ${first},\n\nYour estimate for ${est.title} is attached: ${money(totals.total)}, valid until ${fmtDate(est.valid_until)}.${savingsLine}${link ? `\n\nView and accept it online: ${link}` : "\n\nReply to approve and we will schedule your service."}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
   const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: quotedItems, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: est.notes });
 
   return (
@@ -121,8 +124,9 @@ export default function EstimateDetail() {
                 <div className="row between"><b>{tierLabel(t)}</b><b className="num">{money(tierTotal(t, est.tax_rate))}</b></div>
                 {t.summary && <div className="small muted">{t.summary}</div>}
                 {t.items.map((li, i) => (
-                  <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span>{memberLineText(li) && <span style={{ color: "var(--good)" }}> · {memberLineText(li)}</span>}</span><span className="num">{money(lineTotal(li))}</span></div>
+                  <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span>{li.member_label && <span style={{ color: "var(--good)" }}> · <MemberPriceNote li={li} /></span>}</span><span className="num">{money(lineTotal(li))}</span></div>
                 ))}
+                <MemberSavingsLine items={t.items} />
               </div>
             ))}
             <div className="small muted">Prices include {est.tax_rate}% tax. The other options are not on the quote, the PDF, or the text.</div>
@@ -133,13 +137,13 @@ export default function EstimateDetail() {
             <div className="grow">
               <div className="bold">{li.description || "Item"}</div>
               <div className="small muted">{li.qty} × {money(li.unit_cents)}</div>
-              {memberLineText(li) && <div className="small" style={{ color: "var(--good)" }}>{memberLineText(li)}</div>}
+              {li.member_label && <div className="small" style={{ color: "var(--good)" }}><MemberPriceNote li={li} /></div>}
             </div>
             <div className="bold num">{money(lineTotal(li))}</div>
           </div>
         ))}
         {!(waiting && tiers && est.status === "draft") && <div className="totals">
-          {memberSavingsCents(quotedItems) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(quotedItems))}</span></div>}
+          <MemberSavingsLine items={quotedItems} />
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax ({est.tax_rate}%)</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
@@ -198,7 +202,7 @@ export default function EstimateDetail() {
 
       {invOpen && est && <InvoiceForm estimateId={est.id} customerId={est.customer_id} jobId={est.job_id ?? undefined} onClose={() => setInvOpen(false)} onSaved={(i) => nav(`/invoices/${i.id}`)} />}
       {sendOpen && (
-        <SendSheet kind="quote" title="Send quote" filename={`Estimate-${est.number}.pdf`} makePdf={makePdf} portalLink={link || portalPreviewUrl()} docTitle={est.title} amount={money(totals.total)} validUntil={fmtDate(est.valid_until)} to={customer?.email} phone={customer?.phone} subject={subject} body={body}
+        <SendSheet kind="quote" title="Send quote" filename={`Estimate-${est.number}.pdf`} makePdf={makePdf} portalLink={link || portalPreviewUrl()} docTitle={est.title} amount={money(totals.total)} memberSavings={saved > 0 ? memberSavingsAmount(saved) : undefined} validUntil={fmtDate(est.valid_until)} to={customer?.email} phone={customer?.phone} subject={subject} body={body}
           onConfirm={est.status === "draft" ? () => markSent(offer) : undefined} onClose={() => { setSendOpen(false); setOffer(null); }} />
       )}
       {editing && <EstimateForm estimate={est} onClose={() => setEditing(false)} />}

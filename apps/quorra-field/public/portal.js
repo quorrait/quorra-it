@@ -38,8 +38,16 @@
 
   function itemNote(li) {
     if (!li || !li.member_label) return "";
-    var was = li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was " + money(li.list_unit_cents) : "";
-    return '<div class="muted" style="color:#137a3c">' + esc(li.member_label) + esc(was) + "</div>";
+    var was = li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was <s>" + esc(money(li.list_unit_cents)) + "</s>" : "";
+    return '<div class="muted" style="color:#137a3c">' + esc(li.member_label) + was + "</div>";
+  }
+  function savingsLine(items) {
+    var saved = 0;
+    (items || []).forEach(function (li) {
+      if (li && li.member_label && li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) saved += lineCents(li.qty, li.list_unit_cents - li.unit_cents);
+    });
+    if (saved <= 0) return "";
+    return '<div style="color:#137a3c;font-weight:700"><span>Member savings</span><span>\u2212' + esc(money(saved)) + "</span></div>";
   }
   function renewalText(name, cents, interval) {
     var every = interval === "year" ? "year" : "month";
@@ -128,7 +136,7 @@
         '<div class="right"><b>' + esc(money(open ? i.balance_cents : i.total_cents)) + "</b>" +
         (open && i.paid_cents > 0 ? '<div class="muted">of ' + esc(money(i.total_cents)) + "</div>" : "") +
         (open && d.can_pay ? '<div><button data-pay="' + esc(i.id) + '" style="margin-top:8px">Pay now</button></div>' : "") + "</div></div>" +
-        (i.items && i.items.length ? '<div class="items">' + i.items.map(function (li) { return "<div><span>" + esc(li.description || "Item") + itemNote(li) + ' <span class="muted">' + (li.qty !== 1 ? esc(li.qty) + " x " + esc(money(li.unit_cents)) : "") + "</span></span><span>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</span></div>"; }).join("") + "</div>" : "");
+        (i.items && i.items.length ? '<div class="items">' + i.items.map(function (li) { return "<div><span>" + esc(li.description || "Item") + itemNote(li) + ' <span class="muted">' + (li.qty !== 1 ? esc(li.qty) + " x " + esc(money(li.unit_cents)) : "") + "</span></span><span>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</span></div>"; }).join("") + savingsLine(i.items) + "</div>" : "");
     });
     if (openInv.length && !d.can_pay) h += '<div class="msg info">To pay these, please contact ' + esc(b.name || "the business") + ".</div>";
     if (d.invoices.length) h += "</div>";

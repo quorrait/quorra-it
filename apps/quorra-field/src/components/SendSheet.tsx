@@ -12,9 +12,9 @@ import { quoTextingOn } from "../lib/integrationCard";
 type Mode = "portal" | "plain" | "pdf";
 
 /** Send a quote or invoice. Step 1: pick Customer Portal, Plain Text or PDF. Step 2: copy, text or email it. Any send marks it as sent and closes. */
-export default function SendSheet({ kind = "quote", title, filename, makePdf, to: toAddr, phone, subject, body, portalLink, docTitle, amount, validUntil, onConfirm, onClose }: {
+export default function SendSheet({ kind = "quote", title, filename, makePdf, to: toAddr, phone, subject, body, portalLink, docTitle, amount, memberSavings, validUntil, onConfirm, onClose }: {
   kind?: "quote" | "invoice"; title: string; filename: string; makePdf(): jsPDF | Promise<jsPDF>; to?: string; phone?: string; subject: string; body: string; portalLink?: string;
-  docTitle: string; amount?: string; validUntil?: string; confirmLabel?: string; onConfirm?(): Promise<void>; onClose(): void;
+  docTitle: string; amount?: string; memberSavings?: string; validUntil?: string; confirmLabel?: string; onConfirm?(): Promise<void>; onClose(): void;
 }) {
   const toast = useToast();
   const { business, allows } = useData();
@@ -53,7 +53,7 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
     try {
       const withPdf = mode === "pdf";
       const pdf_base64 = withPdf ? (await makePdf()).output("datauristring").split(",")[1] : undefined;
-      const { data, error } = await supabase.functions.invoke("send-document", { body: { kind, to: toAddr, phone, link: withPdf ? undefined : portalLink, subject, doc_title: docTitle, amount, valid_until: validUntil, channels: { email: true, text: false }, pdf_base64, filename } });
+      const { data, error } = await supabase.functions.invoke("send-document", { body: { kind, to: toAddr, phone, link: withPdf ? undefined : portalLink, subject, doc_title: docTitle, amount, member_savings: memberSavings, valid_until: validUntil, channels: { email: true, text: false }, pdf_base64, filename } });
       if (error) { let m = error.message; try { const ctx = (error as { context?: Response }).context; if (ctx) m = (await ctx.json()).error ?? m; } catch { /* ignore */ } throw new Error(m); }
       const em = data?.email as { sent: boolean; reason?: string } | undefined;
       if (!em?.sent) throw new Error(em?.reason ?? "Email did not send");
@@ -71,7 +71,7 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
       const data = await invokeEdge<{ text?: { sent?: boolean; reason?: string } }>("send-document", {
         kind, to: toAddr, phone,
         link: mode === "pdf" ? pdfLink ?? undefined : mode === "portal" ? portalLink : undefined,
-        subject, doc_title: docTitle, amount, valid_until: validUntil,
+        subject, doc_title: docTitle, amount, member_savings: memberSavings, valid_until: validUntil,
         channels: { email: false, text: true },
         text_body: mode === "pdf" ? quoPdfMessage : message,
         filename,

@@ -14,7 +14,8 @@ import SendSheet from "../components/SendSheet";
 import { isManager } from "../lib/access";
 import { CardPaySheet, ManualPaySheet, TakePaymentSheet } from "../components/PaySheet";
 import UpgradePrompt from "../components/UpgradePrompt";
-import { activeMember, documentHasMemberPrice, memberLineText, memberSavingsCents } from "../lib/membership";
+import { MemberPriceNote, MemberSavingsLine } from "../components/MemberSavings";
+import { activeMember, documentHasMemberPrice, memberSavingsAmount, memberSavingsCents } from "../lib/membership";
 
 export default function InvoiceDetail() {
   const { id } = useParams();
@@ -67,7 +68,9 @@ export default function InvoiceDetail() {
 
   const first = customer?.name.split(" ")[0] ?? "there";
   const subject = `Invoice #${inv.number} from ${business.name}`;
-  const body = `Hi ${first},\n\nYour invoice #${inv.number} is attached. Balance due: ${money(balance)}, due ${fmtDate(inv.due_at)}.\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
+  const saved = memberSavingsCents(inv.items);
+  const savingsLine = saved > 0 ? `\nMember savings: ${memberSavingsAmount(saved)}` : "";
+  const body = `Hi ${first},\n\nYour invoice #${inv.number} is attached. Balance due: ${money(balance)}, due ${fmtDate(inv.due_at)}.${savingsLine}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
   const makePdf = () => buildDocPdf({ kind: "Invoice", number: inv.number, business, customer, items: inv.items, tax_rate: inv.tax_rate, issued: inv.issued_at, dateLabel: "Due", dateValue: inv.due_at, paid, notes: inv.notes });
 
   return (
@@ -88,13 +91,13 @@ export default function InvoiceDetail() {
             <div className="grow">
               <div className="bold">{li.description || "Item"}</div>
               <div className="small muted">{li.qty} × {money(li.unit_cents)}</div>
-              {memberLineText(li) && <div className="small" style={{ color: "var(--good)" }}>{memberLineText(li)}</div>}
+              {li.member_label && <div className="small" style={{ color: "var(--good)" }}><MemberPriceNote li={li} /></div>}
             </div>
             <div className="bold num">{money(lineTotal(li))}</div>
           </div>
         ))}
         <div className="totals">
-          {memberSavingsCents(inv.items) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(inv.items))}</span></div>}
+          <MemberSavingsLine items={inv.items} />
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax ({inv.tax_rate}%)</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
@@ -187,6 +190,7 @@ export default function InvoiceDetail() {
           kind="invoice"
           docTitle={`Invoice #${inv.number}`}
           amount={money(balance)}
+          memberSavings={saved > 0 ? memberSavingsAmount(saved) : undefined}
           validUntil={fmtDate(inv.due_at)}
           title="Send invoice"
           filename={`Invoice-${inv.number}.pdf`}
