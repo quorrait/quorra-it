@@ -8,9 +8,10 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
  * v1 was the address alone and aimed the camera down the road.
  * v2 stored the street-level photo when geocoding did not place the house.
  * v3 still stored that street-level photo when geocoding returned only a geometric center.
- * v4 keys are `v4|` plus the address, so those photos are left unused.
+ * v4 drew a pin on that geometric center.
+ * v5 keys are `v5|` plus the address, so those photos are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v4";
+export const HOUSE_VIEW_CACHE_VERSION = "v5";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -31,15 +32,22 @@ export const STREET_VIEW_PITCH = 5;
 export const ROOFTOP_SATELLITE_ZOOM = 20;
 export const INTERPOLATED_SATELLITE_ZOOM = 19;
 
-/** Written beside the jpeg when Street View had no photo and the satellite image was stored. */
+/** Written beside the jpeg when a precise point had no panorama and the satellite image, with a pin, was stored. */
 export const MARKER_SATELLITE = "no street view, used satellite";
+/** Written beside the jpeg when the point was only a center or an approximation, so the satellite image has no pin. */
+export const MARKER_APPROXIMATE = "approximate location, used satellite";
 /** Written alone when Google had no picture to store. */
 export const MARKER_NONE = "none";
+
+/** Sent on the image response so the app can caption an imprecise satellite photo. */
+export const HOUSE_VIEW_PRECISION_HEADER = "X-House-View-Precision";
 
 const MAX_ADDRESS = 200;
 const TRANSIENT_METADATA = new Set(["OVER_QUERY_LIMIT", "REQUEST_DENIED", "UNKNOWN_ERROR"]);
 
-export type HouseViewMarker = "satellite" | "none";
+export type HouseViewMarker = "satellite" | "approximate" | "none";
+
+export type HouseViewPrecision = "exact" | "approximate";
 
 export type GoogleOutcome =
   | { action: "image"; marker: "satellite" | null }
@@ -69,8 +77,14 @@ export function markerPath(hash: string): string {
 export function readMarker(text: string): HouseViewMarker | null {
   const value = text.trim();
   if (value === MARKER_SATELLITE) return "satellite";
+  if (value === MARKER_APPROXIMATE) return "approximate";
   if (value === MARKER_NONE) return "none";
   return null;
+}
+
+/** Street photos and pinned satellite images are exact. Only the approximate marker is not. */
+export function precisionFromMarker(marker: HouseViewMarker | null): HouseViewPrecision {
+  return marker === "approximate" ? "approximate" : "exact";
 }
 
 export function missAllowed(recentMisses: number): boolean {
@@ -120,6 +134,7 @@ export type StreetViewMeta = {
 export type AimedPicture = {
   url: string;
   metadataStatus: string;
+  precision: HouseViewPrecision;
 };
 
 const PREFERRED_LOCATION_TYPES: readonly HouseLocationType[] = ["ROOFTOP", "RANGE_INTERPOLATED"];
@@ -270,6 +285,8 @@ export function formattedAddressMatchesStreetNumber(input: string, formatted: st
 
 export const PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText";
 export const PLACES_FIELD_MASK = "places.location,places.formattedAddress,places.types";
+/** The first hit is often the street. A later hit can be the house. */
+export const PLACES_MAX_RESULTS = 5;
 
 export type PlacesSearchRequest = {
   url: string;
@@ -278,10 +295,10 @@ export type PlacesSearchRequest = {
     "X-Goog-Api-Key": string;
     "X-Goog-FieldMask": string;
   };
-  body: { textQuery: string; maxResultCount: 1 };
+  body: { textQuery: string; maxResultCount: number };
 };
 
-/** Text Search. The key is a header, never part of the URL. */
+/** Text Search, up to five hits. The key is a header, never part of the URL. */
 export function placesSearchRequest(address: string, key: string): PlacesSearchRequest {
   return {
     url: PLACES_SEARCH_URL,
@@ -290,7 +307,7 @@ export function placesSearchRequest(address: string, key: string): PlacesSearchR
       "X-Goog-Api-Key": key,
       "X-Goog-FieldMask": PLACES_FIELD_MASK,
     },
-    body: { textQuery: address, maxResultCount: 1 },
+    body: { textQuery: address, maxResultCount: PLACES_MAX_RESULTS },
   };
 }
 
@@ -328,13 +345,7 @@ export type PlacesDecision = {
   detail: string;
 };
 
-/**
- * The first Text Search result, and only when it is a street address, premise, or subpremise
- * whose formatted address has the same street number as the query.
- */
-export function placesDecision(address: string, payload: unknown): PlacesDecision {
-  const places = payload && typeof payload === "object" ? (payload as { places?: unknown }).places : undefined;
-  const place = Array.isArray(places) ? places[0] : undefined;
+function onePlaceDecision(address: string, place: unknown): PlacesDecision {
   if (!place || typeof place !== "object") return { point: null, detail: "no result" };
   const types = placeTypes(place);
   const typeLabel = types.length ? types.join(",") : "missing";
@@ -348,6 +359,24 @@ export function placesDecision(address: string, payload: unknown): PlacesDecisio
   const loc = placesLatLng(place);
   if (!loc) return { point: null, detail: `rejected types=${typeLabel} number=ok location=missing` };
   return { point: { lat: loc.lat, lng: loc.lng, locationType: "PLACE" }, detail: "" };
+}
+
+/**
+ * The first Text Search hit that is a street address, premise, or subpremise
+ * whose formatted address has the same street number as the query.
+ * A route or a different number earlier in the list is skipped.
+ * When none qualify, detail is the first real rejection, for the fallback log.
+ */
+export function placesDecision(address: string, payload: unknown): PlacesDecision {
+  const places = payload && typeof payload === "object" ? (payload as { places?: unknown }).places : undefined;
+  if (!Array.isArray(places) || places.length === 0) return { point: null, detail: "no result" };
+  let detail = "";
+  for (const place of places) {
+    const decision = onePlaceDecision(address, place);
+    if (decision.point) return decision;
+    if (!detail || detail === "no result") detail = decision.detail;
+  }
+  return { point: null, detail: detail || "no result" };
 }
 
 export function placesPointFallback(address: string, body: unknown, key?: string): string {
@@ -466,43 +495,49 @@ export function satelliteZoom(locationType: HouseLocationType): number {
   return INTERPOLATED_SATELLITE_ZOOM;
 }
 
-/** Satellite centered on the house, with a marker. scale=2 is supported on the Maps Static API. */
-export function rooftopSatelliteUrl(lat: number, lng: number, zoom: number, key: string): string {
+/** A rooftop, an interpolated point, or an accepted Places hit. A center or an approximation is not. */
+export function satelliteMarksPoint(locationType: HouseLocationType): boolean {
+  return locationType === "ROOFTOP" || locationType === "RANGE_INTERPOLATED" || locationType === "PLACE";
+}
+
+/** Satellite centered on the house. The pin is omitted when the point is only a center or an approximation. */
+export function rooftopSatelliteUrl(lat: number, lng: number, zoom: number, key: string, mark = true): string {
   const loc = formatLatLng(lat, lng);
-  const marker = encodeURIComponent(`color:red|${loc}`);
-  return `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(loc)}&zoom=${zoom}&size=${HOUSE_VIEW_IMAGE_SIZE}&scale=2&maptype=satellite&markers=${marker}&key=${key}`;
+  const marker = mark ? `&markers=${encodeURIComponent(`color:red|${loc}`)}` : "";
+  return `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(loc)}&zoom=${zoom}&size=${HOUSE_VIEW_IMAGE_SIZE}&scale=2&maptype=satellite${marker}&key=${key}`;
+}
+
+function satelliteImage(point: HousePoint, metadataStatus: string, key: string): AimedPicture {
+  const mark = satelliteMarksPoint(point.locationType);
+  return {
+    url: rooftopSatelliteUrl(point.lat, point.lng, satelliteZoom(point.locationType), key, mark),
+    metadataStatus,
+    precision: mark ? "exact" : "approximate",
+  };
 }
 
 /**
  * Aimed street photo when an outdoor panorama is close enough.
- * Satellite on the house when Google says there is none.
+ * Satellite with a pin when this precise point has no panorama.
  * Null when the metadata call failed and should be retried rather than cached.
  */
 export function aimedView(point: HousePoint, meta: StreetViewMeta, key: string): AimedPicture | null {
   if (meta.pano) {
     const heading = bearingDegrees(meta.pano.lat, meta.pano.lng, point.lat, point.lng);
-    return { url: aimedStreetViewUrl(meta.pano.id, heading, key), metadataStatus: "OK" };
+    return { url: aimedStreetViewUrl(meta.pano.id, heading, key), metadataStatus: "OK", precision: "exact" };
   }
   if (!meta.noPano) return null;
   const metadataStatus = meta.status && meta.status !== "OK" ? meta.status : "ZERO_RESULTS";
-  return {
-    url: rooftopSatelliteUrl(point.lat, point.lng, satelliteZoom(point.locationType), key),
-    metadataStatus,
-  };
+  return satelliteImage(point, metadataStatus, key);
 }
 
 /**
- * Aimed street photo for a precise point. Satellite with a marker for a coarse point.
- * A coarse point never uses the address-based street photo, even when a panorama is nearby.
+ * Aimed street photo for a precise point.
+ * An imprecise point is a zoom-19 satellite image with no pin, even when a panorama is nearby.
  */
 export function housePicture(choice: HouseChoice, meta: StreetViewMeta | null, key: string): AimedPicture | null {
   if (choice.source === "none") return null;
-  if (!choice.aim) {
-    return {
-      url: rooftopSatelliteUrl(choice.point.lat, choice.point.lng, satelliteZoom(choice.point.locationType), key),
-      metadataStatus: "ZERO_RESULTS",
-    };
-  }
+  if (!choice.aim) return satelliteImage(choice.point, "ZERO_RESULTS", key);
   if (!meta) return null;
   return aimedView(choice.point, meta, key);
 }
