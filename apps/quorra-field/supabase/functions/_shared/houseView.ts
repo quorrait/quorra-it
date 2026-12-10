@@ -10,15 +10,24 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
  * v3 still stored that street-level photo when geocoding returned only a geometric center.
  * v4 drew a pin on that geometric center.
  * v5 left the pin off an imprecise satellite photo.
- * v6 keys are `v6|` plus the address, so those photos are left unused.
+ * v6 aimed a coarse point at the nearest houses, or stored a satellite image.
+ * v7 accepted only a rooftop or a Places hit within 30m, and stored no map.
+ * v8 aimed a scored ring of panoramas and a raw-coordinate building centroid.
+ * v9 keys are `v9|` plus the address sent to Google, so those photos are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v6";
+export const HOUSE_VIEW_CACHE_VERSION = "v9";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
 
-/** An outdoor panorama farther than this from the rooftop is not a photo of that house. */
+/** Older outdoor search. A photo is no longer accepted at this distance. */
 export const STREET_VIEW_RADIUS_M = 50;
+
+/**
+ * The outdoor panorama has to be this close to a rooftop or a Places premise / street address.
+ * Farther than this, the camera is on a road, a wall, or the next lot.
+ */
+export const GOOD_STREET_RADIUS_M = 30;
 
 /** Second outdoor search when 50m finds nothing near an imprecise point. */
 export const APPROX_STREET_RADIUS_M = 100;
@@ -57,16 +66,21 @@ export const MARKER_SATELLITE = "no street view, used satellite";
 export const MARKER_APPROXIMATE = "approximate location, used satellite";
 /** Written alone when Google had no picture to store. */
 export const MARKER_NONE = "none";
+/** Written beside the jpeg when the picture is a hybrid map, not a street photo. */
+export const MARKER_MAP = "map";
 
-/** Sent on the image response so the app can caption an imprecise photo. */
+/** Sent on the image response so the app can caption an imprecise photo. `none` means no photo was returned. */
 export const HOUSE_VIEW_PRECISION_HEADER = "X-House-View-Precision";
+
+/** `lat,lng` of a precise house point, when Google placed one. The app opens interactive Street View there. */
+export const HOUSE_VIEW_VIEWPOINT_HEADER = "X-House-View-Viewpoint";
 
 const MAX_ADDRESS = 200;
 const TRANSIENT_METADATA = new Set(["OVER_QUERY_LIMIT", "REQUEST_DENIED", "UNKNOWN_ERROR"]);
 
-export type HouseViewMarker = "satellite" | "approximate" | "none";
+export type HouseViewMarker = "satellite" | "approximate" | "none" | "map";
 
-export type HouseViewPrecision = "exact" | "approximate";
+export type HouseViewPrecision = "exact" | "approximate" | "none" | "map";
 
 export type GoogleOutcome =
   | { action: "image"; marker: "satellite" | null }
@@ -76,6 +90,80 @@ export type GoogleOutcome =
 /** Trim, lowercase, and collapse whitespace so spacing doesn't split the cache. */
 export function normalizeAddress(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, " ").slice(0, MAX_ADDRESS);
+}
+
+const US_STATE_CODES = new Set(
+  "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" "),
+);
+
+export function isUsState(value: string | null | undefined): boolean {
+  const code = (value ?? "").trim().toUpperCase();
+  return US_STATE_CODES.has(code);
+}
+
+/**
+ * True when the line already has a city, a state, or a ZIP.
+ * "3136 declaration ave" does not. "3136 declaration ave, lincoln" does.
+ */
+export function addressHasLocality(address: string): boolean {
+  const text = address.replace(/\s+/g, " ").trim();
+  if (/\b\d{5}(?:-\d{4})?\s*$/.test(text)) return true;
+  if (/,\s*\d{5}(?:-\d{4})?\b/.test(text)) return true;
+  const stateZip = text.match(/\b([a-z]{2})\s+\d{5}(?:-\d{4})?\s*$/i);
+  if (stateZip && isUsState(stateZip[1])) return true;
+  const endState = text.match(/,\s*([a-z]{2})\s*$/i);
+  if (endState && isUsState(endState[1])) return true;
+  const parts = text.split(",").map((part) => part.trim()).filter(Boolean);
+  const tail = parts[parts.length - 1] ?? "";
+  return parts.length >= 2 && /[a-z]/i.test(tail) && !/\d/.test(tail);
+}
+
+/**
+ * City and state from the business profile.
+ * A full "street, city, ST ZIP" works, and so does "City, ST" such as "Rocklin, CA".
+ * The state column wins when it is a US code. The parsed state is used when the column is blank.
+ */
+export function businessLocality(address: string | null | undefined, state: string | null | undefined): { city: string | null; state: string | null } {
+  const text = (address ?? "").replace(/\s+/g, " ").trim();
+  const match = text.match(/^(.*?),\s*([^,]+?),\s*([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
+  let parsedCity = match?.[2]?.trim() ?? "";
+  let parsedState = match?.[3]?.toUpperCase() ?? "";
+  if (!parsedCity) {
+    const cityState = text.match(/^([^,\d]+?),\s*([A-Za-z]{2})(?:\s+\d{5}(?:-\d{4})?)?$/);
+    if (cityState && isUsState(cityState[2])) {
+      parsedCity = cityState[1].trim();
+      parsedState = cityState[2].toUpperCase();
+    }
+  }
+  const column = (state ?? "").trim().toUpperCase();
+  const resolvedState = isUsState(column) ? column : (isUsState(parsedState) ? parsedState : null);
+  const city = parsedCity && !/\d/.test(parsedCity) ? parsedCity : null;
+  return { city, state: resolvedState };
+}
+
+/** Append the business city and state when the job address has neither, plus no ZIP. */
+export function qualifyAddress(address: string, city: string | null, state: string | null): string {
+  const trimmed = address.replace(/\s+/g, " ").trim();
+  if (!trimmed || addressHasLocality(trimmed)) return trimmed;
+  const suffix = [city?.replace(/\s+/g, " ").trim() ?? "", state?.replace(/\s+/g, " ").trim() ?? ""].filter(Boolean).join(", ");
+  return suffix ? `${trimmed}, ${suffix}` : trimmed;
+}
+
+export function parseViewpoint(value: string | null | undefined): { lat: number; lng: number } | null {
+  if (!value) return null;
+  const match = value.trim().match(/^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+/** Interactive Street View at a precise point, or a Maps search when Google did not place the house. */
+export function streetViewUrl(address: string, viewpoint: string | { lat: number; lng: number } | null): string {
+  const point = typeof viewpoint === "string" || viewpoint == null ? parseViewpoint(viewpoint) : viewpoint;
+  if (point) return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${point.lat},${point.lng}`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.trim())}`;
 }
 
 /** SHA-256 of the cache version plus the normalized address. */
@@ -93,16 +181,23 @@ export function markerPath(hash: string): string {
   return `${hash}.marker`;
 }
 
+/** `lat,lng` for the Street View button. Absent when Google never placed the house. */
+export function pointPath(hash: string): string {
+  return `${hash}.point`;
+}
+
 export function readMarker(text: string): HouseViewMarker | null {
   const value = text.trim();
   if (value === MARKER_SATELLITE) return "satellite";
   if (value === MARKER_APPROXIMATE) return "approximate";
   if (value === MARKER_NONE) return "none";
+  if (value === MARKER_MAP) return "map";
   return null;
 }
 
-/** Street photos and pinned satellite images are exact. Only the approximate marker is not. */
+/** A street photo is exact. A hybrid map is map. An approximate marker is the old imprecise caption. */
 export function precisionFromMarker(marker: HouseViewMarker | null): HouseViewPrecision {
+  if (marker === "map") return "map";
   return marker === "approximate" ? "approximate" : "exact";
 }
 
@@ -141,6 +236,9 @@ export type OutdoorPano = {
   id: string;
   lat: number;
   lng: number;
+  copyright: string;
+  /** YYYY-MM from Street View metadata, when Google sent one. */
+  date: string | null;
 };
 
 export type StreetViewMeta = {
@@ -271,8 +369,9 @@ export function approximateHeading(
   return compassHeading(road + streetSideDegrees(streetNumber));
 }
 
+/** `components` keeps the hit in the US. `region` prefers US when the address is only a street. */
 export function geocodeUrl(address: string, key: string): string {
-  return `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&key=${key}`;
+  return `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&components=country:US&region=us&key=${key}`;
 }
 
 /**
@@ -364,7 +463,7 @@ export function geocodePointFallback(body: unknown, key?: string): string {
   return houseViewFallback(`geocode no precise point results=${rows.length} location_types=${seen}`, key);
 }
 
-const ACCEPTED_PLACE_TYPES = new Set(["street_address", "premise", "subpremise"]);
+const ACCEPTED_PLACE_TYPES = new Set(["street_address", "premise"]);
 const COARSE_LOCATION_TYPES = ["GEOMETRIC_CENTER", "APPROXIMATE"] as const;
 const DEFINITIVE_GEOCODE = new Set(["OK", "ZERO_RESULTS"]);
 
@@ -396,7 +495,7 @@ export type PlacesSearchRequest = {
     "X-Goog-Api-Key": string;
     "X-Goog-FieldMask": string;
   };
-  body: { textQuery: string; maxResultCount: number };
+  body: { textQuery: string; maxResultCount: number; regionCode: "US" };
 };
 
 /** Text Search, up to five hits. The key is a header, never part of the URL. */
@@ -408,7 +507,7 @@ export function placesSearchRequest(address: string, key: string): PlacesSearchR
       "X-Goog-Api-Key": key,
       "X-Goog-FieldMask": PLACES_FIELD_MASK,
     },
-    body: { textQuery: address, maxResultCount: PLACES_MAX_RESULTS },
+    body: { textQuery: address, maxResultCount: PLACES_MAX_RESULTS, regionCode: "US" },
   };
 }
 
@@ -463,8 +562,9 @@ function onePlaceDecision(address: string, place: unknown): PlacesDecision {
 }
 
 /**
- * The first Text Search hit that is a street address, premise, or subpremise
+ * The first Text Search hit that is a street address or premise
  * whose formatted address has the same street number as the query.
+ * A subpremise is a unit, not the front of the building, so it is skipped.
  * A route or a different number earlier in the list is skipped.
  * When none qualify, detail is the first real rejection, for the fallback log.
  */
@@ -598,26 +698,16 @@ export type HouseChoice =
   | { source: "none"; point: null; aim: false };
 
 /**
- * Rooftop or range-interpolated geocode, then an accepted Places hit, then the best coarse geocode point.
+ * A rooftop geocode, then an accepted Places hit (street address or premise).
+ * A range-interpolated point, a geometric center, and an approximate point are not a front door.
  * `places` null means Text Search was not called.
- * A coarse point keeps the bounds and viewport so the camera can turn toward the houses.
  */
 export function chooseHousePoint(address: string, geocode: unknown, places: unknown | null): HouseChoice {
   const precise = pickHousePoint(geocode);
-  if (precise) return { source: "geocode", point: precise, aim: true };
+  if (precise?.locationType === "ROOFTOP") return { source: "geocode", point: precise, aim: true };
   if (places != null) {
     const placed = placesDecision(address, places).point;
     if (placed) return { source: "places", point: placed, aim: true };
-  }
-  const coarse = coarseGeometry(geocode);
-  if (coarse) {
-    return {
-      source: "coarse",
-      aim: false,
-      point: coarse.point,
-      bounds: coarse.bounds,
-      viewport: coarse.viewport,
-    };
   }
   return { source: "none", point: null, aim: false };
 }
@@ -628,13 +718,17 @@ export function parseStreetViewMetadata(payload: unknown): StreetViewMeta {
     status?: unknown;
     pano_id?: unknown;
     location?: { lat?: unknown; lng?: unknown };
+    copyright?: unknown;
+    date?: unknown;
   };
   const status = typeof body.status === "string" ? body.status : undefined;
   const lat = finiteCoord(body.location?.lat, 90);
   const lng = finiteCoord(body.location?.lng, 180);
   const id = typeof body.pano_id === "string" ? body.pano_id.trim() : "";
   if (status === "OK" && id && lat != null && lng != null) {
-    return { status, pano: { id, lat, lng }, noPano: false };
+    const copyright = typeof body.copyright === "string" ? body.copyright.trim() : "";
+    const date = typeof body.date === "string" && /^\d{4}-\d{2}$/.test(body.date.trim()) ? body.date.trim() : null;
+    return { status, pano: { id, lat, lng, copyright, date }, noPano: false };
   }
   return { status, pano: null, noPano: status === "OK" || NO_PANO_STATUS.has(status ?? "") };
 }
@@ -647,6 +741,314 @@ export function aimedStreetViewUrl(panoId: string, heading: number, key: string,
   return `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&pano=${pano}&heading=${aim}&fov=${frame}&pitch=${STREET_VIEW_PITCH}&key=${key}`;
 }
 
+/**
+ * Geocoding API v4 SearchDestinations. Replaces the experimental v3 BUILDING_AND_ENTRANCES lookup.
+ * Billed on the Geocoding SKU (Essentials). The key is a header, never part of the URL.
+ */
+export const DESTINATIONS_URL = "https://geocode.googleapis.com/v4/geocode/destinations";
+export const DESTINATIONS_FIELD_MASK = [
+  "destinations.primary.formattedAddress",
+  "destinations.primary.postalAddress",
+  "destinations.primary.structureType",
+  "destinations.primary.types",
+  "destinations.primary.location",
+  "destinations.primary.displayPolygon",
+  "destinations.containingPlaces.formattedAddress",
+  "destinations.containingPlaces.postalAddress",
+  "destinations.containingPlaces.structureType",
+  "destinations.containingPlaces.location",
+  "destinations.containingPlaces.displayPolygon",
+  "destinations.subDestinations.formattedAddress",
+  "destinations.subDestinations.postalAddress",
+  "destinations.subDestinations.structureType",
+  "destinations.subDestinations.location",
+  "destinations.subDestinations.displayPolygon",
+  "destinations.entrances.location",
+  "destinations.entrances.tags",
+  "destinations.navigationPoints.location",
+].join(",");
+
+export type DestinationsRequest = {
+  url: string;
+  headers: {
+    "Content-Type": "application/json";
+    "X-Goog-Api-Key": string;
+    "X-Goog-FieldMask": string;
+  };
+  body: {
+    addressQuery: { addressQuery: string };
+    regionCode: "US";
+  };
+};
+
+export function destinationsSearchRequest(address: string, key: string): DestinationsRequest {
+  return {
+    url: DESTINATIONS_URL,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": key,
+      "X-Goog-FieldMask": DESTINATIONS_FIELD_MASK,
+    },
+    body: { addressQuery: { addressQuery: address }, regionCode: "US" },
+  };
+}
+
+/** HTTP 2xx and no error object. An empty destinations list is a real answer. */
+export function destinationsOk(httpStatus: number, body: unknown): boolean {
+  if (httpStatus < 200 || httpStatus >= 300) return false;
+  if (!body || typeof body !== "object") return false;
+  return (body as { error?: unknown }).error == null;
+}
+
+export type HouseTargetKind = "entrance" | "building" | "rooftop";
+
+export type HouseTarget = {
+  lat: number;
+  lng: number;
+  kind: HouseTargetKind;
+  /** A red pin is drawn only for an address-matched building or entrance, or a rooftop. */
+  pin: boolean;
+  navigation: { lat: number; lng: number }[];
+};
+
+const ROOFTOP_STRUCTURES = new Set(["POINT", "BUILDING", "SECTION"]);
+
+type PlaceViewRaw = {
+  formattedAddress?: unknown;
+  postalAddress?: { addressLines?: unknown };
+  structureType?: unknown;
+  types?: unknown;
+  location?: { latitude?: unknown; longitude?: unknown };
+  displayPolygon?: unknown;
+};
+
+const PRECISE_PLACE_TYPES = new Set(["street_address", "premise", "subpremise"]);
+const STREET_SUFFIXES = new Set([
+  "st", "street", "ave", "avenue", "dr", "drive", "ln", "lane", "ct", "court",
+  "blvd", "boulevard", "pkwy", "parkway", "rd", "road", "way", "cir", "circle",
+  "pl", "place", "ter", "terrace", "hwy", "highway", "trl", "trail",
+]);
+const STREET_DIRECTIONS = new Set(["n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east", "west"]);
+
+function destinationPlaceTypes(place: PlaceViewRaw): string[] {
+  if (!Array.isArray(place.types)) return [];
+  const out: string[] = [];
+  for (const type of place.types) {
+    if (typeof type !== "string") continue;
+    const trimmed = type.trim().toLowerCase();
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+  }
+  return out;
+}
+
+/** Street words with the house number, suffix, and direction removed. "Pkwy" and "Parkway" match. */
+function streetNameKey(address: string): string | null {
+  const number = streetNumberToken(address);
+  const line = address.toLowerCase().split(",")[0] ?? "";
+  const withoutNumber = number ? line.replace(new RegExp(`\\b${number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"), " ") : line;
+  const words = withoutNumber.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((word) => word && !STREET_SUFFIXES.has(word) && !/^\d+$/.test(word));
+  while (words.length > 0 && STREET_DIRECTIONS.has(words[0])) words.shift();
+  while (words.length > 0 && STREET_DIRECTIONS.has(words[words.length - 1])) words.pop();
+  const name = words.join(" ");
+  return name || null;
+}
+
+/**
+ * The formatted address is this house only when the street number and the street name both match.
+ * Address lines are ignored: Google copies the query onto a route that has no house number.
+ * A route, locality, or grounds result is interpolated, not a front door.
+ */
+function placeMatchesHouse(requested: string, place: PlaceViewRaw): boolean {
+  const formatted = typeof place.formattedAddress === "string" ? place.formattedAddress : "";
+  if (!formatted || !formattedAddressMatchesStreetNumber(requested, formatted)) return false;
+  const wantedName = streetNameKey(requested);
+  const foundName = streetNameKey(formatted);
+  if (!wantedName || !foundName || wantedName !== foundName) return false;
+  const structure = typeof place.structureType === "string" ? place.structureType.toUpperCase() : "";
+  if (structure === "GROUNDS") return false;
+  const types = destinationPlaceTypes(place);
+  if (types.length > 0 && !types.some((type) => PRECISE_PLACE_TYPES.has(type))) return false;
+  if (structure && !ROOFTOP_STRUCTURES.has(structure)) return false;
+  return true;
+}
+
+function asPlace(raw: unknown): PlaceViewRaw | null {
+  if (!raw || typeof raw !== "object") return null;
+  return raw as PlaceViewRaw;
+}
+
+function placeLocation(place: PlaceViewRaw): { lat: number; lng: number } | null {
+  const lat = finiteCoord(place.location?.latitude, 90);
+  const lng = finiteCoord(place.location?.longitude, 180);
+  if (lat == null || lng == null) return null;
+  return { lat, lng };
+}
+
+function ringCentroid(ring: unknown): { lat: number; lng: number; area: number } | null {
+  if (!Array.isArray(ring)) return null;
+  const pts = ring.filter((point): point is number[] => (
+    Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1])
+  ));
+  if (pts.length >= 2) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) pts.pop();
+  }
+  if (pts.length < 3) return null;
+  // Shoelace on raw lng/lat cancels: the products are ~4000 and the building is ~1e-4 degrees.
+  // Shift to the first vertex, then add that vertex back.
+  const originLng = pts[0][0];
+  const originLat = pts[0][1];
+  let area2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const x1 = pts[i][0] - originLng;
+    const y1 = pts[i][1] - originLat;
+    const next = pts[(i + 1) % pts.length];
+    const x2 = next[0] - originLng;
+    const y2 = next[1] - originLat;
+    const cross = x1 * y2 - x2 * y1;
+    area2 += cross;
+    cx += (x1 + x2) * cross;
+    cy += (y1 + y2) * cross;
+  }
+  if (Math.abs(area2) < 1e-18) {
+    const lng = originLng + pts.reduce((sum, point) => sum + (point[0] - originLng), 0) / pts.length;
+    const lat = originLat + pts.reduce((sum, point) => sum + (point[1] - originLat), 0) / pts.length;
+    return { lat, lng, area: 0 };
+  }
+  return {
+    lng: originLng + cx / (3 * area2),
+    lat: originLat + cy / (3 * area2),
+    area: Math.abs(area2 / 2),
+  };
+}
+
+/** Centroid of a GeoJSON Polygon or MultiPolygon. Coordinates are [lng, lat]. */
+export function outlineCentroid(polygon: unknown): { lat: number; lng: number } | null {
+  if (!polygon || typeof polygon !== "object") return null;
+  const shape = polygon as { type?: unknown; coordinates?: unknown };
+  const rings: unknown[] = [];
+  if (shape.type === "Polygon" && Array.isArray(shape.coordinates)) rings.push(shape.coordinates[0]);
+  if (shape.type === "MultiPolygon" && Array.isArray(shape.coordinates)) {
+    for (const poly of shape.coordinates) {
+      if (Array.isArray(poly)) rings.push(poly[0]);
+    }
+  }
+  let best: { lat: number; lng: number; area: number } | null = null;
+  for (const ring of rings) {
+    const centroid = ringCentroid(ring);
+    if (!centroid) continue;
+    if (!best || centroid.area > best.area) best = centroid;
+  }
+  if (!best || Math.abs(best.lat) > 90 || Math.abs(best.lng) > 180) return null;
+  return { lat: best.lat, lng: best.lng };
+}
+
+function navigationPoints(dest: { navigationPoints?: unknown }): { lat: number; lng: number }[] {
+  if (!Array.isArray(dest.navigationPoints)) return [];
+  const out: { lat: number; lng: number }[] = [];
+  for (const raw of dest.navigationPoints) {
+    if (!raw || typeof raw !== "object") continue;
+    const point = placeLocation({ location: (raw as { location?: { latitude?: unknown; longitude?: unknown } }).location });
+    if (point) out.push(point);
+  }
+  return out;
+}
+
+function entrancePoint(dest: { entrances?: unknown }): { lat: number; lng: number } | null {
+  if (!Array.isArray(dest.entrances)) return null;
+  const points: { lat: number; lng: number; preferred: boolean }[] = [];
+  for (const raw of dest.entrances) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as { location?: { latitude?: unknown; longitude?: unknown }; tags?: unknown };
+    const point = placeLocation({ location: row.location });
+    if (!point) continue;
+    const tags = Array.isArray(row.tags) ? row.tags : [];
+    points.push({ ...point, preferred: tags.some((tag) => typeof tag === "string" && tag.toUpperCase() === "PREFERRED") });
+  }
+  return (points.find((point) => point.preferred) ?? points[0]) ?? null;
+}
+
+function destinationUsable(address: string, dest: { primary?: unknown }): boolean {
+  const primary = asPlace(dest.primary);
+  return primary != null && placeMatchesHouse(address, primary);
+}
+
+/**
+ * Entrance, then the primary location point, then the outline centroid.
+ * The centroid is used only when the primary has no location. A route or a grounds result is no target.
+ */
+export function chooseDestinationTarget(address: string, payload: unknown): HouseTarget | null {
+  const destinations = payload && typeof payload === "object" ? (payload as { destinations?: unknown }).destinations : undefined;
+  if (!Array.isArray(destinations)) return null;
+  for (const raw of destinations) {
+    if (!raw || typeof raw !== "object") continue;
+    const dest = raw as { primary?: unknown; entrances?: unknown; navigationPoints?: unknown };
+    if (!destinationUsable(address, dest)) continue;
+    const navigation = navigationPoints(dest);
+    const entrance = entrancePoint(dest);
+    if (entrance) return { ...entrance, kind: "entrance", pin: true, navigation };
+    const primary = asPlace(dest.primary);
+    const roof = primary ? placeLocation(primary) : null;
+    if (roof) return { ...roof, kind: "rooftop", pin: true, navigation };
+    const centroid = primary ? outlineCentroid(primary.displayPolygon) : null;
+    if (centroid) return { ...centroid, kind: "building", pin: true, navigation };
+  }
+  return null;
+}
+
+/** v3 geocode fallback. Only a ROOFTOP point is a house. A range or a center is not. */
+export function chooseGeocodeTarget(payload: unknown): HouseTarget | null {
+  const point = pickHousePoint(payload);
+  if (!point || point.locationType !== "ROOFTOP") return null;
+  return { lat: point.lat, lng: point.lng, kind: "rooftop", pin: true, navigation: [] };
+}
+
+/** Move `meters` from a point. Bearing 0 is north. */
+export function offsetByMeters(lat: number, lng: number, meters: number, bearingDeg: number): { lat: number; lng: number } {
+  const rad = (compassHeading(bearingDeg) * Math.PI) / 180;
+  const north = meters * Math.cos(rad);
+  const east = meters * Math.sin(rad);
+  const dLat = north / METERS_PER_DEGREE;
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const dLng = Math.abs(cosLat) < 1e-6 ? 0 : east / (METERS_PER_DEGREE * cosLat);
+  return { lat: lat + dLat, lng: lng + dLng };
+}
+
+/** User and realtor panoramas are not a photo of the house. */
+export function isGoogleCopyright(copyright: string | null | undefined): boolean {
+  return /google/i.test(copyright ?? "");
+}
+
+/** The nearest Google panorama, when it is within maxMeters of the target. User uploads are dropped. */
+export function googlePanoNear(
+  pano: OutdoorPano | null | undefined,
+  target: { lat: number; lng: number },
+  maxMeters: number,
+): OutdoorPano | null {
+  if (!pano || !isGoogleCopyright(pano.copyright)) return null;
+  if (distanceMeters(pano.lat, pano.lng, target.lat, target.lng) > maxMeters) return null;
+  return pano;
+}
+
+/** Field of view that frames about 15m of facade, clamped to 35–80°. */
+export const STREET_FOV_MIN = 35;
+export const STREET_FOV_MAX = 80;
+export function streetViewFov(distanceM: number): number {
+  const dist = Math.max(distanceM, 1);
+  const degrees = (2 * Math.atan(15 / dist) * 180) / Math.PI;
+  return Math.round(Math.min(STREET_FOV_MAX, Math.max(STREET_FOV_MIN, degrees)));
+}
+
+/** Hybrid map at the lot. The pin is omitted only when the caller has no precise target. */
+export function hybridMapUrl(lat: number, lng: number, key: string, pin = true): string {
+  const loc = formatLatLng(lat, lng);
+  const marker = pin ? `&markers=${encodeURIComponent(`color:red|${loc}`)}` : "";
+  return `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(loc)}&zoom=19&size=${HOUSE_VIEW_IMAGE_SIZE}&scale=2&maptype=hybrid${marker}&key=${key}`;
+}
+
 export function satelliteZoom(locationType: HouseLocationType): number {
   if (locationType === "ROOFTOP" || locationType === "PLACE") return ROOFTOP_SATELLITE_ZOOM;
   return INTERPOLATED_SATELLITE_ZOOM;
@@ -657,69 +1059,73 @@ export function satelliteMarksPoint(locationType: HouseLocationType): boolean {
   return locationType === "ROOFTOP" || locationType === "RANGE_INTERPOLATED" || locationType === "PLACE";
 }
 
-/** Satellite centered on the house. The pin is omitted when the point is only a center or an approximation. */
+/**
+ * Satellite URL builder kept for tests. The house-view function does not request it.
+ * A pin is omitted when the point is only a center or an approximation.
+ */
 export function rooftopSatelliteUrl(lat: number, lng: number, zoom: number, key: string, mark = true): string {
   const loc = formatLatLng(lat, lng);
   const marker = mark ? `&markers=${encodeURIComponent(`color:red|${loc}`)}` : "";
   return `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(loc)}&zoom=${zoom}&size=${HOUSE_VIEW_IMAGE_SIZE}&scale=2&maptype=satellite${marker}&key=${key}`;
 }
 
-function satelliteImage(point: HousePoint, metadataStatus: string, key: string): AimedPicture {
-  const mark = satelliteMarksPoint(point.locationType);
-  return {
-    url: rooftopSatelliteUrl(point.lat, point.lng, satelliteZoom(point.locationType), key, mark),
-    metadataStatus,
-    precision: mark ? "exact" : "approximate",
-  };
-}
-
 /**
- * Aimed street photo when an outdoor panorama is close enough.
- * Satellite with a pin when this precise point has no panorama.
- * Null when the metadata call failed and should be retried rather than cached.
+ * Aimed street photo when the outdoor panorama is within GOOD_STREET_RADIUS_M of a rooftop or a Places hit.
+ * No satellite image. Null when there is no usable front photo, or metadata failed and should be retried.
  */
 export function aimedView(point: HousePoint, meta: StreetViewMeta, key: string): AimedPicture | null {
-  if (meta.pano) {
-    const heading = bearingDegrees(meta.pano.lat, meta.pano.lng, point.lat, point.lng);
-    return { url: aimedStreetViewUrl(meta.pano.id, heading, key), metadataStatus: "OK", precision: "exact" };
+  if (point.locationType !== "ROOFTOP" && point.locationType !== "PLACE") return null;
+  if (!meta.pano) return null;
+  if (distanceMeters(meta.pano.lat, meta.pano.lng, point.lat, point.lng) > GOOD_STREET_RADIUS_M) return null;
+  const heading = bearingDegrees(meta.pano.lat, meta.pano.lng, point.lat, point.lng);
+  return { url: aimedStreetViewUrl(meta.pano.id, heading, key), metadataStatus: "OK", precision: "exact" };
+}
+
+export type StreetPhotoDecision =
+  | { action: "photo"; url: string; viewpoint: { lat: number; lng: number }; distanceM: number }
+  | { action: "none"; viewpoint: { lat: number; lng: number } | null; distanceM: number | null }
+  | { action: "retry" };
+
+/**
+ * A Street View photo only for a rooftop or an accepted Places hit whose outdoor panorama is within 30m.
+ * Anything else is no photo (`none`), which the caller caches. `retry` is a metadata failure and is not cached.
+ * `address` is unused; it remains so older callers keep the same signature via housePicture.
+ */
+export function streetPhoto(choice: HouseChoice, meta: StreetViewMeta | null, key: string): StreetPhotoDecision {
+  if (choice.source !== "geocode" && choice.source !== "places") {
+    return { action: "none", viewpoint: null, distanceM: null };
   }
-  if (!meta.noPano) return null;
-  const metadataStatus = meta.status && meta.status !== "OK" ? meta.status : "ZERO_RESULTS";
-  return satelliteImage(point, metadataStatus, key);
+  const precise = choice.point.locationType === "ROOFTOP" || choice.point.locationType === "PLACE";
+  const viewpoint = { lat: choice.point.lat, lng: choice.point.lng };
+  if (!precise) return { action: "none", viewpoint, distanceM: null };
+  if (!meta) return { action: "retry" };
+  if (meta.pano) {
+    const distanceM = distanceMeters(meta.pano.lat, meta.pano.lng, choice.point.lat, choice.point.lng);
+    if (distanceM <= GOOD_STREET_RADIUS_M) {
+      const heading = bearingDegrees(meta.pano.lat, meta.pano.lng, choice.point.lat, choice.point.lng);
+      return { action: "photo", url: aimedStreetViewUrl(meta.pano.id, heading, key), viewpoint, distanceM };
+    }
+    return { action: "none", viewpoint, distanceM };
+  }
+  if (!meta.noPano) return { action: "retry" };
+  return { action: "none", viewpoint, distanceM: null };
 }
 
 /**
- * Aimed street photo for a precise point.
- * An imprecise point is a wider street photo of the nearest houses when an outdoor panorama exists.
- * Satellite with no pin is only the fallback when that search finds no panorama.
- * Null when metadata failed and should be retried rather than cached.
- * `address` supplies the street number used to pick which side of the road to face.
+ * The Street View photo from streetPhoto, or null when there is nothing to show.
+ * Coarse points and satellite images are not photos.
  */
-export function housePicture(choice: HouseChoice, meta: StreetViewMeta | null, key: string, address = ""): AimedPicture | null {
-  if (choice.source === "none") return null;
-  if (choice.source === "coarse") {
-    if (!meta) return null;
-    if (meta.pano) {
-      const heading = approximateHeading(
-        meta.pano.lat,
-        meta.pano.lng,
-        choice.point.lat,
-        choice.point.lng,
-        { bounds: choice.bounds, viewport: choice.viewport },
-        streetNumberToken(address),
-      );
-      return {
-        url: aimedStreetViewUrl(meta.pano.id, heading, key, APPROX_STREET_FOV),
-        metadataStatus: "OK",
-        precision: "approximate",
-      };
-    }
-    if (!meta.noPano) return null;
-    const metadataStatus = meta.status && meta.status !== "OK" ? meta.status : "ZERO_RESULTS";
-    return satelliteImage(choice.point, metadataStatus, key);
-  }
-  if (!meta) return null;
-  return aimedView(choice.point, meta, key);
+export function housePicture(choice: HouseChoice, meta: StreetViewMeta | null, key: string, _address = ""): AimedPicture | null {
+  void _address;
+  const decision = streetPhoto(choice, meta, key);
+  if (decision.action !== "photo") return null;
+  return { url: decision.url, metadataStatus: "OK", precision: "exact" };
+}
+
+/** One line when a precise point had no panorama close enough to be the front of the house. */
+export function unclearStreetFallback(locationType: string, distanceM: number | null, key?: string): string {
+  const distance = distanceM == null ? "none" : String(Math.round(distanceM));
+  return houseViewFallback(`no clear street view location_type=${locationType} distance_m=${distance}`, key);
 }
 
 const MISSING_OBJECT_TEXT = /nosuchkey|not_found|object not found/i;
