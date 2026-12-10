@@ -119,7 +119,7 @@ export default function HouseView({ address, customerId, onStreetHref }: Props) 
               onLoad={(e) => { const width = e.currentTarget.naturalWidth; if (kind === "tech" && width > 0) setTechWidth(width); }}
             />
           </a>
-          <div className="house-caption">{kind === "tech" ? "Photo from the visit" : googleKind === "map" ? "Map view, no street photo here" : "Google Street View"}</div>
+          <div className="house-caption">{kind === "tech" ? "Photo from the visit" : googleKind === "map" ? "Map view, no street photo here" : "Nearby street view, may not be the exact house."}</div>
         </div>
       ) : noPhoto ? (
         <div className="house-empty">
