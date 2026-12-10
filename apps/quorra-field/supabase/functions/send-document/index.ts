@@ -34,6 +34,7 @@ handler(async (req) => {
   const bizName = biz?.name || "Your contractor";
   const first = String(cust.name ?? "").split(" ")[0] || "there";
   const title = clip(b.doc_title, 160), amount = clip(b.amount, 40), valid = clip(b.valid_until, 60);
+  const savings = /^\u2212\$\d{1,3}(?:,\d{3})*\.\d{2}$/.test(clip(b.member_savings, 40)) ? clip(b.member_savings, 40) : "";
   const noun = kind === "invoice" ? "invoice" : "quote";
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -50,12 +51,12 @@ handler(async (req) => {
     out.email = await sendEmail({
       to, replyTo: biz?.email || undefined, fromName: bizName, attachments: att,
       subject: fill(t.subject, vars),
-      text: `${fill(t.message, vars)}${link ? `\n\n${link}` : ""}\n\n${bizName}${biz?.phone ? `\n${biz.phone}` : ""}`,
+      text: `${fill(t.message, vars)}${savings ? `\nMember savings: ${savings}` : ""}${link ? `\n\n${link}` : ""}\n\n${bizName}${biz?.phone ? `\n${biz.phone}` : ""}`,
       html: emailHtml({
         brand: bizName, style: getStyle(biz?.email_templates), preheader: `${kind === "invoice" ? "Invoice" : "Quote"} for ${title}`,
         heading: fill(t.heading, vars),
         paragraphs: fill(t.message, vars).split(/\n{2,}/),
-        rows: [{ label: kind === "invoice" ? "Invoice for" : "Quote for", value: title }, ...(amount ? [{ label: kind === "invoice" ? "Balance due" : "Total", value: amount }] : []), ...(valid ? [{ label: kind === "invoice" ? "Due" : "Valid until", value: valid }] : [])],
+        rows: [{ label: kind === "invoice" ? "Invoice for" : "Quote for", value: title }, ...(savings ? [{ label: "Member savings", value: savings, good: true }] : []), ...(amount ? [{ label: kind === "invoice" ? "Balance due" : "Total", value: amount }] : []), ...(valid ? [{ label: kind === "invoice" ? "Due" : "Valid until", value: valid }] : [])],
         button: link ? { label: kind === "invoice" ? "View and pay invoice" : "View and accept quote", url: link } : undefined,
         fine: `${att ? "A PDF copy is attached. " : ""}${biz?.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email."}`,
       }),

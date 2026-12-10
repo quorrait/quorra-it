@@ -129,20 +129,37 @@ export function priceRows(rows: PriceRow[], rules: readonly MemberRule[], active
   return rows.map((r) => priceRow(r, rules, active, priceItems));
 }
 
+/** Totals label. The amount is already in the line prices, so it is not subtracted again. */
+export const MEMBER_SAVINGS_LABEL = "Member savings";
+
+/** Regular unit price to strike through, when member pricing lowered this line. */
+export function memberWasCents(li: { unit_cents: number; list_unit_cents?: number | null; member_label?: string | null }): number | null {
+  if (!li.member_label || li.list_unit_cents == null || li.list_unit_cents <= li.unit_cents) return null;
+  return li.list_unit_cents;
+}
+
 export function memberLineText(li: Pick<LineItem, "unit_cents" | "member_label" | "list_unit_cents">): string | null {
   if (!li.member_label) return null;
-  if (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) {
-    return `${li.member_label} · was ${money(li.list_unit_cents)}`;
-  }
+  const was = memberWasCents(li);
+  if (was != null) return `${li.member_label} · was ${money(was)}`;
   return li.member_label;
 }
 
 /** How much member pricing took off, in cents. Already reflected in the line prices. */
 export function memberSavingsCents(items: readonly Pick<LineItem, "qty" | "unit_cents" | "list_unit_cents" | "member_label">[]): number {
   return items.reduce((sum, li) => {
-    if (!li.member_label || li.list_unit_cents == null || li.list_unit_cents <= li.unit_cents) return sum;
-    return sum + lineTotal({ qty: li.qty, unit_cents: li.list_unit_cents - li.unit_cents });
+    const was = memberWasCents(li);
+    if (was == null) return sum;
+    return sum + lineTotal({ qty: li.qty, unit_cents: was - li.unit_cents });
   }, 0);
+}
+
+/**
+ * Display string for a savings amount, e.g. "−$110.00".
+ * Display only: subtotal, tax, and total stay on the member line prices.
+ */
+export function memberSavingsAmount(cents: number): string {
+  return `\u2212${money(Math.abs(cents))}`;
 }
 
 export function documentHasMemberPrice(items: readonly { member_label?: string | null }[]): boolean {

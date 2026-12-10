@@ -13,7 +13,7 @@ import { defaultTaxRate } from "../lib/stateTax";
 import DurationField from "./DurationField";
 import { LineItemsEditor, type Row, rowsToItems, toRow } from "./LineItems";
 import { nextEstimateNumber } from "../lib/estimateNumber";
-import { memberSavingsCents } from "../lib/membership";
+import { MemberSavingsLine } from "./MemberSavings";
 import { useMemberPricing, useReprice } from "../lib/useMemberPricing";
 
 export default function EstimateForm({ estimate, customerId, title: defaultTitle, onClose, onSaved }: {
@@ -186,7 +186,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
           <textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Scope of work, warranty and payment terms" />
         </Field>
         <div className="totals" style={{ marginTop: 0 }}>
-          {memberSavingsCents(items) > 0 && <div className="t" style={{ color: "var(--good)" }}><span>Member savings (included)</span><span className="num">{money(memberSavingsCents(items))}</span></div>}
+          <MemberSavingsLine items={items} />
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>
           <div className="t muted"><span>Tax</span><span className="num">{money(totals.tax)}</span></div>
           <div className="t grand"><span>{tierOn ? `Total (${TIER_LABEL[active]})` : "Total"}</span><span className="num">{money(totals.total)}</span></div>

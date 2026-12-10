@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import type { Business, Customer, LineItem } from "./types";
 import { invoiceTotals, lineTotal, money, taxPercent } from "./money";
-import { documentHasMemberPrice, memberLineText, memberSavingsCents } from "./membership";
+import { documentHasMemberPrice, MEMBER_SAVINGS_LABEL, memberLineText, memberSavingsCents } from "./membership";
 import { docSettings, hexToRgb, readableOn } from "./docSettings";
 import { renderTemplate } from "./customHtml";
 
@@ -116,7 +116,19 @@ export function buildPdf(o: DocInput): jsPDF {
     if (y + lines.length * 13 > 680) { pdf.addPage(); y = 56; }
     pdf.setTextColor(20).text(lines, M + 8, y);
     const note = memberLineText(li);
-    if (note) pdf.setFontSize(8.5).setTextColor(19, 122, 60).text(note, M + 8, y + lines.length * 13);
+    if (note) {
+      const noteY = y + lines.length * 13;
+      pdf.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(19, 122, 60);
+      pdf.text(note, M + 8, noteY);
+      const mark = "was ";
+      const at = note.lastIndexOf(mark);
+      if (at >= 0) {
+        const x0 = M + 8 + pdf.getTextWidth(note.slice(0, at + mark.length));
+        const w = pdf.getTextWidth(note.slice(at + mark.length));
+        pdf.setDrawColor(19, 122, 60).setLineWidth(0.6).line(x0, noteY - 3, x0 + w, noteY - 3);
+        pdf.setLineWidth(0.2);
+      }
+    }
     pdf.setFontSize(10.5).setTextColor(20);
     pdf.text(String(li.qty), 370, y, { align: "right" });
     pdf.text(money(li.unit_cents), 450, y, { align: "right" });
@@ -135,7 +147,12 @@ export function buildPdf(o: DocInput): jsPDF {
     y += 16;
   };
   const saved = memberSavingsCents(o.items);
-  if (saved > 0) row("Member savings (included)", money(saved));
+  if (saved > 0) {
+    pdf.setFont("helvetica", "normal").setFontSize(10.5).setTextColor(19, 122, 60);
+    pdf.text(MEMBER_SAVINGS_LABEL, 400, y, { align: "right" });
+    pdf.text(`-${money(saved)}`, W - M - 8, y, { align: "right" });
+    y += 16;
+  }
   row("Subtotal", money(t.subtotal));
   row(`Tax (${taxPercent(o.tax_rate)}%)`, money(t.tax));
   row("Total", money(t.total));

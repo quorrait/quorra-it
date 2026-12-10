@@ -6,7 +6,7 @@ export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
 
 const LOGO = `${PUBLIC_SITE_URL}/logo-mark-v2.png`;
 
-export interface Row { label: string; value: string }
+export interface Row { label: string; value: string; good?: boolean }
 export type EmailTheme = "classic" | "modern" | "minimal" | "bold" | "soft";
 export interface EmailStyle { theme?: EmailTheme; header?: string; accent?: string }
 
@@ -24,7 +24,7 @@ export function emailHtml(o: { heading: string; paragraphs?: string[]; rows?: Ro
   const p = (o.paragraphs ?? []).map((t) => `<p style="margin:0 0 16px;font-size:16px;line-height:1.6;color:#334155">${esc(t).replace(/\n/g, "<br>")}</p>`).join("");
   const line = theme === "minimal" ? "#CBD5E1" : "#E2E8F0";
   const rows = o.rows?.length
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 22px;border-top:1px solid ${line}">${o.rows.map((r) => `<tr><td style="padding:11px 0;border-bottom:1px solid ${line};font-size:13px;color:#64748B;width:34%;vertical-align:top">${esc(r.label)}</td><td style="padding:11px 0;border-bottom:1px solid ${line};font-size:15px;color:#0F172A;font-weight:600;vertical-align:top">${esc(r.value).replace(/\n/g, "<br>")}</td></tr>`).join("")}</table>`
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 22px;border-top:1px solid ${line}">${o.rows.map((r) => `<tr><td style="padding:11px 0;border-bottom:1px solid ${line};font-size:13px;color:${r.good ? "#137a3c" : "#64748B"};width:34%;vertical-align:top">${esc(r.label)}</td><td style="padding:11px 0;border-bottom:1px solid ${line};font-size:15px;color:${r.good ? "#137a3c" : "#0F172A"};font-weight:600;vertical-align:top">${esc(r.value).replace(/\n/g, "<br>")}</td></tr>`).join("")}</table>`
     : "";
   const radius = theme === "soft" ? "999px" : theme === "minimal" ? "4px" : "10px";
   const btn = o.button
