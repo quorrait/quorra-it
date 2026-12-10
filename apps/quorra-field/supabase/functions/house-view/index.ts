@@ -4,12 +4,16 @@
 // v3 geocoding is used only when that call errors. Places is not called.
 // An address with no city, state, or ZIP gets the business city and state appended.
 // A photo is the nearest Google Street View panorama within 30m, or within 50m if that misses.
+// A house set back from the road then tries a Google panorama within 30m of a navigation point, if it is within 120m of the house.
 // With no usable panorama, a hybrid map with a pin is returned for an entrance or rooftop target.
 // A route, a grounds result, or a formatted address with no matching street number is 204.
-// Cache keys are v9. JWT checking stays ON.
+// Cache keys are v10. JWT checking stays ON.
 // The key stays on the server. Storage and the miss table use the service role.
 import { accountOwner, admin, corsHeaders, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import {
+  CURB_FOV_MIN,
+  CURB_MAX_ACCESS_POINTS,
+  CURB_PANO_RADIUS_M,
   GOOD_STREET_RADIUS_M,
   HOUSE_VIEW_BUCKET,
   HOUSE_VIEW_MISS_WINDOW_SECONDS,
@@ -24,6 +28,7 @@ import {
   businessLocality,
   chooseDestinationTarget,
   chooseGeocodeTarget,
+  curbPanoNear,
   destinationsOk,
   destinationsSearchRequest,
   distanceMeters,
@@ -263,6 +268,22 @@ async function nearestStreetPano(target: HouseTarget, key: string): Promise<Outd
   return googlePanoNear(wider.meta.pano, target, STREET_VIEW_RADIUS_M);
 }
 
+/**
+ * Second chance for a house set back from the road: no Google panorama is within 50m of the house, but Street View
+ * runs along the road. Look near each navigation (road access) point for a panorama within CURB_PANO_RADIUS_M, and keep it
+ * only if it is within CURB_HOUSE_MAX_M of the house. Null is a real miss. "fail" is a metadata error and is not cached.
+ */
+async function curbStreetPano(target: HouseTarget, key: string): Promise<OutdoorPano | null | "fail"> {
+  let failed = false;
+  for (const access of target.navigation.slice(0, CURB_MAX_ACCESS_POINTS)) {
+    const found = await outdoorMetadata(access.lat, access.lng, key, CURB_PANO_RADIUS_M);
+    if (!found) { failed = true; continue; }
+    const pano = curbPanoNear(found.meta.pano, access, target);
+    if (pano) return pano;
+  }
+  return failed ? "fail" : null;
+}
+
 async function fetchPicture(url: string): Promise<{ bytes: Uint8Array; type: string } | "none" | "fail"> {
   let img: Response;
   try {
@@ -347,15 +368,21 @@ handler(async (req) => {
     }
   }
 
-  const pano = await nearestStreetPano(target, key);
+  let pano = await nearestStreetPano(target, key);
   if (pano === "fail") throw new HttpError(502, "Could not load the picture");
+  let curb = false;
+  if (!pano) {
+    const found = await curbStreetPano(target, key);
+    if (found === "fail") throw new HttpError(502, "Could not load the picture");
+    if (found) { pano = found; curb = true; }
+  }
   const viewpoint = { lat: target.lat, lng: target.lng };
   const viewpointText = formatLatLng(target.lat, target.lng);
   let pictureUrl: string;
   let precision: HouseViewPrecision = "exact";
   if (pano) {
     const meters = distanceMeters(pano.lat, pano.lng, target.lat, target.lng);
-    pictureUrl = aimedStreetViewUrl(pano.id, bearingDegrees(pano.lat, pano.lng, target.lat, target.lng), key, streetViewFov(meters));
+    pictureUrl = aimedStreetViewUrl(pano.id, bearingDegrees(pano.lat, pano.lng, target.lat, target.lng), key, streetViewFov(meters, curb ? CURB_FOV_MIN : undefined));
   } else if (target.pin) {
     pictureUrl = hybridMapUrl(target.lat, target.lng, key, true);
     precision = "map";

@@ -13,9 +13,10 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
  * v6 aimed a coarse point at the nearest houses, or stored a satellite image.
  * v7 accepted only a rooftop or a Places hit within 30m, and stored no map.
  * v8 aimed a scored ring of panoramas and a raw-coordinate building centroid.
- * v9 keys are `v9|` plus the address sent to Google, so those photos are left unused.
+ * v9 used the nearest Google panorama within 30m of the house, then 50m.
+ * v10 also looks for a Google panorama at the curb when none is within 50m of the house.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v9";
+export const HOUSE_VIEW_CACHE_VERSION = "v10";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -1033,13 +1034,34 @@ export function googlePanoNear(
   return pano;
 }
 
-/** Field of view that frames about 15m of facade, clamped to 35–80°. */
+/** Field of view that frames about 15m of facade, clamped to 35–80°. A curb photo passes CURB_FOV_MIN. */
 export const STREET_FOV_MIN = 35;
 export const STREET_FOV_MAX = 80;
-export function streetViewFov(distanceM: number): number {
+export function streetViewFov(distanceM: number, minFov = STREET_FOV_MIN): number {
   const dist = Math.max(distanceM, 1);
   const degrees = (2 * Math.atan(15 / dist) * 180) / Math.PI;
-  return Math.round(Math.min(STREET_FOV_MAX, Math.max(STREET_FOV_MIN, degrees)));
+  return Math.round(Math.min(STREET_FOV_MAX, Math.max(minFov, degrees)));
+}
+
+/**
+ * A house set back from the road. No panorama is within 50m of the house, but Google has Street View on the road.
+ * The panorama has to be within CURB_PANO_RADIUS_M of the destination's navigation (road access) point,
+ * and within CURB_HOUSE_MAX_M of the house. The photo uses a narrower field of view.
+ */
+export const CURB_PANO_RADIUS_M = 30;
+export const CURB_HOUSE_MAX_M = 120;
+export const CURB_FOV_MIN = 30;
+export const CURB_MAX_ACCESS_POINTS = 3;
+
+/** A Google panorama near the access point that is also close enough to the house. */
+export function curbPanoNear(
+  pano: OutdoorPano | null | undefined,
+  access: { lat: number; lng: number },
+  target: { lat: number; lng: number },
+): OutdoorPano | null {
+  const near = googlePanoNear(pano, access, CURB_PANO_RADIUS_M);
+  if (!near) return null;
+  return distanceMeters(near.lat, near.lng, target.lat, target.lng) <= CURB_HOUSE_MAX_M ? near : null;
 }
 
 /** Hybrid map at the lot. The pin is omitted only when the caller has no precise target. */
