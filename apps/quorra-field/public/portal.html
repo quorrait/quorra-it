@@ -57,10 +57,24 @@
   .member-note { color:var(--good); font-size:13px; margin-top:2px; }
   .member-note s { color:#94a3b8; font-weight:500; }
   .save { color:var(--good); font-weight:700; }
+  .hello { font-size:15px; font-weight:650; color:var(--muted); }
+  .hello b { color:var(--ink); font-size:22px; letter-spacing:-.02em; display:block; font-weight:750; }
 </style>
+<link rel="stylesheet" href="brand.css" />
 </head>
 <body>
+<header class="band" id="brand-band">
+  <div class="band-in">
+    <div class="plate" id="brand-plate" hidden><img id="brand-logo" alt="" /></div>
+    <div class="mono" id="brand-mono" hidden></div>
+    <div>
+      <div class="biz" id="biz"></div>
+      <div class="band-sub" id="band-sub">Your account</div>
+    </div>
+  </div>
+</header>
 <main id="app"><div class="card empty">Loading...</div></main>
+<footer class="foot" id="brand-foot" hidden></footer>
 <script src="brand.js"></script>
 <script src="portal.js"></script>
 

@@ -111,18 +111,16 @@
   }
   function render(d) {
     var b = d.business || {};
-    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b));
+    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b, { page: "Your account" }));
     var today = new Date().toISOString().slice(0, 10);
     var openInv = d.invoices.filter(function (i) { return i.status === "sent" && i.balance_cents > 0; });
     var totalDue = openInv.reduce(function (s, i) { return s + i.balance_cents; }, 0);
     var waiting = d.quotes.filter(function (x) { return x.status === "sent"; }).length;
-    var logo = /^https:\/\//i.test(String(b.logo || "")) || /^data:image\//i.test(String(b.logo || "")) ? esc(b.logo) : "";
-    var h = '<div class="card"><header>' + (logo ? '<img src="' + logo + '" alt="">' : "") +
-      '<div><h1>' + esc(b.name) + '</h1><div class="muted">Customer portal</div></div></header>' +
-      '<div class="contact">' + (b.phone ? '<a class="btn alt" href="tel:' + esc(b.phone) + '">Call</a>' : "") + (b.email ? '<a class="btn alt" href="mailto:' + esc(b.email) + '">Email</a>' : "") + "</div></div>";
-    h += '<div class="due"><div class="muted">Hi ' + esc(d.customer) + "</div>" +
+    var first = String(d.customer || "").trim().split(/\s+/)[0] || "there";
+    var h = '<div class="due"><div class="hello">Hi <b>' + esc(first) + "</b></div>" +
       (totalDue > 0 ? '<div class="big">' + esc(money(totalDue)) + '</div><div class="muted">due across ' + esc(openInv.length) + (openInv.length === 1 ? " invoice" : " invoices") + "</div>" : d.invoices.length ? '<div class="big">All paid up</div><div class="muted">You have nothing due right now.</div>' : waiting ? '<div class="big">Your quote</div>' : '<div class="big">Welcome</div><div class="muted">Nothing here yet.</div>') +
-      (waiting ? '<div class="muted" style="margin-top:8px">' + waiting + (waiting === 1 ? " quote is" : " quotes are") + " waiting for your answer.</div>" : "") + "</div>";
+      (waiting ? '<div class="muted" style="margin-top:8px">' + waiting + (waiting === 1 ? " quote is" : " quotes are") + " waiting for your answer.</div>" : "") +
+      '<div class="contact">' + (b.phone ? '<a class="btn alt" href="tel:' + esc(b.phone) + '">Call</a>' : "") + (b.email ? '<a class="btn alt" href="mailto:' + esc(b.email) + '">Email</a>' : "") + "</div></div>";
     h += membershipHtml(d);
     if (q.get("paid") && !q.get("membership")) h += '<div class="msg ok">Thank you. Your payment is being processed and will show here shortly.</div>';
     h += '<div id="out"></div>';
@@ -205,7 +203,11 @@
       };
     };
   }
-  if (demo) return render(SAMPLE);
+  if (demo) {
+    if (/^#[0-9a-f]{6}$/i.test(q.get("accent") || "")) SAMPLE.business.accent = q.get("accent");
+    if (window.previewWordmark) SAMPLE.business.logo = window.previewWordmark(SAMPLE.business.name, SAMPLE.business.accent || "#0F2742");
+    return render(SAMPLE);
+  }
   fetch(api + "/portal-view?t=" + encodeURIComponent(t))
     .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || (r.status === 404 ? "The customer portal is not switched on for this business yet (the portal-view function is not deployed)." : r.status === 401 ? "The customer portal needs to be redeployed with --no-verify-jwt." : (j.message || j.msg || "Could not load (error " + r.status + ")"))); return j; }); })
     .then(render).catch(function (e) { fail(e.message); });

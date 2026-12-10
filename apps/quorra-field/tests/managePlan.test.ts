@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { publicBrand, publicLogo } from "../supabase/functions/_shared/brandAccent.ts";
+import { publicBrand, publicEmail, publicLogo, publicPhone } from "../supabase/functions/_shared/brandAccent.ts";
 import {
   MANAGE_PLAN_MESSAGE,
   RESERVED_PORTAL_SLUGS,
@@ -116,6 +116,12 @@ test("a public brand is the name, logo, and accent only", () => {
   assert.equal(publicLogo("data:image/svg+xml,<svg></svg>"), null);
   const png = "data:image/png;base64,aaaa";
   assert.equal(publicLogo(png), png);
+  assert.equal(publicPhone("(916) 555-0142"), "(916) 555-0142");
+  assert.equal(publicPhone("not a phone"), "");
+  assert.equal(publicEmail("office@example.com"), "office@example.com");
+  assert.equal(publicEmail("office"), "");
+  assert.equal("phone" in brand, false);
+  assert.equal("email" in brand, false);
 });
 
 test("the portal link message names the business and not the price", () => {

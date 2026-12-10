@@ -55,11 +55,25 @@
   .slot { margin:0; min-height:44px; padding:10px 4px; background:#fff; border:1px solid var(--line); border-radius:12px; color:var(--ink); }
   .slot.on { background:var(--brand); color:var(--on-brand); border-color:var(--brand); }
   details summary { cursor:pointer; color:var(--muted); font-size:14px; margin-top:14px; }
-  @media print { body { background:#fff; } .card { box-shadow:none; } .actions { display:none; } }
+  .hello { font-size:15px; color:var(--muted); margin-bottom:6px; }
+  .hello b { color:var(--ink); font-size:20px; letter-spacing:-.02em; }
+  @media print { body { background:#fff; } .band, .foot, .actions { display:none; } .card { box-shadow:none; } }
 </style>
+<link rel="stylesheet" href="brand.css" />
 </head>
 <body>
+<header class="band" id="brand-band">
+  <div class="band-in">
+    <div class="plate" id="brand-plate" hidden><img id="brand-logo" alt="" /></div>
+    <div class="mono" id="brand-mono" hidden></div>
+    <div>
+      <div class="biz" id="biz"></div>
+      <div class="band-sub" id="band-sub">Your quote</div>
+    </div>
+  </div>
+</header>
 <main id="app"><div class="card empty">Loading your quote...</div></main>
+<footer class="foot" id="brand-foot" hidden></footer>
 <script src="brand.js"></script>
 <script src="quote.js"></script>
 
