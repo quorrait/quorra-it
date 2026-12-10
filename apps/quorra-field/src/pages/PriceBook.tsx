@@ -39,7 +39,7 @@ function ItemForm({ item, onClose }: { item?: PriceItem; onClose(): void }) {
             </select>
           </Field>
         </div>
-        <p className="small muted">Optional. Items in the same option group become the Good, Better, and Best choices on an estimate. Leave both blank if this item stands alone.</p>
+        <p className="small muted">Optional. Items in the same option group become the Good, Better, and Best choices when an estimate suggests options. A template under Templates is used when no option group matches. Leave both blank if this item stands alone.</p>
         <button className="btn primary block" onClick={async () => {
           if (!f.name.trim()) return toast("Add a name");
           const group = f.tier_group.trim();

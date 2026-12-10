@@ -3,7 +3,7 @@ import { claimSession, watchSession } from "./session";
 import { disablePush, enablePush } from "./push";
 import { errMsg } from "./errors";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TimeEntry } from "./types";
+import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TierTemplate, TimeEntry } from "./types";
 import { acceptInvite, pendingInviteCode, rememberInvite } from "./team";
 import type { Store } from "./store";
 import { canAccess, type Feature, type RoleAccess } from "./access";
@@ -208,6 +208,7 @@ interface DataCtx {
   timeEntries: TimeEntry[];
   purchaseOrders: PurchaseOrder[];
   docTemplates: DocTemplate[];
+  tierTemplates: TierTemplate[];
   refresh(): Promise<void>;
   resetDemo(): void;
   customerById(id: string): Customer | undefined;
@@ -251,6 +252,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [docTemplates, setDocTemplates] = useState<DocTemplate[]>([]);
+  const [tierTemplates, setTierTemplates] = useState<TierTemplate[]>([]);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [requireSub, setRequireSub] = useState(false);
   const [myMemberId, setMyMemberId] = useState<string | null>(null);
@@ -328,7 +330,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const failed: string[] = [];
       const part = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
         p.catch((e) => { failed.push(`${label}: ${errMsg(e, "failed")}`); return fallback; });
-      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, mpays, tm, te, po, dt] = await Promise.all([
+      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, mpays, tm, te, po, dt, tt] = await Promise.all([
         store.getBusiness(), // includes a fresh quo_public_status() read
         part("customers", store.listCustomers(), [] as Customer[]),
         part("jobs", store.listJobs(), [] as Job[]),
@@ -346,6 +348,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         part("time entries", store.listRows("time_entries"), [] as TimeEntry[]),
         part("purchase orders", store.listRows("purchase_orders"), [] as PurchaseOrder[]),
         store.listRows("doc_templates").catch(() => [] as DocTemplate[]), // table may not exist until migration 0004 is run
+        store.listRows("tier_templates").catch(() => [] as TierTemplate[]), // table may not exist until migration 0074 is run
       ]);
       if (mine !== refreshSeq.current) return;
       setBusiness(b);
@@ -366,6 +369,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setTimeEntries(te);
       setPurchaseOrders(po);
       setDocTemplates(dt);
+      setTierTemplates(tt);
       setError(failed.length ? `Could not load some data. ${failed.join("; ")}` : null);
       // Staff and offline sessions can enforce access only after role_access and the team directory are in.
       if (accessReady({ live: hasSupabase, membershipSettled: hasSupabase, directorySettled: true, isStaff: staff })) setRoleReady(true);
@@ -484,6 +488,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       timeEntries,
       purchaseOrders,
       docTemplates,
+      tierTemplates,
       refresh,
       resetDemo() {
         resetDemoData();
@@ -491,7 +496,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, refresh, me.id, me.role, me.name, visibleJobs],
   );
 
   if (loginOff) {

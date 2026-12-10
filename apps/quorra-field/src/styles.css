@@ -154,6 +154,7 @@ h1, h2, h3, p { margin: 0; }
 .badge.gray { background: #eceff3; color: #4b5563; }
 
 .chips { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 4px; scrollbar-width: none; }
+.chips.wrap { flex-wrap: wrap; overflow-x: visible; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex-shrink: 0; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-weight: 700; font-size: 13px; cursor: pointer; color: var(--ink-2); }
 .chip.on { background: var(--nav); border-color: var(--nav); color: #fff; }

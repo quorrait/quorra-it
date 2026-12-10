@@ -8,9 +8,15 @@ import { RPP_SOURCE, STATE_NAMES, STATE_PRICE_LEVEL, localize, matchRefs, ownHis
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
 /** Shows what similar jobs usually cost, with the source of every figure. */
-export default function PriceGuide({ title, items, estimateId }: { title: string; items: LineItem[]; estimateId?: string }) {
+export default function PriceGuide({ title, items, estimateId, state: stateOverride }: {
+  title: string;
+  items: LineItem[];
+  estimateId?: string;
+  /** Customer's state when the estimate address has a ZIP or city. Otherwise the business state. */
+  state?: string | null;
+}) {
   const { business, estimates } = useData();
-  const state = business.state?.toUpperCase() || "";
+  const state = (stateOverride || business.state || "").toUpperCase();
   const text = `${title} ${items.map((i) => i.description).join(" ")}`;
   const refs = useMemo(() => matchRefs(text), [text]);
   const subtotal = items.reduce((s, li) => s + lineTotal(li), 0) / 100;

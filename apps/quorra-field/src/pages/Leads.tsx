@@ -274,7 +274,7 @@ export default function Leads() {
       {edit && <LeadForm lead={edit === "new" ? undefined : edit} onClose={() => setEdit(null)} onBuildQuote={(l) => void startQuote(l, true)} />}
 
       {quote && (
-        <EstimateForm customerId={quote.customerId} title={quote.lead.service} onClose={() => setQuote(null)}
+        <EstimateForm customerId={quote.customerId} title={quote.lead.service} leadAddress={quote.lead.address} onClose={() => setQuote(null)}
           onSaved={async (est) => { await patch(quote.lead, { estimate_id: est.id, stage: quote.fromButton ? stageAfterBuildQuote(quote.lead.stage) : "send_quote", customer_id: quote.customerId }); toast("Quote built. Send it, then confirm it was sent."); nav(`/estimates/${est.id}`); }} />
       )}
 
