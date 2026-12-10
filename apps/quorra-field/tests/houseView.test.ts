@@ -65,13 +65,28 @@ import {
   streetViewUrl,
   addressHasLocality,
   businessLocality,
+  chooseBestPano,
+  chooseDestinationTarget,
+  chooseGeocodeTarget,
+  destinationsOk,
+  destinationsSearchRequest,
+  DESTINATIONS_URL,
+  hybridMapUrl,
+  isGoogleCopyright,
+  MARKER_MAP,
+  metadataSamplePoints,
+  offsetByMeters,
+  outlineCentroid,
+  PANO_SAMPLE_LIMIT,
   pointPath,
   qualifyAddress,
+  streetViewFov,
   unclearStreetFallback,
 } from "../supabase/functions/_shared/houseView.ts";
 
-/** sha256("v7|123 main st"). v6 stored coarse street photos and satellite images. */
-const KEY = "0d3d9be039a6431667ea4f824f768a7e5fd5c3ea57b34794a5ac9ccfdf86ecb5";
+/** sha256("v8|123 main st"). v7 stored only a close rooftop street photo. */
+const KEY = "a64305bcc3bd0c998201e48cb99394dfb8b95baafc38a059590b3b6bfb36f682";
+const V7_KEY = "0d3d9be039a6431667ea4f824f768a7e5fd5c3ea57b34794a5ac9ccfdf86ecb5";
 const V6_KEY = "0eb0ff6bffc733c34fa4790d0883034719a3a561bdaf5ec091f89a9ea97c29d8";
 const V5_KEY = "6b0a7e72ac5bd6795c36a48e94336eeaa393a2de6b9a95065fe0c96bd2c5e726";
 const V4_KEY = "6e85b71b37adcd28867af5b5d39c24bcfd174718172edb1596dddcc17198b82f";
@@ -84,10 +99,11 @@ test("addresses that differ only by case or spacing share one cache key", async 
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
-  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v7");
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v8");
   assert.equal(HOUSE_VIEW_PRECISION_HEADER, "X-House-View-Precision");
   assert.equal(HOUSE_VIEW_VIEWPOINT_HEADER, "X-House-View-Viewpoint");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, V7_KEY);
   assert.notEqual(hash, V6_KEY);
   assert.notEqual(hash, V5_KEY);
   assert.notEqual(hash, V4_KEY);
@@ -126,6 +142,8 @@ test("a failed picture is remembered only when Google will not succeed later", (
   assert.equal(readMarker(MARKER_NONE), "none");
   assert.equal(readMarker(`  ${MARKER_SATELLITE}\n`), "satellite");
   assert.equal(readMarker(MARKER_APPROXIMATE), "approximate");
+  assert.equal(readMarker(MARKER_MAP), "map");
+  assert.equal(precisionFromMarker("map"), "map");
   assert.equal(readMarker("street"), null);
   assert.equal(precisionFromMarker("satellite"), "exact");
   assert.equal(precisionFromMarker(null), "exact");
@@ -814,7 +832,7 @@ test("street view metadata yields a panorama only when the outdoor search hits",
     pano_id: " pano1 ",
     location: { lat: 38.89, lng: -121.29 },
     copyright: "© Google",
-  }), { status: "OK", pano: { id: "pano1", lat: 38.89, lng: -121.29 }, noPano: false });
+  }), { status: "OK", pano: { id: "pano1", lat: 38.89, lng: -121.29, copyright: "© Google", date: null }, noPano: false });
   assert.deepEqual(parseStreetViewMetadata({ status: "ZERO_RESULTS" }), { status: "ZERO_RESULTS", pano: null, noPano: true });
   assert.deepEqual(parseStreetViewMetadata({ status: "NOT_FOUND" }), { status: "NOT_FOUND", pano: null, noPano: true });
   assert.deepEqual(parseStreetViewMetadata({ status: "REQUEST_DENIED" }), { status: "REQUEST_DENIED", pano: null, noPano: false });
@@ -837,6 +855,9 @@ test("a street with no city gets the business city and state, and Street View op
   assert.deepEqual(businessLocality("123 Main St, Roseville, CA 95678", "CA"), { city: "Roseville", state: "CA" });
   assert.deepEqual(businessLocality("123 Main St, Roseville, CA 95678", ""), { city: "Roseville", state: "CA" });
   assert.deepEqual(businessLocality("123 Main St", "CA"), { city: null, state: "CA" });
+  assert.deepEqual(businessLocality("Rocklin, CA", ""), { city: "Rocklin", state: "CA" });
+  assert.deepEqual(businessLocality("Rocklin, CA 95677", "CA"), { city: "Rocklin", state: "CA" });
+  assert.equal(qualifyAddress("3136 Declaration Ave", "Rocklin", "CA"), "3136 Declaration Ave, Rocklin, CA");
   assert.deepEqual(businessLocality("", "nope"), { city: null, state: null });
 
   assert.equal(qualifyAddress("3136 Declaration Ave", "Roseville", "CA"), "3136 Declaration Ave, Roseville, CA");
@@ -950,4 +971,171 @@ test("a real storage failure is still a storage failure", async () => {
     },
   };
   assert.equal(await missingObject({ message: "nope", originalError: broken }), false);
+});
+
+function squarePolygon(lat: number, lng: number, span = 0.0002) {
+  return {
+    type: "Polygon",
+    coordinates: [[
+      [lng - span, lat - span],
+      [lng + span, lat - span],
+      [lng + span, lat + span],
+      [lng - span, lat + span],
+      [lng - span, lat - span],
+    ]],
+  };
+}
+
+test("search destinations prefers an entrance, then a matched building, then a rooftop", () => {
+  const request = destinationsSearchRequest(SIERRA, "test-key");
+  assert.equal(request.url, DESTINATIONS_URL);
+  assert.equal(request.url, "https://geocode.googleapis.com/v4/geocode/destinations");
+  assert.equal(request.url.includes("test-key"), false);
+  assert.equal(request.headers["X-Goog-Api-Key"], "test-key");
+  assert.equal(request.headers["X-Goog-FieldMask"].includes("destinations.entrances.location"), true);
+  assert.equal(request.headers["X-Goog-FieldMask"].includes("destinations.primary.displayPolygon"), true);
+  assert.deepEqual(request.body, { addressQuery: { addressQuery: SIERRA }, regionCode: "US" });
+  assert.equal(destinationsOk(200, { destinations: [] }), true);
+  assert.equal(destinationsOk(200, { error: { status: "INVALID_ARGUMENT" } }), false);
+  assert.equal(destinationsOk(500, { destinations: [] }), false);
+
+  const entrance = chooseDestinationTarget(SIERRA, {
+    destinations: [{
+      primary: {
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        structureType: "BUILDING",
+        location: { latitude: 38.8915, longitude: -121.2935 },
+        displayPolygon: squarePolygon(38.8915, -121.2935),
+      },
+      entrances: [
+        { location: { latitude: 38.8912, longitude: -121.2935 }, tags: ["SIDE"] },
+        { location: { latitude: 38.8914, longitude: -121.2935 }, tags: ["PREFERRED"] },
+      ],
+      navigationPoints: [{ location: { latitude: 38.8917, longitude: -121.2935 } }],
+    }],
+  });
+  assert.equal(entrance?.kind, "entrance");
+  assert.equal(entrance?.pin, true);
+  assert.equal(entrance?.lat, 38.8914);
+  assert.equal(entrance?.navigation.length, 1);
+
+  const building = chooseDestinationTarget(SIERRA, {
+    destinations: [{
+      primary: {
+        formattedAddress: "Sierra View Ct, Lincoln, CA 95648, USA",
+        structureType: "GROUNDS",
+        location: { latitude: 1, longitude: 2 },
+      },
+      subDestinations: [{
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        postalAddress: { addressLines: ["92 Sierra View Ct"] },
+        structureType: "BUILDING",
+        displayPolygon: squarePolygon(38.8915, -121.2935),
+      }],
+    }],
+  });
+  assert.equal(building?.kind, "building");
+  assert.equal(building?.pin, true);
+  const center = outlineCentroid(squarePolygon(38.8915, -121.2935));
+  assert.ok(center);
+  assert.ok(Math.abs((building?.lat ?? 0) - center.lat) < 1e-6);
+  assert.ok(Math.abs((building?.lng ?? 0) - center.lng) < 1e-6);
+
+  assert.equal(chooseDestinationTarget(SIERRA, {
+    destinations: [{
+      primary: {
+        formattedAddress: "90 Sierra View Ct, Lincoln, CA 95648, USA",
+        structureType: "BUILDING",
+        location: { latitude: 1, longitude: 2 },
+        displayPolygon: squarePolygon(1, 2),
+      },
+      entrances: [{ location: { latitude: 1, longitude: 2 }, tags: ["PREFERRED"] }],
+    }],
+  }), null);
+
+  assert.equal(chooseDestinationTarget(SIERRA, {
+    destinations: [{
+      primary: {
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        structureType: "GROUNDS",
+        location: { latitude: 10, longitude: 20 },
+      },
+    }],
+  }), null);
+
+  const roof = chooseDestinationTarget(SIERRA, {
+    destinations: [{
+      primary: {
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        structureType: "POINT",
+        location: { latitude: 38.89, longitude: -121.29 },
+      },
+    }],
+  });
+  assert.deepEqual(roof && { lat: roof.lat, lng: roof.lng, kind: roof.kind, pin: roof.pin }, {
+    lat: 38.89, lng: -121.29, kind: "rooftop", pin: true,
+  });
+
+  assert.equal(chooseGeocodeTarget({
+    status: "OK",
+    results: [{ geometry: { location_type: "ROOFTOP", location: { lat: 4, lng: 5 } } }],
+  })?.kind, "rooftop");
+  assert.equal(chooseGeocodeTarget({
+    status: "OK",
+    results: [{ geometry: { location_type: "RANGE_INTERPOLATED", location: { lat: 4, lng: 5 } } }],
+  }), null);
+  assert.equal(chooseGeocodeTarget({
+    status: "OK",
+    results: [{ geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 4, lng: 5 } } }],
+  }), null);
+});
+
+test("the street photo is the closest Google panorama on the road side", () => {
+  const target = { lat: 38.891, lng: -121.293 };
+  const nav = [offsetByMeters(target.lat, target.lng, 20, 0)];
+  const points = metadataSamplePoints(target, nav);
+  assert.equal(PANO_SAMPLE_LIMIT, 15);
+  assert.equal(points.length, 15);
+  assert.deepEqual(points[0], target);
+  assert.deepEqual(points[1], nav[0]);
+  const ring = distanceMeters(points[2].lat, points[2].lng, target.lat, target.lng);
+  assert.ok(ring > 14 && ring < 16, `expected about 15m, got ${ring}`);
+
+  assert.equal(streetViewFov(15), 80);
+  assert.equal(streetViewFov(100), 35);
+  const mid = streetViewFov(30);
+  assert.ok(mid >= 50 && mid <= 56, `expected about 53, got ${mid}`);
+
+  const near = offsetByMeters(target.lat, target.lng, 16, 0);
+  const far = offsetByMeters(target.lat, target.lng, 55, 0);
+  const back = offsetByMeters(target.lat, target.lng, 16, 180);
+  const google = (id: string, point: { lat: number; lng: number }, date: string): {
+    id: string; lat: number; lng: number; copyright: string; date: string;
+  } => ({ id, ...point, copyright: "© Google", date });
+  const best = chooseBestPano([
+    google("far", far, "2024-06"),
+    google("back", back, "2024-06"),
+    google("near", near, "2016-01"),
+    { id: "realtor", ...near, copyright: "© 2024 Hometown Realty", date: "2024-06" },
+  ], target, nav);
+  assert.equal(best?.id, "near");
+  assert.equal(isGoogleCopyright("© Google, Inc."), true);
+  assert.equal(isGoogleCopyright("© 2024 Hometown Realty"), false);
+  assert.equal(isGoogleCopyright(""), false);
+
+  const newer = chooseBestPano([
+    google("old", near, "2012-03"),
+    google("new", { ...near }, "2024-08"),
+  ], target, nav);
+  assert.equal(newer?.id, "new");
+
+  const pinned = hybridMapUrl(38.8912, -121.2934, "test-key", true);
+  assert.match(pinned, /maptype=hybrid/);
+  assert.match(pinned, /zoom=19/);
+  assert.match(pinned, /size=640x360/);
+  assert.match(pinned, /scale=2/);
+  assert.match(pinned, /markers=/);
+  const bare = hybridMapUrl(38.8912, -121.2934, "test-key", false);
+  assert.equal(bare.includes("markers="), false);
+  assert.match(bare, /maptype=hybrid/);
 });

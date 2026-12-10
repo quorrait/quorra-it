@@ -52,13 +52,13 @@ create trigger customer_house_photos_guard
 revoke all on function public.customer_house_photo_guard() from public, anon;
 grant execute on function public.customer_house_photo_guard() to authenticated;
 
--- Same business scope as jobs and customers: account_id(), billing, and the screen that shows the house.
+-- Same account and feature check as customers: customers or import, plus billing.
 create policy "read customer_house_photos" on public.customer_house_photos
   for select to authenticated
   using (
     owner_id = (select public.account_id())
     and (select public.billing_can_read())
-    and (select public.can_any(array['jobs', 'customers', 'leads', 'calendar']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 create policy "insert customer_house_photos" on public.customer_house_photos
@@ -66,7 +66,7 @@ create policy "insert customer_house_photos" on public.customer_house_photos
   with check (
     owner_id = (select public.account_id())
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 create policy "update customer_house_photos" on public.customer_house_photos
@@ -74,12 +74,12 @@ create policy "update customer_house_photos" on public.customer_house_photos
   using (
     owner_id = (select public.account_id())
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   )
   with check (
     owner_id = (select public.account_id())
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 create policy "delete customer_house_photos" on public.customer_house_photos
@@ -87,7 +87,7 @@ create policy "delete customer_house_photos" on public.customer_house_photos
   using (
     owner_id = (select public.account_id())
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 revoke all on table public.customer_house_photos from public, anon, authenticated;
@@ -101,7 +101,7 @@ create policy "read house photos"
     bucket_id = 'house-photos'
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_can_read())
-    and (select public.can_any(array['jobs', 'customers', 'leads', 'calendar']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 create policy "insert house photos"
@@ -110,7 +110,7 @@ create policy "insert house photos"
     bucket_id = 'house-photos'
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 create policy "update house photos"
@@ -119,13 +119,13 @@ create policy "update house photos"
     bucket_id = 'house-photos'
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   )
   with check (
     bucket_id = 'house-photos'
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 create policy "delete house photos"
@@ -134,7 +134,7 @@ create policy "delete house photos"
     bucket_id = 'house-photos'
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
-    and (select public.can_any(array['jobs', 'customers']))
+    and (select public.can_any(array['customers', 'import']))
   );
 
 do $$

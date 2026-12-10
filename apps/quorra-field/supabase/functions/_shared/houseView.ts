@@ -11,9 +11,10 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
  * v4 drew a pin on that geometric center.
  * v5 left the pin off an imprecise satellite photo.
  * v6 aimed a coarse point at the nearest houses, or stored a satellite image.
- * v7 keys are `v7|` plus the address sent to Google, so those photos are left unused.
+ * v7 accepted only a rooftop or a Places hit within 30m, and stored no map.
+ * v8 keys are `v8|` plus the address sent to Google, so those photos are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v7";
+export const HOUSE_VIEW_CACHE_VERSION = "v8";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -64,6 +65,8 @@ export const MARKER_SATELLITE = "no street view, used satellite";
 export const MARKER_APPROXIMATE = "approximate location, used satellite";
 /** Written alone when Google had no picture to store. */
 export const MARKER_NONE = "none";
+/** Written beside the jpeg when the picture is a hybrid map, not a street photo. */
+export const MARKER_MAP = "map";
 
 /** Sent on the image response so the app can caption an imprecise photo. `none` means no photo was returned. */
 export const HOUSE_VIEW_PRECISION_HEADER = "X-House-View-Precision";
@@ -74,9 +77,9 @@ export const HOUSE_VIEW_VIEWPOINT_HEADER = "X-House-View-Viewpoint";
 const MAX_ADDRESS = 200;
 const TRANSIENT_METADATA = new Set(["OVER_QUERY_LIMIT", "REQUEST_DENIED", "UNKNOWN_ERROR"]);
 
-export type HouseViewMarker = "satellite" | "approximate" | "none";
+export type HouseViewMarker = "satellite" | "approximate" | "none" | "map";
 
-export type HouseViewPrecision = "exact" | "approximate" | "none";
+export type HouseViewPrecision = "exact" | "approximate" | "none" | "map";
 
 export type GoogleOutcome =
   | { action: "image"; marker: "satellite" | null }
@@ -115,14 +118,22 @@ export function addressHasLocality(address: string): boolean {
 }
 
 /**
- * City from a business address "street, city, ST ZIP", and the state column when it is a US code.
- * The parsed state is used when the column is blank.
+ * City and state from the business profile.
+ * A full "street, city, ST ZIP" works, and so does "City, ST" such as "Rocklin, CA".
+ * The state column wins when it is a US code. The parsed state is used when the column is blank.
  */
 export function businessLocality(address: string | null | undefined, state: string | null | undefined): { city: string | null; state: string | null } {
   const text = (address ?? "").replace(/\s+/g, " ").trim();
   const match = text.match(/^(.*?),\s*([^,]+?),\s*([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/);
-  const parsedCity = match?.[2]?.trim() ?? "";
-  const parsedState = match?.[3]?.toUpperCase() ?? "";
+  let parsedCity = match?.[2]?.trim() ?? "";
+  let parsedState = match?.[3]?.toUpperCase() ?? "";
+  if (!parsedCity) {
+    const cityState = text.match(/^([^,\d]+?),\s*([A-Za-z]{2})(?:\s+\d{5}(?:-\d{4})?)?$/);
+    if (cityState && isUsState(cityState[2])) {
+      parsedCity = cityState[1].trim();
+      parsedState = cityState[2].toUpperCase();
+    }
+  }
   const column = (state ?? "").trim().toUpperCase();
   const resolvedState = isUsState(column) ? column : (isUsState(parsedState) ? parsedState : null);
   const city = parsedCity && !/\d/.test(parsedCity) ? parsedCity : null;
@@ -179,11 +190,13 @@ export function readMarker(text: string): HouseViewMarker | null {
   if (value === MARKER_SATELLITE) return "satellite";
   if (value === MARKER_APPROXIMATE) return "approximate";
   if (value === MARKER_NONE) return "none";
+  if (value === MARKER_MAP) return "map";
   return null;
 }
 
-/** Street photos and pinned satellite images are exact. Only the approximate marker is not. */
+/** A street photo is exact. A hybrid map is map. An approximate marker is the old imprecise caption. */
 export function precisionFromMarker(marker: HouseViewMarker | null): HouseViewPrecision {
+  if (marker === "map") return "map";
   return marker === "approximate" ? "approximate" : "exact";
 }
 
@@ -222,6 +235,9 @@ export type OutdoorPano = {
   id: string;
   lat: number;
   lng: number;
+  copyright: string;
+  /** YYYY-MM from Street View metadata, when Google sent one. */
+  date: string | null;
 };
 
 export type StreetViewMeta = {
@@ -701,13 +717,17 @@ export function parseStreetViewMetadata(payload: unknown): StreetViewMeta {
     status?: unknown;
     pano_id?: unknown;
     location?: { lat?: unknown; lng?: unknown };
+    copyright?: unknown;
+    date?: unknown;
   };
   const status = typeof body.status === "string" ? body.status : undefined;
   const lat = finiteCoord(body.location?.lat, 90);
   const lng = finiteCoord(body.location?.lng, 180);
   const id = typeof body.pano_id === "string" ? body.pano_id.trim() : "";
   if (status === "OK" && id && lat != null && lng != null) {
-    return { status, pano: { id, lat, lng }, noPano: false };
+    const copyright = typeof body.copyright === "string" ? body.copyright.trim() : "";
+    const date = typeof body.date === "string" && /^\d{4}-\d{2}$/.test(body.date.trim()) ? body.date.trim() : null;
+    return { status, pano: { id, lat, lng, copyright, date }, noPano: false };
   }
   return { status, pano: null, noPano: status === "OK" || NO_PANO_STATUS.has(status ?? "") };
 }
@@ -718,6 +738,360 @@ export function aimedStreetViewUrl(panoId: string, heading: number, key: string,
   const aim = compassHeading(heading);
   const frame = Math.round(fov);
   return `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&pano=${pano}&heading=${aim}&fov=${frame}&pitch=${STREET_VIEW_PITCH}&key=${key}`;
+}
+
+/**
+ * Geocoding API v4 SearchDestinations. Replaces the experimental v3 BUILDING_AND_ENTRANCES lookup.
+ * Billed on the Geocoding SKU (Essentials). The key is a header, never part of the URL.
+ */
+export const DESTINATIONS_URL = "https://geocode.googleapis.com/v4/geocode/destinations";
+export const DESTINATIONS_FIELD_MASK = [
+  "destinations.primary.formattedAddress",
+  "destinations.primary.postalAddress",
+  "destinations.primary.structureType",
+  "destinations.primary.location",
+  "destinations.primary.displayPolygon",
+  "destinations.containingPlaces.formattedAddress",
+  "destinations.containingPlaces.postalAddress",
+  "destinations.containingPlaces.structureType",
+  "destinations.containingPlaces.location",
+  "destinations.containingPlaces.displayPolygon",
+  "destinations.subDestinations.formattedAddress",
+  "destinations.subDestinations.postalAddress",
+  "destinations.subDestinations.structureType",
+  "destinations.subDestinations.location",
+  "destinations.subDestinations.displayPolygon",
+  "destinations.entrances.location",
+  "destinations.entrances.tags",
+  "destinations.navigationPoints.location",
+].join(",");
+
+export type DestinationsRequest = {
+  url: string;
+  headers: {
+    "Content-Type": "application/json";
+    "X-Goog-Api-Key": string;
+    "X-Goog-FieldMask": string;
+  };
+  body: {
+    addressQuery: { addressQuery: string };
+    regionCode: "US";
+  };
+};
+
+export function destinationsSearchRequest(address: string, key: string): DestinationsRequest {
+  return {
+    url: DESTINATIONS_URL,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": key,
+      "X-Goog-FieldMask": DESTINATIONS_FIELD_MASK,
+    },
+    body: { addressQuery: { addressQuery: address }, regionCode: "US" },
+  };
+}
+
+/** HTTP 2xx and no error object. An empty destinations list is a real answer. */
+export function destinationsOk(httpStatus: number, body: unknown): boolean {
+  if (httpStatus < 200 || httpStatus >= 300) return false;
+  if (!body || typeof body !== "object") return false;
+  return (body as { error?: unknown }).error == null;
+}
+
+export type HouseTargetKind = "entrance" | "building" | "rooftop";
+
+export type HouseTarget = {
+  lat: number;
+  lng: number;
+  kind: HouseTargetKind;
+  /** A red pin is drawn only for an address-matched building or entrance, or a rooftop. */
+  pin: boolean;
+  navigation: { lat: number; lng: number }[];
+};
+
+const ROOFTOP_STRUCTURES = new Set(["POINT", "BUILDING", "SECTION"]);
+
+type PlaceViewRaw = {
+  formattedAddress?: unknown;
+  postalAddress?: { addressLines?: unknown };
+  structureType?: unknown;
+  location?: { latitude?: unknown; longitude?: unknown };
+  displayPolygon?: unknown;
+};
+
+function asPlace(raw: unknown): PlaceViewRaw | null {
+  if (!raw || typeof raw !== "object") return null;
+  return raw as PlaceViewRaw;
+}
+
+function placeLines(place: PlaceViewRaw): string {
+  const lines = place.postalAddress?.addressLines;
+  if (!Array.isArray(lines)) return "";
+  return lines.filter((line): line is string => typeof line === "string").join(" ");
+}
+
+/** The place is this house when its street number matches the request. */
+function placeMatchesAddress(requested: string, place: PlaceViewRaw): boolean {
+  if (!streetNumberToken(requested)) return false;
+  const formatted = typeof place.formattedAddress === "string" ? place.formattedAddress : "";
+  if (formatted && formattedAddressMatchesStreetNumber(requested, formatted)) return true;
+  const lines = placeLines(place);
+  return Boolean(lines) && formattedAddressMatchesStreetNumber(requested, lines);
+}
+
+function placeLocation(place: PlaceViewRaw): { lat: number; lng: number } | null {
+  const lat = finiteCoord(place.location?.latitude, 90);
+  const lng = finiteCoord(place.location?.longitude, 180);
+  if (lat == null || lng == null) return null;
+  return { lat, lng };
+}
+
+function ringCentroid(ring: unknown): { lat: number; lng: number; area: number } | null {
+  if (!Array.isArray(ring)) return null;
+  const pts = ring.filter((point): point is number[] => (
+    Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1])
+  ));
+  if (pts.length >= 2) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) pts.pop();
+  }
+  if (pts.length < 3) return null;
+  let area2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    const cross = x1 * y2 - x2 * y1;
+    area2 += cross;
+    cx += (x1 + x2) * cross;
+    cy += (y1 + y2) * cross;
+  }
+  if (Math.abs(area2) < 1e-14) {
+    const lng = pts.reduce((sum, point) => sum + point[0], 0) / pts.length;
+    const lat = pts.reduce((sum, point) => sum + point[1], 0) / pts.length;
+    return { lat, lng, area: 0 };
+  }
+  return { lng: cx / (3 * area2), lat: cy / (3 * area2), area: Math.abs(area2 / 2) };
+}
+
+/** Centroid of a GeoJSON Polygon or MultiPolygon. Coordinates are [lng, lat]. */
+export function outlineCentroid(polygon: unknown): { lat: number; lng: number } | null {
+  if (!polygon || typeof polygon !== "object") return null;
+  const shape = polygon as { type?: unknown; coordinates?: unknown };
+  const rings: unknown[] = [];
+  if (shape.type === "Polygon" && Array.isArray(shape.coordinates)) rings.push(shape.coordinates[0]);
+  if (shape.type === "MultiPolygon" && Array.isArray(shape.coordinates)) {
+    for (const poly of shape.coordinates) {
+      if (Array.isArray(poly)) rings.push(poly[0]);
+    }
+  }
+  let best: { lat: number; lng: number; area: number } | null = null;
+  for (const ring of rings) {
+    const centroid = ringCentroid(ring);
+    if (!centroid) continue;
+    if (!best || centroid.area > best.area) best = centroid;
+  }
+  if (!best || Math.abs(best.lat) > 90 || Math.abs(best.lng) > 180) return null;
+  return { lat: best.lat, lng: best.lng };
+}
+
+function buildingPlaces(dest: { primary?: unknown; containingPlaces?: unknown; subDestinations?: unknown }): PlaceViewRaw[] {
+  const out: PlaceViewRaw[] = [];
+  for (const raw of [dest.primary, ...(Array.isArray(dest.containingPlaces) ? dest.containingPlaces : []), ...(Array.isArray(dest.subDestinations) ? dest.subDestinations : [])]) {
+    const place = asPlace(raw);
+    if (place && place.structureType === "BUILDING") out.push(place);
+  }
+  return out;
+}
+
+function navigationPoints(dest: { navigationPoints?: unknown }): { lat: number; lng: number }[] {
+  if (!Array.isArray(dest.navigationPoints)) return [];
+  const out: { lat: number; lng: number }[] = [];
+  for (const raw of dest.navigationPoints) {
+    if (!raw || typeof raw !== "object") continue;
+    const point = placeLocation({ location: (raw as { location?: { latitude?: unknown; longitude?: unknown } }).location });
+    if (point) out.push(point);
+  }
+  return out;
+}
+
+function entrancePoint(dest: { entrances?: unknown }): { lat: number; lng: number } | null {
+  if (!Array.isArray(dest.entrances)) return null;
+  const points: { lat: number; lng: number; preferred: boolean }[] = [];
+  for (const raw of dest.entrances) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as { location?: { latitude?: unknown; longitude?: unknown }; tags?: unknown };
+    const point = placeLocation({ location: row.location });
+    if (!point) continue;
+    const tags = Array.isArray(row.tags) ? row.tags : [];
+    points.push({ ...point, preferred: tags.some((tag) => typeof tag === "string" && tag.toUpperCase() === "PREFERRED") });
+  }
+  return (points.find((point) => point.preferred) ?? points[0]) ?? null;
+}
+
+function destinationUsable(address: string, dest: { primary?: unknown; containingPlaces?: unknown; subDestinations?: unknown }): boolean {
+  const primary = asPlace(dest.primary);
+  if (streetNumberToken(address)) {
+    if (primary && placeMatchesAddress(address, primary)) return true;
+    return buildingPlaces(dest).some((place) => placeMatchesAddress(address, place));
+  }
+  const type = typeof primary?.structureType === "string" ? primary.structureType : "";
+  return ROOFTOP_STRUCTURES.has(type);
+}
+
+/**
+ * Entrance, then an address-matched building outline, then a rooftop-like point.
+ * A grounds-only result, or a building whose street number is a neighbor, is no target.
+ */
+export function chooseDestinationTarget(address: string, payload: unknown): HouseTarget | null {
+  const destinations = payload && typeof payload === "object" ? (payload as { destinations?: unknown }).destinations : undefined;
+  if (!Array.isArray(destinations)) return null;
+  for (const raw of destinations) {
+    if (!raw || typeof raw !== "object") continue;
+    const dest = raw as { primary?: unknown; containingPlaces?: unknown; subDestinations?: unknown; entrances?: unknown; navigationPoints?: unknown };
+    if (!destinationUsable(address, dest)) continue;
+    const navigation = navigationPoints(dest);
+    const entrance = entrancePoint(dest);
+    if (entrance) return { ...entrance, kind: "entrance", pin: true, navigation };
+    for (const place of buildingPlaces(dest)) {
+      if (!placeMatchesAddress(address, place)) continue;
+      const centroid = outlineCentroid(place.displayPolygon);
+      if (centroid) return { ...centroid, kind: "building", pin: true, navigation };
+    }
+    const primary = asPlace(dest.primary);
+    const type = typeof primary?.structureType === "string" ? primary.structureType : "";
+    if (primary && ROOFTOP_STRUCTURES.has(type) && (!streetNumberToken(address) || placeMatchesAddress(address, primary))) {
+      const roof = placeLocation(primary);
+      if (roof) return { ...roof, kind: "rooftop", pin: true, navigation };
+    }
+  }
+  return null;
+}
+
+/** v3 geocode fallback. Only a ROOFTOP point is a house. A range or a center is not. */
+export function chooseGeocodeTarget(payload: unknown): HouseTarget | null {
+  const point = pickHousePoint(payload);
+  if (!point || point.locationType !== "ROOFTOP") return null;
+  return { lat: point.lat, lng: point.lng, kind: "rooftop", pin: true, navigation: [] };
+}
+
+/** Move `meters` from a point. Bearing 0 is north. */
+export function offsetByMeters(lat: number, lng: number, meters: number, bearingDeg: number): { lat: number; lng: number } {
+  const rad = (compassHeading(bearingDeg) * Math.PI) / 180;
+  const north = meters * Math.cos(rad);
+  const east = meters * Math.sin(rad);
+  const dLat = north / METERS_PER_DEGREE;
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const dLng = Math.abs(cosLat) < 1e-6 ? 0 : east / (METERS_PER_DEGREE * cosLat);
+  return { lat: lat + dLat, lng: lng + dLng };
+}
+
+/** How many Street View metadata calls one address may make. */
+export const PANO_SAMPLE_LIMIT = 15;
+export const PANO_RING_METERS = [15, 25, 40] as const;
+const PANO_RING_BEARINGS = [0, 45, 90, 135, 180, 225, 270, 315];
+
+/** Target, then navigation points, then rings at 15m, 25m, and 40m. Never more than 15. */
+export function metadataSamplePoints(
+  target: { lat: number; lng: number },
+  navigation: { lat: number; lng: number }[],
+  limit = PANO_SAMPLE_LIMIT,
+): { lat: number; lng: number }[] {
+  const points: { lat: number; lng: number }[] = [];
+  const seen = new Set<string>();
+  const push = (point: { lat: number; lng: number }) => {
+    if (points.length >= limit) return;
+    const key = `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    points.push(point);
+  };
+  push(target);
+  for (const point of navigation) push(point);
+  for (const meters of PANO_RING_METERS) {
+    for (const bearing of PANO_RING_BEARINGS) push(offsetByMeters(target.lat, target.lng, meters, bearing));
+  }
+  return points;
+}
+
+/** User and realtor panoramas are not a photo of the house. */
+export function isGoogleCopyright(copyright: string | null | undefined): boolean {
+  return /google/i.test(copyright ?? "");
+}
+
+/** Months since 2000-01. Missing or unreadable dates score as oldest. */
+export function panoDateValue(date: string | null | undefined): number {
+  const match = date?.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return 0;
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return 0;
+  return (Number(match[1]) - 2000) * 12 + month;
+}
+
+/**
+ * Higher is better. Distance peaks at 16m and falls off hard past 40m.
+ * A panorama on the navigation-point side of the house beats one in the backyard.
+ * A newer Google date wins when distance and side are the same.
+ */
+export function panoScore(
+  pano: { lat: number; lng: number; date?: string | null },
+  target: { lat: number; lng: number },
+  navigation: { lat: number; lng: number }[],
+): number {
+  const meters = distanceMeters(pano.lat, pano.lng, target.lat, target.lng);
+  let score = 80 - Math.abs(meters - 16) * 2;
+  if (meters > 40) score -= 40;
+  const nav = navigation[0];
+  if (nav) {
+    const toRoadLat = nav.lat - target.lat;
+    const toRoadLng = nav.lng - target.lng;
+    const toPanoLat = pano.lat - target.lat;
+    const toPanoLng = pano.lng - target.lng;
+    if (toRoadLat * toPanoLat + toRoadLng * toPanoLng > 0) score += 25;
+  }
+  score += panoDateValue(pano.date) * 0.15;
+  return score;
+}
+
+/** The best Google-copyright panorama. The same pano id is kept once. */
+export function chooseBestPano(
+  panos: OutdoorPano[],
+  target: { lat: number; lng: number },
+  navigation: { lat: number; lng: number }[],
+): OutdoorPano | null {
+  const byId = new Map<string, OutdoorPano>();
+  for (const pano of panos) {
+    if (!isGoogleCopyright(pano.copyright) || byId.has(pano.id)) continue;
+    byId.set(pano.id, pano);
+  }
+  let best: OutdoorPano | null = null;
+  let bestScore = -Infinity;
+  for (const pano of byId.values()) {
+    const score = panoScore(pano, target, navigation);
+    if (score > bestScore) {
+      best = pano;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** Field of view that frames about 15m of facade, clamped to 35–80°. */
+export const STREET_FOV_MIN = 35;
+export const STREET_FOV_MAX = 80;
+export function streetViewFov(distanceM: number): number {
+  const dist = Math.max(distanceM, 1);
+  const degrees = (2 * Math.atan(15 / dist) * 180) / Math.PI;
+  return Math.round(Math.min(STREET_FOV_MAX, Math.max(STREET_FOV_MIN, degrees)));
+}
+
+/** Hybrid map at the lot. The pin is omitted only when the caller has no precise target. */
+export function hybridMapUrl(lat: number, lng: number, key: string, pin = true): string {
+  const loc = formatLatLng(lat, lng);
+  const marker = pin ? `&markers=${encodeURIComponent(`color:red|${loc}`)}` : "";
+  return `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(loc)}&zoom=19&size=${HOUSE_VIEW_IMAGE_SIZE}&scale=2&maptype=hybrid${marker}&key=${key}`;
 }
 
 export function satelliteZoom(locationType: HouseLocationType): number {

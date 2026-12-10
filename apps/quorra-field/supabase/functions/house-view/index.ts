@@ -1,50 +1,55 @@
 // Signed-in only. Each address is fetched from Google at most once and kept in the private house-views bucket.
 // Needs GOOGLE_MAPS_API_KEY and migration 0061_house_view_cache.sql.
-// The "Dispatch house view" key allows Street View Static API, Geocoding, and Places API (New).
-// An address with no city, state, or ZIP gets the business city and state appended before geocoding.
-// Geocoding is biased to the US. A photo is returned only for a rooftop or a Places street_address/premise
-// whose outdoor panorama is within 30m. Otherwise the response is 204 with X-House-View-Precision: none.
-// Satellite images are not requested. Cache keys are v7. Deploy with JWT checking ON.
+// SearchDestinations (Geocoding API v4) is the lookup. It is billed on the Geocoding SKU.
+// v3 geocoding is used only when that call errors. Places is not called.
+// An address with no city, state, or ZIP gets the business city and state appended.
+// A photo is a Google Street View panorama aimed at the entrance, the matched building, or the rooftop.
+// With no usable panorama, a hybrid map with a pin is returned for those same targets.
+// Anything coarser is 204 with X-House-View-Precision: none. Cache keys are v8. JWT checking stays ON.
 // The key stays on the server. Storage and the miss table use the service role.
 import { accountOwner, admin, corsHeaders, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import {
-  GOOD_STREET_RADIUS_M,
   HOUSE_VIEW_BUCKET,
   HOUSE_VIEW_MISS_WINDOW_SECONDS,
   HOUSE_VIEW_PRECISION_HEADER,
   HOUSE_VIEW_VIEWPOINT_HEADER,
+  MARKER_MAP,
   MARKER_NONE,
   addressHasLocality,
   addressKey,
+  aimedStreetViewUrl,
+  bearingDegrees,
   businessLocality,
-  chooseHousePoint,
+  chooseBestPano,
+  chooseDestinationTarget,
+  chooseGeocodeTarget,
+  destinationsOk,
+  destinationsSearchRequest,
+  distanceMeters,
   formatLatLng,
   geocodeDefinitive,
-  geocodePointFallback,
   geocodeUrl,
   googleOutcome,
   googleStatusFallback,
   houseViewFallback,
+  hybridMapUrl,
   imagePath,
   markerPath,
+  metadataSamplePoints,
   metadataUrl,
   missingObject,
   missAllowed,
   normalizeAddress,
   parseStreetViewMetadata,
   parseViewpoint,
-  pickHousePoint,
-  placesDecision,
-  placesPointFallback,
-  placesSearchRequest,
-  placesStatusFallback,
   pointPath,
   precisionFromMarker,
   qualifyAddress,
   readMarker,
-  streetPhoto,
-  unclearStreetFallback,
+  streetViewFov,
+  type HouseTarget,
   type HouseViewPrecision,
+  type OutdoorPano,
 } from "../_shared/houseView.ts";
 
 const EXPOSE_HEADERS = `${HOUSE_VIEW_PRECISION_HEADER}, ${HOUSE_VIEW_VIEWPOINT_HEADER}`;
@@ -146,9 +151,9 @@ async function geocodeHouse(address: string, key: string): Promise<GoogleFetch> 
   return { body, httpStatus: res.status, ok: statusLine == null };
 }
 
-/** Places Text Search. Called only when Geocoding has no rooftop or range-interpolated point. */
-async function placesHouse(address: string, key: string): Promise<GoogleFetch> {
-  const request = placesSearchRequest(address, key);
+/** SearchDestinations. A transport error or a non-2xx body is not ok, so v3 geocoding can run. */
+async function destinationsHouse(address: string, key: string): Promise<GoogleFetch> {
+  const request = destinationsSearchRequest(address, key);
   let res: Response;
   try {
     res = await fetch(request.url, {
@@ -158,13 +163,15 @@ async function placesHouse(address: string, key: string): Promise<GoogleFetch> {
       body: JSON.stringify(request.body),
     });
   } catch {
-    console.error(houseViewFallback("places fetch failed"));
+    console.error(houseViewFallback("destinations fetch failed"));
     return { body: null, httpStatus: 0, ok: false };
   }
   const body = await googleJson(res);
-  const statusLine = placesStatusFallback(res.status, body, key);
-  if (statusLine) console.error(statusLine);
-  return { body, httpStatus: res.status, ok: statusLine == null };
+  if (!destinationsOk(res.status, body)) {
+    console.error(houseViewFallback(`destinations HTTP ${res.status}`, key));
+    return { body, httpStatus: res.status, ok: false };
+  }
+  return { body, httpStatus: res.status, ok: true };
 }
 
 type MetadataFetch = {
@@ -241,8 +248,60 @@ async function addressForGeocode(userId: string, address: string): Promise<strin
   return normalizeAddress(qualifyAddress(address, loc.city, loc.state));
 }
 
-function rooftopOnly(body: unknown): boolean {
-  return pickHousePoint(body)?.locationType === "ROOFTOP";
+const SAMPLE_METADATA_RADIUS_M = 20;
+
+/** Null when every metadata call failed in transit. An empty list is a real miss. */
+async function gatherPanos(target: HouseTarget, key: string): Promise<OutdoorPano[] | null> {
+  const points = metadataSamplePoints(target, target.navigation);
+  const panos: OutdoorPano[] = [];
+  let answered = 0;
+  for (const point of points) {
+    const fetched = await outdoorMetadata(point.lat, point.lng, key, SAMPLE_METADATA_RADIUS_M);
+    if (!fetched) continue;
+    answered += 1;
+    if (fetched.meta.pano) panos.push(fetched.meta.pano);
+  }
+  if (answered === 0) return null;
+  return panos;
+}
+
+async function fetchPicture(url: string): Promise<{ bytes: Uint8Array; type: string } | "none" | "fail"> {
+  let img: Response;
+  try {
+    img = await fetch(url, { cache: "no-store" });
+  } catch {
+    console.error("house-view picture fetch failed");
+    return "fail";
+  }
+  const outcome = googleOutcome("OK", img.ok, img.status);
+  if (outcome.action === "fail") {
+    await img.body?.cancel();
+    return "fail";
+  }
+  if (outcome.action !== "image" || outcome.marker === "satellite") {
+    await img.body?.cancel();
+    return "none";
+  }
+  const bytes = new Uint8Array(await img.arrayBuffer());
+  if (bytes.byteLength === 0) return "fail";
+  return { bytes, type: mediaType(img.headers.get("Content-Type")) };
+}
+
+async function storeImage(
+  hash: string,
+  bytes: Uint8Array,
+  type: string,
+  viewpoint: { lat: number; lng: number },
+  marker: typeof MARKER_MAP | null,
+): Promise<void> {
+  await upload(imagePath(hash), bytes, type);
+  await storeViewpoint(hash, viewpoint);
+  if (marker) {
+    await upload(markerPath(hash), new TextEncoder().encode(marker), "text/plain");
+    return;
+  }
+  const removed = await admin().storage.from(HOUSE_VIEW_BUCKET).remove([markerPath(hash)]);
+  if (removed.error && !(await missingObject(removed.error))) console.error(removed.error);
 }
 
 handler(async (req) => {
@@ -270,78 +329,54 @@ handler(async (req) => {
 
   await chargeMiss(user.id);
 
-  const geocoded = await geocodeHouse(address, key);
-  const rooftop = rooftopOnly(geocoded.body);
-  if (geocoded.ok && !rooftop) console.error(geocodePointFallback(geocoded.body, key));
-
-  let placesBody: unknown | null = null;
-  let placesOk = true;
-  if (!rooftop) {
-    const placed = await placesHouse(address, key);
-    placesOk = placed.ok;
-    if (placed.ok) {
-      placesBody = placed.body;
-      if (!placesDecision(address, placed.body).point) console.error(placesPointFallback(address, placed.body, key));
+  const found = await destinationsHouse(address, key);
+  let target: HouseTarget | null = null;
+  if (found.ok) {
+    target = chooseDestinationTarget(address, found.body);
+    if (!target) {
+      console.error(houseViewFallback("no destination", key));
+      try { await rememberNone(hash, null); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
+      return noneResponse(null);
+    }
+  } else {
+    const geocoded = await geocodeHouse(address, key);
+    target = chooseGeocodeTarget(geocoded.body);
+    if (!target) {
+      if (!geocodeDefinitive(geocoded.httpStatus, geocoded.body)) throw new HttpError(502, "Could not load the picture");
+      console.error(houseViewFallback("no rooftop", key));
+      try { await rememberNone(hash, null); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
+      return noneResponse(null);
     }
   }
 
-  const choice = chooseHousePoint(address, geocoded.body, placesBody);
-  if (choice.source === "none") {
-    if (!geocodeDefinitive(geocoded.httpStatus, geocoded.body) || !placesOk) {
-      throw new HttpError(502, "Could not load the picture");
-    }
-    console.error(houseViewFallback("no point", key));
-    try { await rememberNone(hash, null); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
-    return noneResponse(null);
+  const panos = await gatherPanos(target, key);
+  if (!panos) throw new HttpError(502, "Could not load the picture");
+  const best = chooseBestPano(panos, target, target.navigation);
+  const viewpoint = { lat: target.lat, lng: target.lng };
+  const viewpointText = formatLatLng(target.lat, target.lng);
+  let pictureUrl: string;
+  let precision: HouseViewPrecision = "exact";
+  if (best) {
+    const meters = distanceMeters(best.lat, best.lng, target.lat, target.lng);
+    pictureUrl = aimedStreetViewUrl(best.id, bearingDegrees(best.lat, best.lng, target.lat, target.lng), key, streetViewFov(meters));
+  } else if (target.pin) {
+    pictureUrl = hybridMapUrl(target.lat, target.lng, key, true);
+    precision = "map";
+  } else {
+    try { await rememberNone(hash, viewpoint); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
+    return noneResponse(viewpointText);
   }
 
-  const near = await outdoorMetadata(choice.point.lat, choice.point.lng, key, GOOD_STREET_RADIUS_M);
-  if (!near) throw new HttpError(502, "Could not load the picture");
-  const decision = streetPhoto(choice, near.meta, key);
-  if (decision.action === "retry") {
-    console.error(
-      googleStatusFallback("metadata", near.httpStatus, near.body, key)
-        ?? houseViewFallback(`metadata status=${near.meta.status ?? "missing"}`, key),
-    );
-    throw new HttpError(502, "Could not load the picture");
+  const picture = await fetchPicture(pictureUrl);
+  if (picture === "fail") throw new HttpError(502, "Could not load the picture");
+  if (picture === "none") {
+    try { await rememberNone(hash, viewpoint); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
+    return noneResponse(viewpointText);
   }
-  if (decision.action === "none") {
-    console.error(unclearStreetFallback(choice.point.locationType, decision.distanceM, key));
-    const viewpoint = decision.viewpoint ? formatLatLng(decision.viewpoint.lat, decision.viewpoint.lng) : null;
-    try { await rememberNone(hash, decision.viewpoint); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
-    return noneResponse(viewpoint);
-  }
-
-  let img: Response;
   try {
-    img = await fetch(decision.url, { cache: "no-store" });
-  } catch {
-    console.error("house-view picture fetch failed");
-    throw new HttpError(502, "Could not load the picture");
-  }
-
-  const outcome = googleOutcome("OK", img.ok, img.status);
-  const viewpoint = formatLatLng(decision.viewpoint.lat, decision.viewpoint.lng);
-  if (outcome.action === "none" || (outcome.action === "image" && outcome.marker === "satellite")) {
-    await img.body?.cancel();
-    try { await rememberNone(hash, decision.viewpoint); } catch (e) { console.error(e instanceof HttpError ? e.message : "house-view store failed"); }
-    return noneResponse(viewpoint);
-  }
-  if (outcome.action === "fail") {
-    await img.body?.cancel();
-    throw new HttpError(502, "Could not load the picture");
-  }
-
-  const bytes = new Uint8Array(await img.arrayBuffer());
-  if (bytes.byteLength === 0) throw new HttpError(502, "Could not load the picture");
-  const type = mediaType(img.headers.get("Content-Type"));
-  try {
-    await upload(imagePath(hash), bytes, type);
-    await storeViewpoint(hash, decision.viewpoint);
-    const removed = await admin().storage.from(HOUSE_VIEW_BUCKET).remove([markerPath(hash)]);
-    if (removed.error && !(await missingObject(removed.error))) console.error(removed.error);
+    await storeImage(hash, picture.bytes, picture.type, viewpoint, precision === "map" ? MARKER_MAP : null);
   } catch (e) {
     console.error(e instanceof HttpError ? e.message : "house-view store failed");
   }
-  return imageResponse(bytes, type, "exact", viewpoint);
+  return imageResponse(picture.bytes, picture.type, precision, viewpointText);
 });

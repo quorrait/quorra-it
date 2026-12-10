@@ -15,13 +15,14 @@ type Props = {
   onStreetHref?: (href: string) => void;
 };
 
-/** House photo from the visit, or a Street View shot only when Google placed the front door. */
+/** Google's view of the house. A tech photo, when someone has saved one, replaces it. */
 export default function HouseView({ address, customerId, onStreetHref }: Props) {
   const toast = useToast();
   const addr = address.trim();
   const [techSrc, setTechSrc] = useState("");
   const [techWidth, setTechWidth] = useState(0);
   const [googleSrc, setGoogleSrc] = useState("");
+  const [googleKind, setGoogleKind] = useState<"street" | "map">("street");
   const [noPhoto, setNoPhoto] = useState(false);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,7 @@ export default function HouseView({ address, customerId, onStreetHref }: Props) 
   useEffect(() => { onStreetHref?.(streetHref); }, [streetHref, onStreetHref]);
 
   useEffect(() => {
-    setTechSrc(""); setTechWidth(0); setGoogleSrc(""); setNoPhoto(false); setFailed(false);
+    setTechSrc(""); setTechWidth(0); setGoogleSrc(""); setGoogleKind("street"); setNoPhoto(false); setFailed(false);
     const search = streetViewUrl(addr, null);
     setStreetHref(search);
     const base = apiBase();
@@ -52,7 +53,9 @@ export default function HouseView({ address, customerId, onStreetHref }: Props) 
         if (dead) return;
         const viewpoint = r.headers.get("X-House-View-Viewpoint");
         setStreetHref(streetViewUrl(addr, viewpoint));
-        if (r.status === 204 || r.headers.get("X-House-View-Precision") === "none") { setNoPhoto(true); return; }
+        const precision = r.headers.get("X-House-View-Precision");
+        if (r.status === 204 || precision === "none") { setNoPhoto(true); return; }
+        if (!dead) setGoogleKind(precision === "map" ? "map" : "street");
         if (!r.ok) { setFailed(true); return; }
         const blob = await r.blob();
         if (blob.size === 0) { setNoPhoto(true); return; }
@@ -101,7 +104,7 @@ export default function HouseView({ address, customerId, onStreetHref }: Props) 
   const src = techSrc || googleSrc;
   const kind = techSrc ? "tech" : "google";
   const pending = !src && !noPhoto && !failed;
-  if (pending && !customerId) return null;
+  if (pending) return null;
 
   return (
     <div className="stack">
@@ -110,13 +113,13 @@ export default function HouseView({ address, customerId, onStreetHref }: Props) 
           <a href={streetHref} target="_blank" rel="noopener" aria-label="Open Street View">
             <img
               src={src}
-              alt={kind === "tech" ? "House photo from the visit" : "Street View of the property"}
+              alt={kind === "tech" ? "House photo from the visit" : googleKind === "map" ? "Map of the property" : "Street View of the property"}
               className={kind}
               style={kind === "tech" && techWidth > 0 ? { maxWidth: techWidth } : undefined}
               onLoad={(e) => { const width = e.currentTarget.naturalWidth; if (kind === "tech" && width > 0) setTechWidth(width); }}
             />
           </a>
-          <div className="house-caption">{kind === "tech" ? "Photo from the visit" : "Google Street View"}</div>
+          <div className="house-caption">{kind === "tech" ? "Photo from the visit" : googleKind === "map" ? "Map view, no street photo here" : "Google Street View"}</div>
         </div>
       ) : noPhoto ? (
         <div className="house-empty">
@@ -126,9 +129,9 @@ export default function HouseView({ address, customerId, onStreetHref }: Props) 
       ) : failed ? (
         <a className="btn block" href={streetHref} target="_blank" rel="noopener">View the house on Google Maps</a>
       ) : null}
-      {customerId && (
-        <label className="btn block" style={busy ? { opacity: 0.55, pointerEvents: "none" } : undefined}>
-          {busy ? "Saving photo..." : techSrc ? "Replace photo" : "Take house photo"}
+      {customerId && !pending && (
+        <label className="btn sm" style={busy ? { opacity: 0.55, pointerEvents: "none" } : undefined}>
+          {busy ? "Saving photo..." : "Replace photo"}
           <input
             type="file"
             accept="image/*"
