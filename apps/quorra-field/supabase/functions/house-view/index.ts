@@ -3,12 +3,14 @@
 // SearchDestinations (Geocoding API v4) is the lookup. It is billed on the Geocoding SKU.
 // v3 geocoding is used only when that call errors. Places is not called.
 // An address with no city, state, or ZIP gets the business city and state appended.
-// A photo is a Google Street View panorama aimed at the entrance, the matched building, or the rooftop.
-// With no usable panorama, a hybrid map with a pin is returned for those same targets.
-// Anything coarser is 204 with X-House-View-Precision: none. Cache keys are v8. JWT checking stays ON.
+// A photo is the nearest Google Street View panorama within 30m, or within 50m if that misses.
+// With no usable panorama, a hybrid map with a pin is returned for an entrance or rooftop target.
+// A route, a grounds result, or a formatted address with no matching street number is 204.
+// Cache keys are v9. JWT checking stays ON.
 // The key stays on the server. Storage and the miss table use the service role.
 import { accountOwner, admin, corsHeaders, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import {
+  GOOD_STREET_RADIUS_M,
   HOUSE_VIEW_BUCKET,
   HOUSE_VIEW_MISS_WINDOW_SECONDS,
   HOUSE_VIEW_PRECISION_HEADER,
@@ -20,7 +22,6 @@ import {
   aimedStreetViewUrl,
   bearingDegrees,
   businessLocality,
-  chooseBestPano,
   chooseDestinationTarget,
   chooseGeocodeTarget,
   destinationsOk,
@@ -30,12 +31,12 @@ import {
   geocodeDefinitive,
   geocodeUrl,
   googleOutcome,
+  googlePanoNear,
   googleStatusFallback,
   houseViewFallback,
   hybridMapUrl,
   imagePath,
   markerPath,
-  metadataSamplePoints,
   metadataUrl,
   missingObject,
   missAllowed,
@@ -47,6 +48,7 @@ import {
   qualifyAddress,
   readMarker,
   streetViewFov,
+  STREET_VIEW_RADIUS_M,
   type HouseTarget,
   type HouseViewPrecision,
   type OutdoorPano,
@@ -248,21 +250,17 @@ async function addressForGeocode(userId: string, address: string): Promise<strin
   return normalizeAddress(qualifyAddress(address, loc.city, loc.state));
 }
 
-const SAMPLE_METADATA_RADIUS_M = 20;
-
-/** Null when every metadata call failed in transit. An empty list is a real miss. */
-async function gatherPanos(target: HouseTarget, key: string): Promise<OutdoorPano[] | null> {
-  const points = metadataSamplePoints(target, target.navigation);
-  const panos: OutdoorPano[] = [];
-  let answered = 0;
-  for (const point of points) {
-    const fetched = await outdoorMetadata(point.lat, point.lng, key, SAMPLE_METADATA_RADIUS_M);
-    if (!fetched) continue;
-    answered += 1;
-    if (fetched.meta.pano) panos.push(fetched.meta.pano);
+/** Null when metadata could not be reached. A null pano is a real miss. */
+async function nearestStreetPano(target: HouseTarget, key: string): Promise<OutdoorPano | null | "fail"> {
+  const close = await outdoorMetadata(target.lat, target.lng, key, GOOD_STREET_RADIUS_M);
+  if (close) {
+    const near = googlePanoNear(close.meta.pano, target, GOOD_STREET_RADIUS_M);
+    if (near) return near;
   }
-  if (answered === 0) return null;
-  return panos;
+  const wider = await outdoorMetadata(target.lat, target.lng, key, STREET_VIEW_RADIUS_M);
+  if (!close && !wider) return "fail";
+  if (!wider) return null;
+  return googlePanoNear(wider.meta.pano, target, STREET_VIEW_RADIUS_M);
 }
 
 async function fetchPicture(url: string): Promise<{ bytes: Uint8Array; type: string } | "none" | "fail"> {
@@ -349,16 +347,15 @@ handler(async (req) => {
     }
   }
 
-  const panos = await gatherPanos(target, key);
-  if (!panos) throw new HttpError(502, "Could not load the picture");
-  const best = chooseBestPano(panos, target, target.navigation);
+  const pano = await nearestStreetPano(target, key);
+  if (pano === "fail") throw new HttpError(502, "Could not load the picture");
   const viewpoint = { lat: target.lat, lng: target.lng };
   const viewpointText = formatLatLng(target.lat, target.lng);
   let pictureUrl: string;
   let precision: HouseViewPrecision = "exact";
-  if (best) {
-    const meters = distanceMeters(best.lat, best.lng, target.lat, target.lng);
-    pictureUrl = aimedStreetViewUrl(best.id, bearingDegrees(best.lat, best.lng, target.lat, target.lng), key, streetViewFov(meters));
+  if (pano) {
+    const meters = distanceMeters(pano.lat, pano.lng, target.lat, target.lng);
+    pictureUrl = aimedStreetViewUrl(pano.id, bearingDegrees(pano.lat, pano.lng, target.lat, target.lng), key, streetViewFov(meters));
   } else if (target.pin) {
     pictureUrl = hybridMapUrl(target.lat, target.lng, key, true);
     precision = "map";

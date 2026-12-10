@@ -12,9 +12,10 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
  * v5 left the pin off an imprecise satellite photo.
  * v6 aimed a coarse point at the nearest houses, or stored a satellite image.
  * v7 accepted only a rooftop or a Places hit within 30m, and stored no map.
- * v8 keys are `v8|` plus the address sent to Google, so those photos are left unused.
+ * v8 aimed a scored ring of panoramas and a raw-coordinate building centroid.
+ * v9 keys are `v9|` plus the address sent to Google, so those photos are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v8";
+export const HOUSE_VIEW_CACHE_VERSION = "v9";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -749,6 +750,7 @@ export const DESTINATIONS_FIELD_MASK = [
   "destinations.primary.formattedAddress",
   "destinations.primary.postalAddress",
   "destinations.primary.structureType",
+  "destinations.primary.types",
   "destinations.primary.location",
   "destinations.primary.displayPolygon",
   "destinations.containingPlaces.formattedAddress",
@@ -815,28 +817,64 @@ type PlaceViewRaw = {
   formattedAddress?: unknown;
   postalAddress?: { addressLines?: unknown };
   structureType?: unknown;
+  types?: unknown;
   location?: { latitude?: unknown; longitude?: unknown };
   displayPolygon?: unknown;
 };
 
+const PRECISE_PLACE_TYPES = new Set(["street_address", "premise", "subpremise"]);
+const STREET_SUFFIXES = new Set([
+  "st", "street", "ave", "avenue", "dr", "drive", "ln", "lane", "ct", "court",
+  "blvd", "boulevard", "pkwy", "parkway", "rd", "road", "way", "cir", "circle",
+  "pl", "place", "ter", "terrace", "hwy", "highway", "trl", "trail",
+]);
+const STREET_DIRECTIONS = new Set(["n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east", "west"]);
+
+function destinationPlaceTypes(place: PlaceViewRaw): string[] {
+  if (!Array.isArray(place.types)) return [];
+  const out: string[] = [];
+  for (const type of place.types) {
+    if (typeof type !== "string") continue;
+    const trimmed = type.trim().toLowerCase();
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+  }
+  return out;
+}
+
+/** Street words with the house number, suffix, and direction removed. "Pkwy" and "Parkway" match. */
+function streetNameKey(address: string): string | null {
+  const number = streetNumberToken(address);
+  const line = address.toLowerCase().split(",")[0] ?? "";
+  const withoutNumber = number ? line.replace(new RegExp(`\\b${number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"), " ") : line;
+  const words = withoutNumber.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((word) => word && !STREET_SUFFIXES.has(word) && !/^\d+$/.test(word));
+  while (words.length > 0 && STREET_DIRECTIONS.has(words[0])) words.shift();
+  while (words.length > 0 && STREET_DIRECTIONS.has(words[words.length - 1])) words.pop();
+  const name = words.join(" ");
+  return name || null;
+}
+
+/**
+ * The formatted address is this house only when the street number and the street name both match.
+ * Address lines are ignored: Google copies the query onto a route that has no house number.
+ * A route, locality, or grounds result is interpolated, not a front door.
+ */
+function placeMatchesHouse(requested: string, place: PlaceViewRaw): boolean {
+  const formatted = typeof place.formattedAddress === "string" ? place.formattedAddress : "";
+  if (!formatted || !formattedAddressMatchesStreetNumber(requested, formatted)) return false;
+  const wantedName = streetNameKey(requested);
+  const foundName = streetNameKey(formatted);
+  if (!wantedName || !foundName || wantedName !== foundName) return false;
+  const structure = typeof place.structureType === "string" ? place.structureType.toUpperCase() : "";
+  if (structure === "GROUNDS") return false;
+  const types = destinationPlaceTypes(place);
+  if (types.length > 0 && !types.some((type) => PRECISE_PLACE_TYPES.has(type))) return false;
+  if (structure && !ROOFTOP_STRUCTURES.has(structure)) return false;
+  return true;
+}
+
 function asPlace(raw: unknown): PlaceViewRaw | null {
   if (!raw || typeof raw !== "object") return null;
   return raw as PlaceViewRaw;
-}
-
-function placeLines(place: PlaceViewRaw): string {
-  const lines = place.postalAddress?.addressLines;
-  if (!Array.isArray(lines)) return "";
-  return lines.filter((line): line is string => typeof line === "string").join(" ");
-}
-
-/** The place is this house when its street number matches the request. */
-function placeMatchesAddress(requested: string, place: PlaceViewRaw): boolean {
-  if (!streetNumberToken(requested)) return false;
-  const formatted = typeof place.formattedAddress === "string" ? place.formattedAddress : "";
-  if (formatted && formattedAddressMatchesStreetNumber(requested, formatted)) return true;
-  const lines = placeLines(place);
-  return Boolean(lines) && formattedAddressMatchesStreetNumber(requested, lines);
 }
 
 function placeLocation(place: PlaceViewRaw): { lat: number; lng: number } | null {
@@ -857,23 +895,34 @@ function ringCentroid(ring: unknown): { lat: number; lng: number; area: number }
     if (first[0] === last[0] && first[1] === last[1]) pts.pop();
   }
   if (pts.length < 3) return null;
+  // Shoelace on raw lng/lat cancels: the products are ~4000 and the building is ~1e-4 degrees.
+  // Shift to the first vertex, then add that vertex back.
+  const originLng = pts[0][0];
+  const originLat = pts[0][1];
   let area2 = 0;
   let cx = 0;
   let cy = 0;
   for (let i = 0; i < pts.length; i++) {
-    const [x1, y1] = pts[i];
-    const [x2, y2] = pts[(i + 1) % pts.length];
+    const x1 = pts[i][0] - originLng;
+    const y1 = pts[i][1] - originLat;
+    const next = pts[(i + 1) % pts.length];
+    const x2 = next[0] - originLng;
+    const y2 = next[1] - originLat;
     const cross = x1 * y2 - x2 * y1;
     area2 += cross;
     cx += (x1 + x2) * cross;
     cy += (y1 + y2) * cross;
   }
-  if (Math.abs(area2) < 1e-14) {
-    const lng = pts.reduce((sum, point) => sum + point[0], 0) / pts.length;
-    const lat = pts.reduce((sum, point) => sum + point[1], 0) / pts.length;
+  if (Math.abs(area2) < 1e-18) {
+    const lng = originLng + pts.reduce((sum, point) => sum + (point[0] - originLng), 0) / pts.length;
+    const lat = originLat + pts.reduce((sum, point) => sum + (point[1] - originLat), 0) / pts.length;
     return { lat, lng, area: 0 };
   }
-  return { lng: cx / (3 * area2), lat: cy / (3 * area2), area: Math.abs(area2 / 2) };
+  return {
+    lng: originLng + cx / (3 * area2),
+    lat: originLat + cy / (3 * area2),
+    area: Math.abs(area2 / 2),
+  };
 }
 
 /** Centroid of a GeoJSON Polygon or MultiPolygon. Coordinates are [lng, lat]. */
@@ -895,15 +944,6 @@ export function outlineCentroid(polygon: unknown): { lat: number; lng: number } 
   }
   if (!best || Math.abs(best.lat) > 90 || Math.abs(best.lng) > 180) return null;
   return { lat: best.lat, lng: best.lng };
-}
-
-function buildingPlaces(dest: { primary?: unknown; containingPlaces?: unknown; subDestinations?: unknown }): PlaceViewRaw[] {
-  const out: PlaceViewRaw[] = [];
-  for (const raw of [dest.primary, ...(Array.isArray(dest.containingPlaces) ? dest.containingPlaces : []), ...(Array.isArray(dest.subDestinations) ? dest.subDestinations : [])]) {
-    const place = asPlace(raw);
-    if (place && place.structureType === "BUILDING") out.push(place);
-  }
-  return out;
 }
 
 function navigationPoints(dest: { navigationPoints?: unknown }): { lat: number; lng: number }[] {
@@ -931,41 +971,30 @@ function entrancePoint(dest: { entrances?: unknown }): { lat: number; lng: numbe
   return (points.find((point) => point.preferred) ?? points[0]) ?? null;
 }
 
-function destinationUsable(address: string, dest: { primary?: unknown; containingPlaces?: unknown; subDestinations?: unknown }): boolean {
+function destinationUsable(address: string, dest: { primary?: unknown }): boolean {
   const primary = asPlace(dest.primary);
-  if (streetNumberToken(address)) {
-    if (primary && placeMatchesAddress(address, primary)) return true;
-    return buildingPlaces(dest).some((place) => placeMatchesAddress(address, place));
-  }
-  const type = typeof primary?.structureType === "string" ? primary.structureType : "";
-  return ROOFTOP_STRUCTURES.has(type);
+  return primary != null && placeMatchesHouse(address, primary);
 }
 
 /**
- * Entrance, then an address-matched building outline, then a rooftop-like point.
- * A grounds-only result, or a building whose street number is a neighbor, is no target.
+ * Entrance, then the primary location point, then the outline centroid.
+ * The centroid is used only when the primary has no location. A route or a grounds result is no target.
  */
 export function chooseDestinationTarget(address: string, payload: unknown): HouseTarget | null {
   const destinations = payload && typeof payload === "object" ? (payload as { destinations?: unknown }).destinations : undefined;
   if (!Array.isArray(destinations)) return null;
   for (const raw of destinations) {
     if (!raw || typeof raw !== "object") continue;
-    const dest = raw as { primary?: unknown; containingPlaces?: unknown; subDestinations?: unknown; entrances?: unknown; navigationPoints?: unknown };
+    const dest = raw as { primary?: unknown; entrances?: unknown; navigationPoints?: unknown };
     if (!destinationUsable(address, dest)) continue;
     const navigation = navigationPoints(dest);
     const entrance = entrancePoint(dest);
     if (entrance) return { ...entrance, kind: "entrance", pin: true, navigation };
-    for (const place of buildingPlaces(dest)) {
-      if (!placeMatchesAddress(address, place)) continue;
-      const centroid = outlineCentroid(place.displayPolygon);
-      if (centroid) return { ...centroid, kind: "building", pin: true, navigation };
-    }
     const primary = asPlace(dest.primary);
-    const type = typeof primary?.structureType === "string" ? primary.structureType : "";
-    if (primary && ROOFTOP_STRUCTURES.has(type) && (!streetNumberToken(address) || placeMatchesAddress(address, primary))) {
-      const roof = placeLocation(primary);
-      if (roof) return { ...roof, kind: "rooftop", pin: true, navigation };
-    }
+    const roof = primary ? placeLocation(primary) : null;
+    if (roof) return { ...roof, kind: "rooftop", pin: true, navigation };
+    const centroid = primary ? outlineCentroid(primary.displayPolygon) : null;
+    if (centroid) return { ...centroid, kind: "building", pin: true, navigation };
   }
   return null;
 }
@@ -988,94 +1017,20 @@ export function offsetByMeters(lat: number, lng: number, meters: number, bearing
   return { lat: lat + dLat, lng: lng + dLng };
 }
 
-/** How many Street View metadata calls one address may make. */
-export const PANO_SAMPLE_LIMIT = 15;
-export const PANO_RING_METERS = [15, 25, 40] as const;
-const PANO_RING_BEARINGS = [0, 45, 90, 135, 180, 225, 270, 315];
-
-/** Target, then navigation points, then rings at 15m, 25m, and 40m. Never more than 15. */
-export function metadataSamplePoints(
-  target: { lat: number; lng: number },
-  navigation: { lat: number; lng: number }[],
-  limit = PANO_SAMPLE_LIMIT,
-): { lat: number; lng: number }[] {
-  const points: { lat: number; lng: number }[] = [];
-  const seen = new Set<string>();
-  const push = (point: { lat: number; lng: number }) => {
-    if (points.length >= limit) return;
-    const key = `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    points.push(point);
-  };
-  push(target);
-  for (const point of navigation) push(point);
-  for (const meters of PANO_RING_METERS) {
-    for (const bearing of PANO_RING_BEARINGS) push(offsetByMeters(target.lat, target.lng, meters, bearing));
-  }
-  return points;
-}
-
 /** User and realtor panoramas are not a photo of the house. */
 export function isGoogleCopyright(copyright: string | null | undefined): boolean {
   return /google/i.test(copyright ?? "");
 }
 
-/** Months since 2000-01. Missing or unreadable dates score as oldest. */
-export function panoDateValue(date: string | null | undefined): number {
-  const match = date?.match(/^(\d{4})-(\d{2})$/);
-  if (!match) return 0;
-  const month = Number(match[2]);
-  if (month < 1 || month > 12) return 0;
-  return (Number(match[1]) - 2000) * 12 + month;
-}
-
-/**
- * Higher is better. Distance peaks at 16m and falls off hard past 40m.
- * A panorama on the navigation-point side of the house beats one in the backyard.
- * A newer Google date wins when distance and side are the same.
- */
-export function panoScore(
-  pano: { lat: number; lng: number; date?: string | null },
+/** The nearest Google panorama, when it is within maxMeters of the target. User uploads are dropped. */
+export function googlePanoNear(
+  pano: OutdoorPano | null | undefined,
   target: { lat: number; lng: number },
-  navigation: { lat: number; lng: number }[],
-): number {
-  const meters = distanceMeters(pano.lat, pano.lng, target.lat, target.lng);
-  let score = 80 - Math.abs(meters - 16) * 2;
-  if (meters > 40) score -= 40;
-  const nav = navigation[0];
-  if (nav) {
-    const toRoadLat = nav.lat - target.lat;
-    const toRoadLng = nav.lng - target.lng;
-    const toPanoLat = pano.lat - target.lat;
-    const toPanoLng = pano.lng - target.lng;
-    if (toRoadLat * toPanoLat + toRoadLng * toPanoLng > 0) score += 25;
-  }
-  score += panoDateValue(pano.date) * 0.15;
-  return score;
-}
-
-/** The best Google-copyright panorama. The same pano id is kept once. */
-export function chooseBestPano(
-  panos: OutdoorPano[],
-  target: { lat: number; lng: number },
-  navigation: { lat: number; lng: number }[],
+  maxMeters: number,
 ): OutdoorPano | null {
-  const byId = new Map<string, OutdoorPano>();
-  for (const pano of panos) {
-    if (!isGoogleCopyright(pano.copyright) || byId.has(pano.id)) continue;
-    byId.set(pano.id, pano);
-  }
-  let best: OutdoorPano | null = null;
-  let bestScore = -Infinity;
-  for (const pano of byId.values()) {
-    const score = panoScore(pano, target, navigation);
-    if (score > bestScore) {
-      best = pano;
-      bestScore = score;
-    }
-  }
-  return best;
+  if (!pano || !isGoogleCopyright(pano.copyright)) return null;
+  if (distanceMeters(pano.lat, pano.lng, target.lat, target.lng) > maxMeters) return null;
+  return pano;
 }
 
 /** Field of view that frames about 15m of facade, clamped to 35–80°. */
