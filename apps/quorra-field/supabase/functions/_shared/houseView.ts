@@ -1,8 +1,33 @@
-/** Address key and Google fallback rules. The house-view function and the unit tests both use this file. */
+/** Address key, camera aim, and Google fallback rules. The house-view function and the unit tests both use this file. */
 
 export const HOUSE_VIEW_BUCKET = "house-views";
 export const HOUSE_VIEW_MISS_LIMIT = 60;
 export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
+
+/**
+ * Photos aimed down the road were stored under the hash of the address alone.
+ * v2 keys are `v2|` plus the address, so those files are left unused.
+ */
+export const HOUSE_VIEW_CACHE_VERSION = "v2";
+
+/** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
+export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
+
+/** An outdoor panorama farther than this from the rooftop is not a photo of that house. */
+export const STREET_VIEW_RADIUS_M = 50;
+
+/**
+ * About 65° frames a single-family front from the curb.
+ * The API default of 90° takes in the street and the neighbors.
+ */
+export const STREET_VIEW_FOV = 65;
+
+/** A few degrees up puts the door and the facade in frame instead of the pavement. */
+export const STREET_VIEW_PITCH = 5;
+
+/** One roof. Zoom 19 is the whole lot, used when the point is only interpolated. */
+export const ROOFTOP_SATELLITE_ZOOM = 20;
+export const INTERPOLATED_SATELLITE_ZOOM = 19;
 
 /** Written beside the jpeg when Street View had no photo and the satellite image was stored. */
 export const MARKER_SATELLITE = "no street view, used satellite";
@@ -19,13 +44,15 @@ export type GoogleOutcome =
   | { action: "none" }
   | { action: "fail" };
 
-/** Trim, lowercase, and collapse whitespace. The cache key is the SHA-256 of this string. */
+/** Trim, lowercase, and collapse whitespace so spacing doesn't split the cache. */
 export function normalizeAddress(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, " ").slice(0, MAX_ADDRESS);
 }
 
+/** SHA-256 of `v2|` plus the normalized address. */
 export async function addressKey(normalized: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+  const material = `${HOUSE_VIEW_CACHE_VERSION}|${normalized}`;
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -48,22 +75,24 @@ export function missAllowed(recentMisses: number): boolean {
   return recentMisses < HOUSE_VIEW_MISS_LIMIT;
 }
 
-export function metadataUrl(address: string, key: string): string {
-  const loc = encodeURIComponent(address);
-  return `https://maps.googleapis.com/maps/api/streetview/metadata?location=${loc}&source=outdoor&key=${key}`;
+/** Outdoor panorama nearest an address or `lat,lng`. Pass radiusMeters when the location is the rooftop. */
+export function metadataUrl(location: string, key: string, radiusMeters?: number): string {
+  const loc = encodeURIComponent(location);
+  const radius = radiusMeters == null ? "" : `&radius=${Math.round(radiusMeters)}`;
+  return `https://maps.googleapis.com/maps/api/streetview/metadata?location=${loc}${radius}&source=outdoor&key=${key}`;
 }
 
-/** Street View when metadata is OK. Any other status uses the satellite map, same as before the cache. */
+/** Address lookup used when geocoding cannot place the house. Unchanged from the road-aimed photo. */
 export function pictureRequest(address: string, metadataStatus: string | undefined, key: string): { url: string; marker: "satellite" | null } {
   const loc = encodeURIComponent(address);
   if (metadataStatus === "OK") {
     return {
-      url: `https://maps.googleapis.com/maps/api/streetview?size=640x360&location=${loc}&fov=80&source=outdoor&key=${key}`,
+      url: `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&location=${loc}&fov=80&source=outdoor&key=${key}`,
       marker: null,
     };
   }
   return {
-    url: `https://maps.googleapis.com/maps/api/staticmap?center=${loc}&zoom=19&size=640x360&maptype=satellite&key=${key}`,
+    url: `https://maps.googleapis.com/maps/api/staticmap?center=${loc}&zoom=19&size=${HOUSE_VIEW_IMAGE_SIZE}&maptype=satellite&key=${key}`,
     marker: "satellite",
   };
 }
@@ -78,6 +107,148 @@ export function googleOutcome(metadataStatus: string | undefined, imageOk: boole
     return { action: "none" };
   }
   return { action: "fail" };
+}
+
+export type HouseLocationType = "ROOFTOP" | "RANGE_INTERPOLATED";
+
+export type HousePoint = {
+  lat: number;
+  lng: number;
+  locationType: HouseLocationType;
+};
+
+export type OutdoorPano = {
+  id: string;
+  lat: number;
+  lng: number;
+};
+
+export type StreetViewMeta = {
+  status: string | undefined;
+  pano: OutdoorPano | null;
+  /** Google answered, and no outdoor panorama is close enough to aim at. */
+  noPano: boolean;
+};
+
+export type AimedPicture = {
+  url: string;
+  metadataStatus: string;
+};
+
+const PREFERRED_LOCATION_TYPES: readonly HouseLocationType[] = ["ROOFTOP", "RANGE_INTERPOLATED"];
+const NO_PANO_STATUS = new Set(["ZERO_RESULTS", "NOT_FOUND"]);
+
+function finiteCoord(value: unknown, limit: number): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > limit) return null;
+  return value;
+}
+
+/** Seven decimals is about a centimeter. Trailing zeros are dropped so the URL stays stable. */
+export function formatLatLng(lat: number, lng: number): string {
+  const trim = (n: number) => {
+    const text = n.toFixed(7);
+    return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+  };
+  return `${trim(lat)},${trim(lng)}`;
+}
+
+/** Compass degrees, 0 = north, clockwise. 360 is returned as 0. */
+export function compassHeading(degrees: number): number {
+  if (!Number.isFinite(degrees)) return 0;
+  return ((Math.round(degrees) % 360) + 360) % 360;
+}
+
+/** Initial bearing from the panorama camera to the house. */
+export function bearingDegrees(fromLat: number, fromLng: number, toLat: number, toLng: number): number {
+  const fromLatRad = (fromLat * Math.PI) / 180;
+  const toLatRad = (toLat * Math.PI) / 180;
+  const deltaLng = ((toLng - fromLng) * Math.PI) / 180;
+  const y = Math.sin(deltaLng) * Math.cos(toLatRad);
+  const x = Math.cos(fromLatRad) * Math.sin(toLatRad) - Math.sin(fromLatRad) * Math.cos(toLatRad) * Math.cos(deltaLng);
+  return compassHeading((Math.atan2(y, x) * 180) / Math.PI);
+}
+
+export function geocodeUrl(address: string, key: string): string {
+  return `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&key=${key}`;
+}
+
+/**
+ * Exact rooftop first, then a range-interpolated point.
+ * A partial match or a coarse center can be a different building, so the caller keeps the older address photo.
+ */
+export function pickHousePoint(payload: unknown): HousePoint | null {
+  if (!payload || typeof payload !== "object") return null;
+  const body = payload as { status?: unknown; results?: unknown };
+  if (body.status !== "OK" || !Array.isArray(body.results)) return null;
+  for (const locationType of PREFERRED_LOCATION_TYPES) {
+    for (const raw of body.results) {
+      if (!raw || typeof raw !== "object") continue;
+      const row = raw as {
+        partial_match?: unknown;
+        geometry?: { location?: { lat?: unknown; lng?: unknown }; location_type?: unknown };
+      };
+      if (row.partial_match === true) continue;
+      if (row.geometry?.location_type !== locationType) continue;
+      const lat = finiteCoord(row.geometry.location?.lat, 90);
+      const lng = finiteCoord(row.geometry.location?.lng, 180);
+      if (lat == null || lng == null) continue;
+      return { lat, lng, locationType };
+    }
+  }
+  return null;
+}
+
+export function parseStreetViewMetadata(payload: unknown): StreetViewMeta {
+  if (!payload || typeof payload !== "object") return { status: undefined, pano: null, noPano: false };
+  const body = payload as {
+    status?: unknown;
+    pano_id?: unknown;
+    location?: { lat?: unknown; lng?: unknown };
+  };
+  const status = typeof body.status === "string" ? body.status : undefined;
+  const lat = finiteCoord(body.location?.lat, 90);
+  const lng = finiteCoord(body.location?.lng, 180);
+  const id = typeof body.pano_id === "string" ? body.pano_id.trim() : "";
+  if (status === "OK" && id && lat != null && lng != null) {
+    return { status, pano: { id, lat, lng }, noPano: false };
+  }
+  return { status, pano: null, noPano: status === "OK" || NO_PANO_STATUS.has(status ?? "") };
+}
+
+/** Street photo by panorama id. Heading is the compass bearing from that camera to the house. */
+export function aimedStreetViewUrl(panoId: string, heading: number, key: string): string {
+  const pano = encodeURIComponent(panoId);
+  const aim = compassHeading(heading);
+  return `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&pano=${pano}&heading=${aim}&fov=${STREET_VIEW_FOV}&pitch=${STREET_VIEW_PITCH}&key=${key}`;
+}
+
+export function satelliteZoom(locationType: HouseLocationType): number {
+  return locationType === "ROOFTOP" ? ROOFTOP_SATELLITE_ZOOM : INTERPOLATED_SATELLITE_ZOOM;
+}
+
+/** Satellite centered on the house, with a marker. scale=2 is supported on the Maps Static API. */
+export function rooftopSatelliteUrl(lat: number, lng: number, zoom: number, key: string): string {
+  const loc = formatLatLng(lat, lng);
+  const marker = encodeURIComponent(`color:red|${loc}`);
+  return `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(loc)}&zoom=${zoom}&size=${HOUSE_VIEW_IMAGE_SIZE}&scale=2&maptype=satellite&markers=${marker}&key=${key}`;
+}
+
+/**
+ * Aimed street photo when an outdoor panorama is close enough.
+ * Satellite on the house when Google says there is none.
+ * Null when the metadata call failed and should be retried rather than cached.
+ */
+export function aimedView(point: HousePoint, meta: StreetViewMeta, key: string): AimedPicture | null {
+  if (meta.pano) {
+    const heading = bearingDegrees(meta.pano.lat, meta.pano.lng, point.lat, point.lng);
+    return { url: aimedStreetViewUrl(meta.pano.id, heading, key), metadataStatus: "OK" };
+  }
+  if (!meta.noPano) return null;
+  const metadataStatus = meta.status && meta.status !== "OK" ? meta.status : "ZERO_RESULTS";
+  return {
+    url: rooftopSatelliteUrl(point.lat, point.lng, satelliteZoom(point.locationType), key),
+    metadataStatus,
+  };
 }
 
 const MISSING_OBJECT_TEXT = /nosuchkey|not_found|object not found/i;
