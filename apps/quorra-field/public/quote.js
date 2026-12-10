@@ -27,6 +27,29 @@
 
   var changing = false;
   var fmtT = function (iso) { return new Date(iso).toLocaleString("en-US", { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+  // Same wording as formatOffer() in src/lib/offerSlots.ts. Always the business time zone.
+  function clockPart(iso, tz) {
+    var bits = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(iso));
+    var hour = "", minute = "", raw = "";
+    bits.forEach(function (p) { if (p.type === "hour") hour = p.value; if (p.type === "minute") minute = p.value; if (p.type === "dayPeriod") raw = p.value; });
+    var period = String(raw).toLowerCase().replace(/\./g, "").replace(/\s/g, "");
+    if (!hour || (period !== "am" && period !== "pm")) return null;
+    return { hm: minute === "00" ? hour : hour + ":" + minute, period: period };
+  }
+  function formatOffer(start, end, tz) {
+    var day = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" }).format(new Date(start));
+    var a = clockPart(start, tz), b = clockPart(end, tz);
+    if (!a || !b) return day;
+    var range = a.period === b.period ? a.hm + "\u2013" + b.hm + a.period : a.hm + a.period + "\u2013" + b.hm + b.period;
+    return day + ", " + range;
+  }
+  function offeredList(d) {
+    var tz = d.tz || "America/Los_Angeles";
+    var now = Date.now();
+    return (d.offered_slots || []).filter(function (s) {
+      return s && s.start && s.end && new Date(s.start).getTime() > now;
+    }).map(function (s) { return { start: s.start, end: s.end, label: formatOffer(s.start, s.end, tz) }; });
+  }
   function render(d) {
     var b = d.business || {};
     if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b, { page: "Your quote" }));
@@ -49,8 +72,11 @@
     if (d.notes) h += '<p class="muted" style="white-space:pre-wrap;margin-top:12px">' + esc(d.notes) + "</p>";
     h += "</div>";
 
-    var picking = d.status === "approved" && (!d.scheduled_for || changing);
-    if (d.status === "approved" && !picking) {
+    var offers = offeredList(d);
+    var offerPick = !!d.times_offered && !d.scheduled_for && !changing && (d.status === "sent" || d.status === "approved");
+    var declineBox = '<details><summary>Decline this quote</summary><label>Reason (optional)<select id="why"><option value="">Select a reason</option><option>Price too high</option><option>Went with someone else</option><option>Not ready yet</option><option>Other</option></select></label><label id="whyo" style="display:none">Tell us more<input id="whyt" type="text" maxlength="150" placeholder="Type your reason"></label><button class="decline" id="dec">Decline quote</button></details>';
+    var picking = d.status === "approved" && (!d.scheduled_for || changing) && !offerPick;
+    if (d.status === "approved" && d.scheduled_for && !changing) {
       var canChange = d.job_status === "scheduled" && d.slots;
       h += '<div class="card"><div class="msg ok">Quote accepted. You are scheduled for ' + esc(fmtT(d.scheduled_for)) + ".</div>" +
         '<button class="accept" id="ics">Add to my phone calendar</button><a id="gcal" class="quiet" target="_blank" rel="noopener" style="display:block;text-align:center;margin-top:10px;font-weight:700">Add to Google Calendar</a>' +
@@ -68,10 +94,22 @@
       h += (changing ? '<button class="decline" id="keep">Keep my current time</button>' : "") + '<div id="out" role="status"></div></div>';
     } else if (d.status === "declined") {
       h += '<div class="card"><div class="msg">This quote was declined. If you change your mind, please contact us.</div></div>';
+    } else if (offerPick) {
+      h += '<div class="card actions"><b>' + (offers.length ? "Pick a time to approve" : "Those times are no longer open") + "</b>";
+      h += '<div class="muted">' + (offers.length ? "Choose one of the times we set aside. We will book it and text you a confirmation." : "None of the times we offered are still open. Tell us what works and we will get back to you.") + "</div>";
+      if (d.schedule_note) h += '<div class="msg ok">We have your note: ' + esc(d.schedule_note) + (offers.length ? ". You can still pick a time below, or wait for us to call." : ". We will be in touch.") + "</div>";
+      if (offers.length) {
+        h += '<div class="offer-list">';
+        offers.forEach(function (s) { h += '<button type="button" class="offer" data-start="' + esc(s.start) + '" data-end="' + esc(s.end) + '">' + esc(s.label) + "</button>"; });
+        h += '</div><button class="accept" id="bookslot" disabled>Approve and book this time</button>';
+      }
+      h += '<details><summary>None of these times work</summary><label>What works better? (optional)<textarea id="note" maxlength="500" placeholder="Tue after 3, or next week"></textarea></label><button class="alt" id="ask">Request other times</button></details>';
+      if (d.status === "sent") h += declineBox;
+      h += '<div id="out" role="status"></div></div>';
     } else if (d.status === "sent") {
       h += '<div class="card actions"><b>Accept this quote</b><div class="muted">Next you will choose a time that works for you.</div>' +
         '<button class="accept" id="acc">Accept quote</button>' +
-        '<details><summary>Decline this quote</summary><label>Reason (optional)<select id="why"><option value="">Select a reason</option><option>Price too high</option><option>Went with someone else</option><option>Not ready yet</option><option>Other</option></select></label><label id="whyo" style="display:none">Tell us more<input id="whyt" type="text" maxlength="150" placeholder="Type your reason"></label><button class="decline" id="dec">Decline quote</button></details>' +
+        declineBox +
         '<div id="out" role="status"></div></div>';
     } else {
       h += '<div class="card"><div class="msg">This quote is not available to accept yet.</div></div>';
@@ -93,6 +131,31 @@
     app.innerHTML = h;
 
     var out = function (cls, m) { var o = document.getElementById("out"); if (o) { o.className = "msg " + cls; o.textContent = m; } };
+    var chosenOffer = null;
+    Array.prototype.forEach.call(document.querySelectorAll(".offer"), function (el) {
+      el.onclick = function () {
+        chosenOffer = { start: el.getAttribute("data-start"), end: el.getAttribute("data-end") };
+        var book = document.getElementById("bookslot");
+        if (book) book.disabled = false;
+        Array.prototype.forEach.call(document.querySelectorAll(".offer"), function (x) { x.classList.toggle("on", x === el); });
+      };
+    });
+    var bookSlot = document.getElementById("bookslot");
+    if (bookSlot) bookSlot.onclick = function () {
+      if (!chosenOffer) return;
+      bookSlot.disabled = true; bookSlot.textContent = "Booking...";
+      post({ action: "schedule", start: chosenOffer.start, end: chosenOffer.end, return_to: location.href.split("?")[0], api: api })
+        .then(function () { changing = false; return load(); })
+        .catch(function (e) { bookSlot.disabled = false; bookSlot.textContent = "Approve and book this time"; out("err", e.message); });
+    };
+    var ask = document.getElementById("ask");
+    if (ask) ask.onclick = function () {
+      ask.disabled = true;
+      var noteEl = document.getElementById("note");
+      post({ action: "request_times", note: noteEl ? noteEl.value : "", return_to: location.href.split("?")[0], api: api })
+        .then(function () { return load(); })
+        .catch(function (e) { ask.disabled = false; out("err", e.message); });
+    };
     var acc = document.getElementById("acc");
     if (acc) acc.onclick = function () {
       acc.disabled = true;
@@ -172,7 +235,7 @@
   function load() {
     if (demo) {
       var soon = new Date(Date.now() + 14 * 86400000).toISOString();
-      return render({
+      var sample = {
         number: 311, title: "Water heater replacement", status: "sent", customer: "Dana Whitfield", valid_until: soon,
         tax_rate: 0, subtotal_cents: 127400, total_cents: 127400, notes: "Includes haul-away of the old unit.",
         business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#0F2742", logo: window.previewWordmark ? window.previewWordmark("Summit Home Services", /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#0F2742") : "" },
@@ -180,7 +243,16 @@
           { description: "40 gal water heater", qty: 1, unit_cents: 89900, list_unit_cents: 98900, member_label: "Member price" },
           { description: "Labor", qty: 3, unit_cents: 12500 }
         ]
-      });
+      };
+      if (q.get("offer") === "1") {
+        sample.times_offered = true;
+        sample.tz = "America/Los_Angeles";
+        sample.offered_slots = [
+          { start: "2026-12-15T16:00:00.000Z", end: "2026-12-15T18:00:00.000Z" },
+          { start: "2026-12-16T21:00:00.000Z", end: "2026-12-16T23:00:00.000Z" }
+        ];
+      }
+      return render(sample);
     }
     return fetch(api + "/quote-view?slots=1&t=" + encodeURIComponent(t))
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || (r.status === 404 ? "The online quote is not switched on yet (the quote-view function is not deployed)." : r.status === 401 ? "The online quote needs to be redeployed with Verify JWT turned off." : (j.message || j.msg || "Could not load this quote (error " + r.status + ")"))); return j; }); })
