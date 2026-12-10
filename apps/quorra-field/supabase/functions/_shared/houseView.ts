@@ -5,10 +5,11 @@ export const HOUSE_VIEW_MISS_LIMIT = 60;
 export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
 
 /**
- * Photos aimed down the road were stored under the hash of the address alone.
- * v2 keys are `v2|` plus the address, so those files are left unused.
+ * v1 was the address alone and aimed the camera down the road.
+ * v2 stored the street-level photo when geocoding did not place the house.
+ * v3 keys are `v3|` plus the address, so those fallback images are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v2";
+export const HOUSE_VIEW_CACHE_VERSION = "v3";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -49,7 +50,7 @@ export function normalizeAddress(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, " ").slice(0, MAX_ADDRESS);
 }
 
-/** SHA-256 of `v2|` plus the normalized address. */
+/** SHA-256 of the cache version plus the normalized address. */
 export async function addressKey(normalized: string): Promise<string> {
   const material = `${HOUSE_VIEW_CACHE_VERSION}|${normalized}`;
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
@@ -196,6 +197,68 @@ export function pickHousePoint(payload: unknown): HousePoint | null {
     }
   }
   return null;
+}
+
+const MAX_FALLBACK_LINE = 500;
+
+function collapseLog(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * One fallback line. The API key and any URL are removed so the log can be copied.
+ * `key` is only used to find and delete itself.
+ */
+export function houseViewFallback(reason: string, key?: string): string {
+  let text = reason;
+  const secret = key?.trim() ?? "";
+  if (secret) {
+    text = text.split(secret).join("[redacted]");
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) text = text.split(encoded).join("[redacted]");
+  }
+  text = text.replace(/https?:\/\/\S+/gi, "[url]");
+  text = text.replace(/([?&]key=)[^&\s]*/gi, "$1[redacted]");
+  const line = `house-view fallback: ${collapseLog(text)}`;
+  return line.length <= MAX_FALLBACK_LINE ? line : `${line.slice(0, MAX_FALLBACK_LINE - 3)}...`;
+}
+
+function googleField(body: unknown, name: "status" | "error_message"): string {
+  if (!body || typeof body !== "object") return "";
+  const value = (body as Record<string, unknown>)[name];
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * Null when Google answered HTTP 2xx with status OK.
+ * Otherwise one line with the HTTP status, body.status, and body.error_message.
+ */
+export function googleStatusFallback(call: string, httpStatus: number, body: unknown, key?: string): string | null {
+  const status = collapseLog(googleField(body, "status")) || "missing";
+  if (httpStatus >= 200 && httpStatus < 300 && status === "OK") return null;
+  const message = googleField(body, "error_message");
+  return houseViewFallback(`${call} HTTP ${httpStatus} status=${status} error_message=${message}`, key);
+}
+
+function seenLocationType(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "invalid";
+  const locationType = (raw as { geometry?: { location_type?: unknown } }).geometry?.location_type;
+  if (typeof locationType !== "string") return "missing";
+  const trimmed = collapseLog(locationType);
+  return trimmed || "missing";
+}
+
+/** pickHousePoint found no rooftop or range-interpolated point. */
+export function geocodePointFallback(body: unknown, key?: string): string {
+  const results = body && typeof body === "object" ? (body as { results?: unknown }).results : undefined;
+  const rows = Array.isArray(results) ? results : [];
+  const types: string[] = [];
+  for (const row of rows) {
+    const type = seenLocationType(row);
+    if (!types.includes(type)) types.push(type);
+  }
+  const seen = types.length ? types.join(",") : "none";
+  return houseViewFallback(`geocode no precise point results=${rows.length} location_types=${seen}`, key);
 }
 
 export function parseStreetViewMetadata(payload: unknown): StreetViewMeta {
