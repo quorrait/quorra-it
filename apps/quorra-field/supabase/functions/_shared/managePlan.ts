@@ -25,6 +25,104 @@ export function managePlanPageUrl(appBase: string, leadKey: string | null | unde
   return `${appBase.replace(/\/$/, "")}/manage.html?k=${encodeURIComponent(key)}`;
 }
 
+export const PORTAL_SLUG_MIN = 3;
+export const PORTAL_SLUG_MAX = 40;
+
+/**
+ * Short names that must not be a contractor's public link.
+ * Keep this list in public/brand.js and in supabase/migrations/0072_portal_slug.sql.
+ */
+export const RESERVED_PORTAL_SLUGS = [
+  "about", "account", "admin", "api", "app", "assets", "auth", "billing", "blog", "cdn",
+  "contact", "customers", "dashboard", "demo", "dispatch", "email", "estimates", "favicon",
+  "field", "field-test", "help", "hub", "index", "invoices", "jobs", "lead", "legal", "login",
+  "logo", "mail", "manage", "media", "memberships", "null", "p", "plans", "portal", "pricing",
+  "privacy", "public", "quote", "quorra", "quorra-dispatch", "robots", "security", "settings",
+  "signup", "sitemap", "start", "static", "status", "stripe", "support", "team", "terms", "test",
+  "webhook", "webhooks", "www",
+] as const;
+
+const RESERVED_SLUG = new Set<string>(RESERVED_PORTAL_SLUGS);
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Lowercase slug, or "" when it is the wrong shape, the wrong length, or reserved. */
+export function validPortalSlug(raw: string | null | undefined): string {
+  const slug = String(raw ?? "").trim().toLowerCase();
+  if (slug.length < PORTAL_SLUG_MIN || slug.length > PORTAL_SLUG_MAX) return "";
+  if (!SLUG_RE.test(slug) || RESERVED_SLUG.has(slug)) return "";
+  return slug;
+}
+
+/** Why a typed slug cannot be saved. Empty when it is blank or valid. */
+export function portalSlugError(raw: string): string {
+  const slug = String(raw ?? "").trim().toLowerCase();
+  if (!slug) return "";
+  if (slug.length < PORTAL_SLUG_MIN || slug.length > PORTAL_SLUG_MAX) return `Use ${PORTAL_SLUG_MIN} to ${PORTAL_SLUG_MAX} characters.`;
+  if (!SLUG_RE.test(slug)) return "Use lowercase letters, numbers, and hyphens. It cannot start or end with a hyphen.";
+  if (RESERVED_SLUG.has(slug)) return "That name is reserved. Try another.";
+  return "";
+}
+
+/** A starting point from the business name. The contractor can change it. Empty when the name does not make a valid slug. */
+export function suggestPortalSlug(name: string): string {
+  const base = String(name ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-(?:llc|inc|ltd|corp|company|incorporated)$/g, "")
+    .replace(/^-+|-+$/g, "");
+  let slug = base;
+  if (slug.length > PORTAL_SLUG_MAX) {
+    slug = slug.slice(0, PORTAL_SLUG_MAX).replace(/-[^-]*$/, "").replace(/-+$/g, "");
+  }
+  return validPortalSlug(slug);
+}
+
+/** https://quorradispatch.com/p/sierra-valley. Empty when the slug is not valid. */
+export function friendlyManageUrl(siteOrigin: string, slug: string | null | undefined): string {
+  const clean = validPortalSlug(slug);
+  if (!clean) return "";
+  const origin = String(siteOrigin ?? "").trim().replace(/\/$/, "");
+  if (!/^https:\/\/[^/]+$/i.test(origin)) return "";
+  return `${origin}/p/${clean}`;
+}
+
+/**
+ * The link a contractor shares. A saved slug wins. Otherwise the long key link.
+ * Old key links stay valid either way.
+ */
+export function customerManageUrl(
+  siteOrigin: string,
+  appBase: string,
+  business: { lead_key?: string | null; portal_slug?: string | null },
+): string {
+  const friendly = friendlyManageUrl(siteOrigin, business.portal_slug);
+  if (friendly) return friendly;
+  return managePlanPageUrl(appBase, business.lead_key);
+}
+
+/** A manage link we are willing to turn into an href. Anything else is dropped. */
+export function safeCustomerManageUrl(raw: string): string {
+  let url: URL;
+  try { url = new URL(String(raw ?? "").trim()); } catch { return ""; }
+  if (url.protocol !== "https:" || url.username || url.password) return "";
+  const host = url.hostname.toLowerCase();
+  if (host !== "quorradispatch.com" && host !== "www.quorradispatch.com") return "";
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/app/manage.html" || path === "/app/manage") {
+    const key = url.searchParams.get("k") ?? "";
+    if (!validLeadKey(key)) return "";
+    return `${url.origin}${path}?k=${encodeURIComponent(key)}`;
+  }
+  const match = /^\/p\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(path);
+  const slug = match ? validPortalSlug(match[1]) : "";
+  if (!slug || url.search) return "";
+  return `${url.origin}/p/${slug}`;
+}
+
 export function contactEmail(raw: string): string {
   const s = raw.trim().toLowerCase();
   if (s.length < 6 || s.length > 160) return "";

@@ -436,7 +436,7 @@ export default function Memberships() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<MembershipListFilter>("open");
   const live = hasSupabase && store.mode === "supabase";
-  const manage = managePlanUrl(business.lead_key);
+  const manage = managePlanUrl(business.lead_key, business.portal_slug);
   const canRefund = live && roleReady && me.isOwner;
   useEffect(() => { const id = params.get("customer"); if (id) setEnroll(id); }, [params]);
 
@@ -593,6 +593,7 @@ export default function Memberships() {
       <div className="card stack">
         <div className="bold">Manage my plan</div>
         <p className="small muted" style={{ margin: 0 }}>Put this on your website. A customer enters the email or mobile number on their account, and we send their private link so they can view the plan, update the card, or cancel. A name or street address will not open a plan.</p>
+        {live && !business.portal_slug && <p className="small muted" style={{ margin: 0 }}>This is the long link. Set a shorter one in <Link to="/settings">Settings</Link>. The long link keeps working after you do.</p>}
         <input className="input" readOnly value={manage || "Available on live accounts"} onFocus={(e) => e.currentTarget.select()} aria-label="Manage my plan link" />
         {manage && (
           <div className="row wrap">

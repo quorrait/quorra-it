@@ -39,3 +39,23 @@ export function explicitAccent(row: BrandingBusiness): string | null {
 export function brandingChanged(before: BrandingBusiness, after: BrandingBusiness): boolean {
   return (before.logo ?? "").trim() !== (after.logo ?? "").trim() || explicitAccent(before) !== explicitAccent(after);
 }
+
+const PUBLIC_LOGO_MAX = 1_500_000;
+const PUBLIC_HTTPS_LOGO = /^https:\/\/\S+$/i;
+const PUBLIC_DATA_LOGO = /^data:image\/(png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+
+/** A logo safe to put on a public page. Other values, including the product mark, are dropped. */
+export function publicLogo(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text || text.length > PUBLIC_LOGO_MAX) return null;
+  if (PUBLIC_HTTPS_LOGO.test(text)) return text;
+  if (PUBLIC_DATA_LOGO.test(text)) return text.replace(/\s/g, "");
+  return null;
+}
+
+/** Name, logo, and accent only. Callers must not spread the business row onto a public response. */
+export function publicBrand(row: BrandingBusiness & { name?: unknown }): { name: string; logo: string | null; accent: string | null } {
+  const name = typeof row.name === "string" ? row.name.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  return { name, logo: publicLogo(row.logo), accent: explicitAccent(row) };
+}

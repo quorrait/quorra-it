@@ -15,7 +15,8 @@
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { cardPaymentsActive, retrieveV2CardPayments, V2_CARD_PAYMENTS_EVENT } from "../_shared/connectAccount.ts";
 import { handleConnectMembership } from "../_shared/membership.ts";
-import { managePlanAgainSentence, managePlanPageUrl } from "../_shared/managePlan.ts";
+import { customerManageUrl, managePlanAgainSentence } from "../_shared/managePlan.ts";
+import { PUBLIC_SITE_URL } from "../_shared/publicUrl.ts";
 import { admin, appUrl, env } from "../_shared/util.ts";
 import { sendEmail } from "../_shared/notify.ts";
 import { notifyAccount } from "../_shared/alert.ts";
@@ -93,7 +94,7 @@ Deno.serve(async (req) => {
     if (created) {
       try {
         const [{ data: b2 }, { data: cust }] = await Promise.all([
-          db.from("business").select("name,phone,email,email_templates,lead_key").eq("owner_id", ownerId).maybeSingle(),
+          db.from("business").select("name,phone,email,email_templates,lead_key,portal_slug").eq("owner_id", ownerId).maybeSingle(),
           db.from("customers").select("name,email,portal_token").eq("id", inv.customer_id).maybeSingle(),
         ]);
         const amt = `$${(amountCents / 100).toFixed(2)}`;
@@ -108,7 +109,7 @@ Deno.serve(async (req) => {
         if (to) {
           const first = (cust?.name ?? "").split(" ")[0] || "there";
           const brand = b2?.name || "Your contractor";
-          const manage = managePlanPageUrl(appUrl(), b2?.lead_key);
+          const manage = customerManageUrl(PUBLIC_SITE_URL, appUrl(), { lead_key: b2?.lead_key, portal_slug: b2?.portal_slug });
           const again = managePlanAgainSentence(manage);
           const token = String(cust?.portal_token ?? "");
           const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";

@@ -1,6 +1,7 @@
 // Public: a customer asks for the portal link on file for one contractor.
 // They enter an email or a mobile number. A name or address is rejected before any lookup.
 // The response is the same whether or not someone matched. Deploy with --no-verify-jwt.
+import { publicBrand } from "../_shared/brandAccent.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
 import {
@@ -15,6 +16,7 @@ import {
   planLinkMessage,
   type PlanContact,
   validLeadKey,
+  validPortalSlug,
 } from "../_shared/managePlan.ts";
 import { sendEmail, sendSms } from "../_shared/notify.ts";
 import { featureOn } from "../_shared/plan.ts";
@@ -142,11 +144,32 @@ async function deliver(db: ReturnType<typeof admin>, biz: Biz, contact: PlanCont
   }
 }
 
+const EMPTY_BRAND = { name: "", logo: null, accent: null };
+
+/** Public name, logo, and accent. No key, slug, email, or account id. Missing businesses look the same as an empty name. */
+async function brandResponse(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const key = (url.searchParams.get("k") ?? "").trim();
+  const slug = validPortalSlug(url.searchParams.get("slug") ?? url.searchParams.get("s") ?? "");
+  const byKey = validLeadKey(key);
+  if (!byKey && !slug) throw new HttpError(400, "Invalid request");
+  const db = admin();
+  const query = db.from("business").select("name,logo,doc_settings,email_templates,lead_form");
+  const { data, error } = byKey
+    ? await query.eq("lead_key", key).maybeSingle()
+    : await query.eq("portal_slug", slug).maybeSingle();
+  if (error) throw error;
+  return json(data ? publicBrand(data) : EMPTY_BRAND);
+}
+
 handler(async (req) => {
+  if (req.method === "GET") return brandResponse(req);
   if (req.method !== "POST") throw new HttpError(405, "POST only");
   const body = await req.json().catch(() => ({}));
   const key = typeof body.k === "string" ? body.k.trim() : "";
-  if (!validLeadKey(key)) throw new HttpError(400, "Invalid request");
+  const slug = validPortalSlug(typeof body.slug === "string" ? body.slug : typeof body.s === "string" ? body.s : "");
+  const byKey = validLeadKey(key);
+  if (!byKey && !slug) throw new HttpError(400, "Invalid request");
   await rateLimit("manage-plan-ip", clientIp(req), MANAGE_PLAN_IP_LIMIT, MANAGE_PLAN_WINDOW_SECONDS);
   if (typeof body.hp === "string" && body.hp.trim()) return json({ ok: true });
   const contact = parseContact(typeof body.contact === "string" ? body.contact : "");
@@ -154,7 +177,10 @@ handler(async (req) => {
   await rateLimit("manage-plan-contact", contactLimitKey(contact), MANAGE_PLAN_CONTACT_LIMIT, MANAGE_PLAN_WINDOW_SECONDS);
 
   const db = admin();
-  const { data: biz, error } = await db.from("business").select("owner_id,name,phone,email,email_templates").eq("lead_key", key).maybeSingle();
+  const lookup = db.from("business").select("owner_id,name,phone,email,email_templates");
+  const { data: biz, error } = byKey
+    ? await lookup.eq("lead_key", key).maybeSingle()
+    : await lookup.eq("portal_slug", slug).maybeSingle();
   if (error) throw error;
   if (!biz?.owner_id) return json({ ok: true });
   const matches = await findMatches(db, biz.owner_id, contact);

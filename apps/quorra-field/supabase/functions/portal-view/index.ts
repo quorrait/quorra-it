@@ -1,4 +1,5 @@
 // Public: a customer's portal. Returns their quotes and invoices by the customer's unguessable link token. Deploy with --no-verify-jwt.
+import { publicBrand } from "../_shared/brandAccent.ts";
 import { portalMembershipPayload } from "../_shared/membership.ts";
 import { featureOn } from "../_shared/plan.ts";
 import { admin, handler, HttpError, invoiceTotalCents, json, type LineItem } from "../_shared/util.ts";
@@ -10,7 +11,7 @@ handler(async (req) => {
   const { data: cust } = await db.from("customers").select("id,owner_id,name").eq("portal_token", t).maybeSingle();
   if (!cust) throw new HttpError(404, "This link is not valid");
   const [{ data: biz }, { data: ests }, { data: invs }] = await Promise.all([
-    db.from("business").select("name,phone,email,logo,stripe_connected,doc_settings").eq("owner_id", cust.owner_id).maybeSingle(),
+    db.from("business").select("name,phone,email,logo,stripe_connected,doc_settings,email_templates,lead_form").eq("owner_id", cust.owner_id).maybeSingle(),
     db.from("estimates").select("number,title,status,items,tax_rate,valid_until,public_token").eq("customer_id", cust.id).neq("status", "draft").order("created_at", { ascending: false }),
     db.from("invoices").select("id,number,status,items,tax_rate,issued_at,due_at").eq("customer_id", cust.id).neq("status", "draft").order("issued_at", { ascending: false }),
   ]);
@@ -23,12 +24,18 @@ handler(async (req) => {
     payList.set(p.invoice_id, [...(payList.get(p.invoice_id) ?? []), { amount_cents: p.amount_cents, date: p.paid_at, method: p.method }]);
   }
   const showItems = (biz?.doc_settings as { portal_items?: boolean } | null)?.portal_items !== false;
-  const { doc_settings: _ds, ...bizPublic } = (biz ?? { name: "" }) as Record<string, unknown>;
+  const brand = publicBrand(biz ?? {});
   const allowed = await featureOn(cust.owner_id, "memberships");
   const memberships = await portalMembershipPayload(db, cust.owner_id, cust.id, Boolean(biz?.stripe_connected), allowed);
   return json({
     customer: cust.name,
-    business: bizPublic,
+    business: {
+      name: brand.name,
+      phone: typeof biz?.phone === "string" ? biz.phone : "",
+      email: typeof biz?.email === "string" ? biz.email : "",
+      logo: brand.logo,
+      accent: brand.accent,
+    },
     can_pay: Boolean(biz?.stripe_connected),
     quotes: (ests ?? []).map((e) => ({ number: e.number, title: e.title, status: e.status, valid_until: e.valid_until, token: e.public_token, total_cents: invoiceTotalCents(e.items as LineItem[], Number(e.tax_rate)) })),
     membership: memberships.membership,

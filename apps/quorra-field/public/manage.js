@@ -1,6 +1,5 @@
 (function () {
   var API = "https://vlwsrrbofnnatctezsmn.supabase.co/functions/v1";
-  var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZsd3NycmJvZm5uYXRjdGV6c21uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTkxOTMsImV4cCI6MjEwOTU3NTE5M30.GQT3UL5YxQEMzG3JoldgWZWLBqWqHamOT6yxTPMtdTA";
   var SENT = "If we found a match, we sent a link to manage your plan. Check your email or texts.";
   var NEED = "Enter an email address or a mobile number.";
   function usable(raw) {
@@ -14,24 +13,37 @@
   }
   var q = new URLSearchParams(location.search);
   var key = q.get("k") || "";
+  var path = location.pathname.replace(/\/+$/, "");
+  var pathSlug = (path.match(/\/p\/([^/]+)$/i) || [])[1] || "";
+  var slug = window.portalSlugOk(pathSlug || q.get("s") || "");
   var demo = q.get("demo") === "1";
+  var keyOk = /^[a-zA-Z0-9]{16,64}$/.test(key);
   var form = document.getElementById("f");
   var out = document.getElementById("out");
   var go = document.getElementById("go");
-  var biz = document.getElementById("biz");
   function show(cls, text) { out.className = "msg " + cls; out.textContent = text; }
-  if (!demo && !/^[a-zA-Z0-9]{16,64}$/.test(key)) {
+  function paint(brand) {
+    if (window.applyContractorBrand) window.applyContractorBrand(brand, { page: "Manage my plan" });
+  }
+  if (demo) {
+    var demoName = q.get("n") || "Sierra Valley Heating";
+    var demoAccent = /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#1D4E89";
+    paint({ name: demoName, accent: demoAccent, logo: "" });
+    var mark = document.getElementById("brand-logo");
+    if (mark) {
+      var label = demoName.replace(/[&<>"']/g, "").slice(0, 22);
+      var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='56' viewBox='0 0 240 56'><rect width='240' height='56' rx='8' fill='" + demoAccent + "'/><text x='120' y='36' text-anchor='middle' font-family='system-ui,sans-serif' font-size='18' font-weight='700' fill='#fff'>" + label + "</text></svg>";
+      mark.src = "data:image/svg+xml," + encodeURIComponent(svg);
+      mark.hidden = false;
+    }
+  } else if (!keyOk && !slug) {
     show("err", "This page is not set up correctly.");
     go.disabled = true;
     return;
-  }
-  if (!demo && key) {
-    fetch(API.replace(/\/functions\/v1\/?$/, "") + "/rest/v1/rpc/lead_form_config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: ANON, Authorization: "Bearer " + ANON },
-      body: JSON.stringify({ p_key: key }),
-    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-      if (j && j.name) biz.textContent = j.name;
+  } else {
+    var brandUrl = API + "/manage-plan?" + (keyOk ? "k=" + encodeURIComponent(key) : "s=" + encodeURIComponent(slug));
+    fetch(brandUrl).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (j) paint(j);
     }).catch(function () {});
   }
   form.addEventListener("submit", function (e) {
@@ -45,10 +57,13 @@
     }
     go.disabled = true;
     show("", "");
+    var body = { contact: contact, hp: data.hp || "" };
+    if (keyOk) body.k = key;
+    else body.slug = slug;
     fetch(API + "/manage-plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ k: key, contact: contact, hp: data.hp || "" }),
+      body: JSON.stringify(body),
     }).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }).catch(function () { return { ok: r.ok, status: r.status, j: {} }; });
     }).then(function (r) {

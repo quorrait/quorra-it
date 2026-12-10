@@ -17,16 +17,16 @@
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var fmt = function (iso) { return new Date(String(iso).length === 10 ? iso + "T12:00:00" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
   var day = function (n) { return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10); };
-  function fail(m) { app.innerHTML = '<div class="card"><b>' + esc(m) + "</b></div>"; }
+  function fail(m) { app.innerHTML = '<div class="card empty"><b>' + esc(m) + "</b></div>"; }
   if (!demo && !t) return fail("This link is not valid.");
   var here = location.origin + location.pathname + "?" + (demo ? "demo=1" : "t=" + encodeURIComponent(t));
   var quoteBase = location.origin + location.pathname.replace(/portal\.html$/, "quote.html");
 
   var SAMPLE = {
     customer: "Dana Whitfield", can_pay: true,
-    business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example" },
+    business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: "#0F2742" },
     invoices: [
-      { id: "d1", number: 1042, status: "sent", issued_at: day(-20), due_at: day(-6), items: [{ description: "Replace kitchen faucet", qty: 1, unit_cents: 98000 }, { description: "Labor", qty: 6, unit_cents: 14333 }], total_cents: 183998, paid_cents: 50000, balance_cents: 133998, payments: [{ amount_cents: 50000, date: day(-18), method: "card" }] },
+      { id: "d1", number: 1042, status: "sent", issued_at: day(-20), due_at: day(-6), items: [{ description: "Replace kitchen faucet", qty: 1, unit_cents: 89000, list_unit_cents: 98000, member_label: "Member price" }, { description: "Labor", qty: 6, unit_cents: 14333 }], total_cents: 183998, paid_cents: 50000, balance_cents: 133998, payments: [{ amount_cents: 50000, date: day(-18), method: "card" }] },
       { id: "d2", number: 1051, status: "sent", issued_at: day(-3), due_at: day(11), total_cents: 42500, paid_cents: 0, balance_cents: 42500, payments: [] },
       { id: "d3", number: 1018, status: "paid", issued_at: day(-70), due_at: day(-56), total_cents: 96000, paid_cents: 96000, balance_cents: 0, payments: [{ amount_cents: 96000, date: day(-60), method: "card" }] }
     ],
@@ -39,7 +39,7 @@
   function itemNote(li) {
     if (!li || !li.member_label) return "";
     var was = li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was <s>" + esc(money(li.list_unit_cents)) + "</s>" : "";
-    return '<div class="muted" style="color:#137a3c">' + esc(li.member_label) + was + "</div>";
+    return '<div class="member-note" style="color:#137a3c">' + esc(li.member_label) + was + "</div>";
   }
   function savingsLine(items) {
     var saved = 0;
@@ -47,7 +47,7 @@
       if (li && li.member_label && li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) saved += lineCents(li.qty, li.list_unit_cents - li.unit_cents);
     });
     if (saved <= 0) return "";
-    return '<div style="color:#137a3c;font-weight:700"><span>Member savings</span><span>\u2212' + esc(money(saved)) + "</span></div>";
+    return '<div class="save" style="color:#137a3c"><span>Member savings</span><span>\u2212' + esc(money(saved)) + "</span></div>";
   }
   function renewalText(name, cents, interval) {
     var every = interval === "year" ? "year" : "month";
@@ -111,6 +111,7 @@
   }
   function render(d) {
     var b = d.business || {};
+    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b));
     var today = new Date().toISOString().slice(0, 10);
     var openInv = d.invoices.filter(function (i) { return i.status === "sent" && i.balance_cents > 0; });
     var totalDue = openInv.reduce(function (s, i) { return s + i.balance_cents; }, 0);

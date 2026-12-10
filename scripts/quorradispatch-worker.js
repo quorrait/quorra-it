@@ -4,6 +4,9 @@
 // /app or /test path is a 404 whose body is that app's index, returned as 200.
 // Extensionless visits that belong to a real html file (quote, portal, lead)
 // get that file, because Pages redirects /app/quote.html to /app/quote.
+// /p/:slug is the contractor's short "Manage my plan" link. It is not a file.
+// The worker serves /app/manage.html there and adds <base href="/app/"> so
+// manage.js still loads, and it applies the app CSP so the page can call Supabase.
 //
 // Pages also ignores a _headers file that Vite copied under /app/, and would
 // publish that file at /app/_headers. Security headers are set here instead.
@@ -45,6 +48,27 @@ const MARKETING_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment
 
 export function isAppPath(pathname) {
   return pathname === "/app" || pathname.startsWith("/app/") || pathname === "/test" || pathname.startsWith("/test/");
+}
+
+const PORTAL_SLUG_PATH = /^\/p\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i;
+
+/**
+ * A friendly manage link, /p/sierra-valley. The page itself lives at /app/manage.html
+ * so its scripts and the app CSP keep working. Empty when the path is not a slug.
+ */
+export function portalManageSlug(pathname) {
+  const match = PORTAL_SLUG_PATH.exec(String(pathname || ""));
+  if (!match) return "";
+  const slug = match[1].toLowerCase();
+  if (slug.length < 3 || slug.length > 40) return "";
+  return slug;
+}
+
+/** Relative assets on manage.html (manage.js, brand.js) resolve under /app/. */
+export function manageHtmlWithBase(html) {
+  const text = String(html || "");
+  if (/<base\s/i.test(text)) return text;
+  return text.replace(/<head([^>]*)>/i, '<head$1><base href="/app/">');
 }
 
 function requestHost(requestUrl) {
@@ -93,6 +117,17 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if ((request.method === "GET" || request.method === "HEAD") && portalManageSlug(path)) {
+      const htmlUrl = new URL("/app/manage.html", url.origin);
+      const html = await env.ASSETS.fetch(htmlUrl);
+      if (html.status === 200) {
+        const headers = new Headers(html.headers);
+        headers.set("content-type", "text/html; charset=utf-8");
+        headers.delete("content-length");
+        const body = request.method === "HEAD" ? null : manageHtmlWithBase(await html.text());
+        return applySecurityHeaders(new Response(body, { status: 200, headers }), "/app/manage", url);
+      }
+    }
     const asset = await env.ASSETS.fetch(request);
     const spa = isAppPath(path);
     const looksLikeFile = /\.[a-z0-9]+$/i.test(path);

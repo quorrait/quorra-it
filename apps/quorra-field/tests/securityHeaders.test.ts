@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySecurityHeaders, isAppPath, shouldNoindex } from "../../../scripts/quorradispatch-worker.js";
+import { applySecurityHeaders, isAppPath, manageHtmlWithBase, portalManageSlug, shouldNoindex } from "../../../scripts/quorradispatch-worker.js";
 import { missingCheckoutSession } from "../supabase/functions/_shared/stripeError.ts";
 
 function headersFor(path: string) {
@@ -61,6 +61,22 @@ test("noindex covers /app, /test, and pages.dev, and leaves the public site alon
   assert.equal(shouldNoindex("/privacy/", "https://www.quorradispatch.com/privacy/"), false);
   assert.equal(shouldNoindex("/about/", "https://quorradispatch.com/about/"), false);
   assert.equal(headersFor("/").get("X-Robots-Tag"), null);
+});
+
+test("a short manage link is the manage page, with app assets and the app policy", () => {
+  assert.equal(portalManageSlug("/p/sierra-valley"), "sierra-valley");
+  assert.equal(portalManageSlug("/p/Sierra-Valley/"), "sierra-valley");
+  assert.equal(portalManageSlug("/p/ab"), "");
+  assert.equal(portalManageSlug("/p/sierra_valley"), "");
+  assert.equal(portalManageSlug("/privacy/"), "");
+  assert.equal(portalManageSlug("/app/manage"), "");
+  assert.equal(isAppPath("/p/sierra-valley"), false);
+  const html = manageHtmlWithBase("<!doctype html><html><head><title>Manage my plan</title></head><body></body></html>");
+  assert.match(html, /<head><base href="\/app\/">/);
+  assert.equal(manageHtmlWithBase(html), html);
+  const headers = applySecurityHeaders(new Response("ok", { status: 200 }), "/app/manage", "https://quorradispatch.com/p/sierra-valley");
+  assert.match(headers.headers.get("Content-Security-Policy") ?? "", /vlwsrrbofnnatctezsmn\.supabase\.co/);
+  assert.equal(headers.headers.get("X-Robots-Tag"), "noindex");
 });
 
 test("an unknown checkout session is the Stripe missing-resource error", () => {
