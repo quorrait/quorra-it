@@ -287,6 +287,14 @@ export interface PurchaseOrder {
 }
 
 export type TemplateKind = "estimate" | "job";
+
+/** Good / Better / Best lines for one job type. The business writes these. */
+export interface TierTemplate {
+  id: string;
+  job_type: string;
+  tiers: Tier[];
+}
+
 export interface DocTemplate {
   id: string;
   kind: TemplateKind; // estimate templates also work for invoices
@@ -300,6 +308,7 @@ export interface DocTemplate {
 
 export interface Collections {
   doc_templates: DocTemplate;
+  tier_templates: TierTemplate;
   price_items: PriceItem;
   estimates: Estimate;
   leads: Lead;

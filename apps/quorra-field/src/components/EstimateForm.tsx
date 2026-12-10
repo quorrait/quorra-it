@@ -1,10 +1,13 @@
 import { FlagBanner, useBlockedGuard } from "./FlagBanner";
 import { errMsg } from "../lib/errors";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
-import type { Estimate, TierId } from "../lib/types";
-import { TIER_IDS, TIER_LABEL, TIER_SUMMARY, suggestTiers, tierLabel, validTiers } from "../lib/tiers";
+import type { Estimate, Tier, TierId } from "../lib/types";
+import { TIER_IDS, TIER_LABEL, TIER_SUMMARY, tierLabel, validTiers } from "../lib/tiers";
+import { suggestJobTiers } from "../lib/tierSuggest";
+import { resolveRegion } from "../lib/region";
 import { addDays, fromDateInput, toDateInput } from "../lib/dates";
 import { invoiceTotals, money } from "../lib/money";
 import TemplatePicker from "./TemplatePicker";
@@ -16,14 +19,17 @@ import { nextEstimateNumber } from "../lib/estimateNumber";
 import { MemberSavingsLine } from "./MemberSavings";
 import { useMemberPricing, useReprice } from "../lib/useMemberPricing";
 
-export default function EstimateForm({ estimate, customerId, title: defaultTitle, onClose, onSaved }: {
+export default function EstimateForm({ estimate, customerId, title: defaultTitle, jobId, leadAddress, onClose, onSaved }: {
   estimate?: Estimate;
   customerId?: string;
   title?: string;
+  jobId?: string | null;
+  /** Service address from the job or lead, used when the customer record has none. */
+  leadAddress?: string;
   onClose(): void;
   onSaved?(e: Estimate): void;
 }) {
-  const { store, customers, estimates, business, priceItems, refresh } = useData();
+  const { store, customers, estimates, business, priceItems, jobs, tierTemplates, can, refresh } = useData();
   const toast = useToast();
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -48,26 +54,34 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     good: existing?.[0].name || TIER_LABEL.good, better: existing?.[1].name || TIER_LABEL.better, best: existing?.[2].name || TIER_LABEL.best,
   });
   const [tierNote, setTierNote] = useState<Record<TierId, string>>({ good: existing?.[0].summary ?? "", better: existing?.[1].summary ?? "", best: existing?.[2].summary ?? "" });
+  const [hint, setHint] = useState("");
+  const [hintWarn, setHintWarn] = useState(false);
+  const [usedPlace, setUsedPlace] = useState("");
   useEffect(() => {
     setTierRows((prev) => ({ good: apply(prev.good), better: apply(prev.better), best: apply(prev.best) }));
     // apply is current for this customer and rule set. Listing it would reprice on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cust, ruleKey, member]);
   const canTiers = !estimate || ((estimate.status === "draft" || estimate.status === "sent") && !estimate.chosen_tier);
-  function applySuggestion(base: ReturnType<typeof rowsToItems>) {
-    const t = suggestTiers({
-      items: base.length ? base : [{ description: "", qty: 1, unit_cents: 0 }],
-      priceBook: priceItems,
-      jobText: `${title} ${notes}`,
-    });
-    setTierRows({ good: apply(t[0].items.map(toRow)), better: apply(t[1].items.map(toRow)), best: apply(t[2].items.map(toRow)) });
-    setTierName({ good: tierLabel(t[0]), better: tierLabel(t[1]), best: tierLabel(t[2]) });
-    setTierNote({ good: t[0].summary, better: t[1].summary, best: t[2].summary });
-    setActive("better");
+  const job = jobs.find((j) => j.id === (jobId || estimate?.job_id || ""));
+  const place = [job?.address, leadAddress, customers.find((c) => c.id === cust)?.address].map((s) => (s ?? "").trim()).find(Boolean) ?? "";
+  const region = resolveRegion(place);
+  const stale = tierOn && usedPlace !== "" && place !== usedPlace;
+  function fillTiers() {
+    const jobText = title.trim() || (job?.title ?? "").trim();
+    const result = suggestJobTiers({ jobText, address: place, priceBook: priceItems, templates: tierTemplates });
+    const toRows = (t: Tier) => apply(t.items.length ? t.items.map(toRow) : [{ description: "", qty: "1", price: "" }]);
+    setTierRows({ good: toRows(result.tiers[0]), better: toRows(result.tiers[1]), best: toRows(result.tiers[2]) });
+    setTierName({ good: tierLabel(result.tiers[0]), better: tierLabel(result.tiers[1]), best: tierLabel(result.tiers[2]) });
+    setTierNote({ good: result.tiers[0].summary, better: result.tiers[1].summary, best: result.tiers[2].summary });
+    setHint(result.message);
+    setHintWarn(result.source === "none" || result.tiers.some((t) => t.items.length === 0));
+    setUsedPlace(place);
+    setActive(result.tiers[1].items.length ? "better" : result.tiers[0].items.length ? "good" : "best");
   }
   function toggleTiers(on: boolean) {
-    if (on) applySuggestion(rowsToItems(rows));
-    else setRows(tierRows.better.length ? tierRows.better : tierRows.good.length ? tierRows.good : rows);
+    if (on) fillTiers();
+    else setRows(tierRows.better.some((r) => r.description.trim()) ? tierRows.better : rows);
     setTierOn(on);
   }
 
@@ -106,7 +120,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         valid_until: fromDateInput(valid),
         notes,
         duration_min: Math.round((parseFloat(hours) || 0) * 60),
-        job_id: estimate?.job_id ?? null,
+        job_id: jobId ?? estimate?.job_id ?? null,
         invoice_id: estimate?.invoice_id ?? null,
       };
       let number = estimate?.number ?? nextEstimateNumber(estimates.map((e) => e.number));
@@ -156,15 +170,17 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         {canTiers && (
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" checked={tierOn} onChange={(e) => toggleTiers(e.target.checked)} />
-            <span><b>Offer Good / Better / Best options</b><span className="small muted"> Three prices for you to review. You send one, and the customer only sees that one.</span></span>
+            <span><b>Offer Good / Better / Best options</b><span className="small muted"> Fills in three prices for this job and the customer's area. You edit them, then send one. The customer only sees that one.</span></span>
           </label>
         )}
         {tierOn ? (
           <>
-            <div className="chips">
+            <div className="chips wrap">
               {TIER_IDS.map((id) => <button key={id} type="button" className={`chip${active === id ? " on" : ""}`} onClick={() => setActive(id)}>{tierName[id] || TIER_LABEL[id]} · {money(invoiceTotals({ items: rowsToItems(tierRows[id]), tax_rate: parseFloat(taxRate) || 0 }).total)}</button>)}
             </div>
-            <button type="button" className="btn sm" onClick={() => applySuggestion(rowsToItems(tierRows.better).length ? rowsToItems(tierRows.better) : rowsToItems(rows))}>Suggest options</button>
+            <button type="button" className="btn sm" onClick={fillTiers}>Re-suggest</button>
+            {hint && <div className={`notice${hintWarn ? " warn" : ""}`}>{hint}{stale ? " The address changed. Tap Re-suggest to update prices." : ""}</div>}
+            {can("templates") && <Link to="/templates" className="small" style={{ color: "var(--brand)" }}>Edit Good / Better / Best templates</Link>}
             <Field label={`${TIER_LABEL[active]} name`}>
               <input className="input" value={tierName[active]} onChange={(e) => setTierName({ ...tierName, [active]: e.target.value })} />
             </Field>
@@ -177,7 +193,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
           <LineItemsEditor rows={rows} setRows={setRows} adjust={apply} />
         )}
         <DurationField label="How long will the job take? (used for online booking)" value={hours} onChange={setHours} />
-        <PriceGuide title={title} items={items} estimateId={estimate?.id} />
+        <PriceGuide title={title} items={items} estimateId={estimate?.id} state={region.ok ? region.state : undefined} />
         <div className="grid2 stack-sm">
           <Field label="Tax rate %"><input className="input" inputMode="decimal" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} /></Field>
           <Field label="Valid until"><input className="input" type="date" value={valid} onChange={(e) => setValid(e.target.value)} /></Field>

@@ -8,6 +8,7 @@ import { fmtDate, fmtDuration, fmtTime, fmtVariance, quotedMinutes } from "../li
 import { Field, Icon, InvoiceBadge, JobBadge, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import JobForm from "../components/JobForm";
 import InvoiceForm from "../components/InvoiceForm";
+import EstimateForm from "../components/EstimateForm";
 import { invoiceTotals, isOverdue, lineTotal, money } from "../lib/money";
 import { buildIcs, downloadIcs } from "../lib/ics";
 import { jobEvents } from "../lib/jobEvents";
@@ -19,11 +20,12 @@ import { quoTextingOn } from "../lib/integrationCard";
 
 export default function JobDetail() {
   const { id } = useParams();
-  const { loading, me, business, store, jobs, invoices, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows } = useData();
+  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
   const [editing, setEditing] = useState(false);
+  const [estimating, setEstimating] = useState(false);
   const [invoicing, setInvoicing] = useState(false);
   const [timing, setTiming] = useState(false);
   const [resched, setResched] = useState<{ start: string; end: string; tell: boolean } | null>(null);
@@ -39,6 +41,7 @@ export default function JobDetail() {
   const customer = customerById(job.customer_id);
   const quoOn = quoTextingOn({ allowed: allows("integrations"), connected: business.quo_connected, phone: business.quo_phone_number });
   const jobInvoices = invoices.filter((i) => i.job_id === job.id && i.status !== "void");
+  const jobEstimate = estimates.filter((e) => e.job_id === job.id).sort((a, b) => b.number - a.number)[0];
   const maps = `https://maps.google.com/?q=${encodeURIComponent(job.address)}`;
 
   const quoted = quotedMinutes(job);
@@ -194,6 +197,9 @@ export default function JobDetail() {
         {(job.status === "scheduled") && <button className="btn grow primary" onClick={() => { const loc = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }; setResched({ start: loc(job.start_at), end: loc(job.end_at), tell: true }); }}>Reschedule</button>}
         <button className="btn grow" onClick={() => setEditing(true)}>Edit job</button>
         <button className="btn grow" onClick={() => downloadIcs(`${job.title}.ics`, buildIcs(job.title, jobEvents([job], customerById)))}>Add to calendar</button>
+        {can("estimates") && (jobEstimate
+          ? <Link className="btn grow" to={`/estimates/${jobEstimate.id}`}>View estimate</Link>
+          : <button className="btn grow" onClick={() => setEstimating(true)}>New estimate</button>)}
         {can("templates") && <button className="btn grow" onClick={async () => { await store.saveRow("doc_templates", { kind: "job", name: job.title, trade: "", title: job.title, notes: job.description, items: [], hours: Math.max(0.5, (new Date(job.end_at).getTime() - new Date(job.start_at).getTime()) / 3600_000) }); await refresh(); toast("Saved as a job template"); }}>Save as template</button>}
         {job.status !== "canceled" && job.status !== "completed" && (
           <button className="btn danger grow" onClick={async () => { if (await ask({ title: "Cancel this job?", message: "The job will be marked as canceled.", confirmLabel: "Cancel job", cancelLabel: "Keep job", danger: true })) void setStatus("canceled"); }}>Cancel job</button>
@@ -202,6 +208,7 @@ export default function JobDetail() {
       </div>
 
       {editing && <JobForm job={job} onClose={() => setEditing(false)} />}
+      {estimating && <EstimateForm customerId={job.customer_id} title={job.title} jobId={job.id} onClose={() => setEstimating(false)} onSaved={(e) => nav(`/estimates/${e.id}`)} />}
       {invoicing && <InvoiceForm jobId={job.id} customerId={job.customer_id} onClose={() => setInvoicing(false)} onSaved={(i) => nav(`/invoices/${i.id}`)} />}
       {resched && (
         <Sheet title="Reschedule job" onClose={() => setResched(null)}>
