@@ -6,6 +6,8 @@ import {
   INTERPOLATED_SATELLITE_ZOOM,
   MARKER_NONE,
   MARKER_SATELLITE,
+  PLACES_FIELD_MASK,
+  PLACES_SEARCH_URL,
   ROOFTOP_SATELLITE_ZOOM,
   STREET_VIEW_FOV,
   STREET_VIEW_PITCH,
@@ -14,11 +16,16 @@ import {
   aimedStreetViewUrl,
   aimedView,
   bearingDegrees,
+  chooseHousePoint,
+  coarseSatelliteFallback,
   formatLatLng,
+  formattedAddressMatchesStreetNumber,
+  geocodeDefinitive,
   geocodePointFallback,
   geocodeUrl,
   googleOutcome,
   googleStatusFallback,
+  housePicture,
   houseViewFallback,
   imagePath,
   markerPath,
@@ -27,23 +34,33 @@ import {
   missAllowed,
   normalizeAddress,
   parseStreetViewMetadata,
+  pickCoarsePoint,
   pickHousePoint,
-  pictureRequest,
+  placesDecision,
+  placesDefinitive,
+  placesPointFallback,
+  placesSearchRequest,
+  placesStatusFallback,
   readMarker,
   rooftopSatelliteUrl,
+  satelliteZoom,
+  streetNumberToken,
 } from "../supabase/functions/_shared/houseView.ts";
 
-/** sha256("v3|123 main st"). v2 cached the street-level fallback. v1 was the address alone. */
-const KEY = "92101f806c56aaed8c2b185c63bf10f482cd854c57764266b1d254eade4d23d3";
+/** sha256("v4|123 main st"). v3 still stored the street-level photo when geocoding had no rooftop. */
+const KEY = "6e85b71b37adcd28867af5b5d39c24bcfd174718172edb1596dddcc17198b82f";
+const V3_KEY = "92101f806c56aaed8c2b185c63bf10f482cd854c57764266b1d254eade4d23d3";
 const V2_KEY = "4de93d9595bf9e4febaa2388e7a6f8eeb1a2966e68b3fa89669ccc0ad2e2d1fd";
 const LEGACY_KEY = "c56a092e33fef672c4d8658e31ad4b17e8ceac569d5a88ca481846966d364fe5";
+const SIERRA = "92 sierra view ct, lincoln, ca 95648";
 
 test("addresses that differ only by case or spacing share one cache key", async () => {
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
-  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v3");
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v4");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, V3_KEY);
   assert.notEqual(hash, V2_KEY);
   assert.notEqual(hash, LEGACY_KEY);
   assert.equal(await addressKey("123 main st"), hash);
@@ -57,20 +74,12 @@ test("a normalized address is capped at 200 characters", () => {
   assert.equal(normalizeAddress("\n\t10   Oak\tAve\n"), "10 oak ave");
 });
 
-test("without a rooftop, the address photo is unchanged", () => {
+test("street view metadata can still name an address when no radius is set", () => {
   const loc = encodeURIComponent("123 main st");
-  const street = pictureRequest("123 main st", "OK", "test-key");
-  assert.equal(street.marker, null);
-  assert.equal(street.url, `https://maps.googleapis.com/maps/api/streetview?size=640x360&location=${loc}&fov=80&source=outdoor&key=test-key`);
   assert.equal(
     metadataUrl("123 main st", "test-key"),
     `https://maps.googleapis.com/maps/api/streetview/metadata?location=${loc}&source=outdoor&key=test-key`,
   );
-
-  const satellite = pictureRequest("123 main st", "ZERO_RESULTS", "test-key");
-  assert.equal(satellite.marker, "satellite");
-  assert.equal(satellite.url, `https://maps.googleapis.com/maps/api/staticmap?center=${loc}&zoom=19&size=640x360&maptype=satellite&key=test-key`);
-  assert.equal(pictureRequest("123 main st", undefined, "test-key").marker, "satellite");
 });
 
 test("a failed picture is remembered only when Google will not succeed later", () => {
@@ -214,6 +223,249 @@ test("geocoding prefers an exact rooftop, then an interpolated point", () => {
   assert.equal(pickHousePoint({ status: "OK", results: [null, "nope"] }), null);
 });
 
+function sierraGeocode() {
+  return {
+    status: "OK",
+    results: [
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 38.891, lng: -121.293 } } },
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 38.88, lng: -121.28 } } },
+    ],
+  };
+}
+
+function sierraPlace(overrides: { formattedAddress?: string; types?: string[]; latitude?: number; longitude?: number } = {}) {
+  return {
+    places: [{
+      formattedAddress: overrides.formattedAddress ?? "92 Sierra View Ct, Lincoln, CA 95648, USA",
+      types: overrides.types ?? ["street_address"],
+      location: { latitude: overrides.latitude ?? 38.8915, longitude: overrides.longitude ?? -121.2935 },
+    }],
+  };
+}
+
+test("the street number is the first house number, not a longer number or the zip", () => {
+  assert.equal(streetNumberToken(SIERRA), "92");
+  assert.equal(streetNumberToken("123 4th st, springfield"), "123");
+  assert.equal(streetNumberToken("92a main st"), "92a");
+  assert.equal(streetNumberToken("92-94 oak ave"), "92-94");
+  assert.equal(streetNumberToken("4th st"), null);
+  assert.equal(streetNumberToken("lincoln, ca"), null);
+
+  assert.equal(formattedAddressMatchesStreetNumber(SIERRA, "92 Sierra View Ct, Lincoln, CA 95648, USA"), true);
+  assert.equal(formattedAddressMatchesStreetNumber(SIERRA, "92 Sierra View Court, Lincoln, CA 95648, USA"), true);
+  assert.equal(
+    formattedAddressMatchesStreetNumber("92 sierra view ct apt 2, lincoln, ca 95648", "92 Sierra View Ct, Lincoln, CA 95648, USA"),
+    true,
+  );
+  assert.equal(formattedAddressMatchesStreetNumber("92a main st", "92A Main St, Town, CA 90000"), true);
+  assert.equal(formattedAddressMatchesStreetNumber(SIERRA, "192 Sierra View Ct, Lincoln, CA 95648, USA"), false);
+  assert.equal(formattedAddressMatchesStreetNumber(SIERRA, "90 Sierra View Ct, Lincoln, CA 95648, USA"), false);
+  assert.equal(formattedAddressMatchesStreetNumber(SIERRA, "92A Sierra View Ct, Lincoln, CA 95648, USA"), false);
+  assert.equal(formattedAddressMatchesStreetNumber(SIERRA, "Sierra View Ct, Lincoln, CA 95648, USA"), false);
+  assert.equal(formattedAddressMatchesStreetNumber("lincoln, ca", "Lincoln, CA, USA"), false);
+});
+
+test("places text search posts the address and keeps the key out of the url", () => {
+  const request = placesSearchRequest(SIERRA, "test-key");
+  assert.equal(request.url, PLACES_SEARCH_URL);
+  assert.equal(request.url, "https://places.googleapis.com/v1/places:searchText");
+  assert.equal(request.url.includes("test-key"), false);
+  assert.equal(request.url.includes("key="), false);
+  assert.equal(request.headers["Content-Type"], "application/json");
+  assert.equal(request.headers["X-Goog-Api-Key"], "test-key");
+  assert.equal(request.headers["X-Goog-FieldMask"], PLACES_FIELD_MASK);
+  assert.equal(request.headers["X-Goog-FieldMask"], "places.location,places.formattedAddress,places.types");
+  assert.deepEqual(request.body, { textQuery: SIERRA, maxResultCount: 1 });
+});
+
+test("places accepts a street address, premise, or subpremise with the same street number", () => {
+  const accepted = placesDecision(SIERRA, sierraPlace());
+  assert.equal(accepted.detail, "");
+  assert.deepEqual(accepted.point, { lat: 38.8915, lng: -121.2935, locationType: "PLACE" });
+  assert.equal(placesDecision(SIERRA, sierraPlace({ types: ["premise", "geocode"] })).point?.locationType, "PLACE");
+  assert.equal(placesDecision(SIERRA, sierraPlace({ types: ["subpremise"] })).point?.lat, 38.8915);
+  assert.equal(placesDecision(SIERRA, sierraPlace({ types: ["Street_Address"] })).point?.locationType, "PLACE");
+
+  assert.deepEqual(placesDecision(SIERRA, sierraPlace({ types: ["route", "geocode"] })), {
+    point: null,
+    detail: "rejected types=route,geocode",
+  });
+  assert.deepEqual(
+    placesDecision(SIERRA, sierraPlace({ formattedAddress: "90 Sierra View Ct, Lincoln, CA 95648, USA" })),
+    { point: null, detail: "rejected types=street_address number=mismatch" },
+  );
+  assert.deepEqual(
+    placesDecision(SIERRA, sierraPlace({ formattedAddress: "Sierra View Ct, Lincoln, CA 95648, USA" })),
+    { point: null, detail: "rejected types=street_address number=mismatch" },
+  );
+  assert.deepEqual(
+    placesDecision(SIERRA, sierraPlace({ formattedAddress: "" })),
+    { point: null, detail: "rejected types=street_address number=missing" },
+  );
+  assert.deepEqual(placesDecision("lincoln, ca", sierraPlace()), {
+    point: null,
+    detail: "rejected types=street_address number=missing",
+  });
+  assert.deepEqual(placesDecision(SIERRA, {
+    places: [{
+      types: ["premise"],
+      formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+      location: { lat: 1, lng: 2 },
+    }],
+  }), { point: null, detail: "rejected types=premise number=ok location=missing" });
+  assert.equal(
+    placesDecision(SIERRA, sierraPlace({ latitude: 91, longitude: 0 })).detail,
+    "rejected types=street_address number=ok location=missing",
+  );
+  assert.deepEqual(placesDecision(SIERRA, {
+    places: [{
+      types: ["street_address"],
+      formatted_address: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+      location: { latitude: 1, longitude: 2 },
+    }],
+  }), { point: null, detail: "rejected types=street_address number=missing" });
+  assert.deepEqual(placesDecision(SIERRA, { places: [] }), { point: null, detail: "no result" });
+  assert.deepEqual(placesDecision(SIERRA, {}), { point: null, detail: "no result" });
+  assert.deepEqual(placesDecision(SIERRA, null), { point: null, detail: "no result" });
+  assert.deepEqual(placesDecision(SIERRA, {
+    places: [
+      {
+        types: ["route"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 1, longitude: 2 },
+      },
+      {
+        types: ["street_address"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 9, longitude: 9 },
+      },
+    ],
+  }), { point: null, detail: "rejected types=route" });
+  assert.equal(
+    placesDecision(SIERRA, { places: [{ formattedAddress: "92 Sierra View Ct", location: { latitude: 1, longitude: 2 } }] }).detail,
+    "rejected types=missing",
+  );
+});
+
+test("lookup uses geocoding, then places, then satellite, and never the unaimed street photo", () => {
+  const places = sierraPlace();
+  const geocode = sierraGeocode();
+  const fromGeocode = chooseHousePoint(SIERRA, {
+    status: "OK",
+    results: [
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 1, lng: 1 } } },
+      { geometry: { location_type: "ROOFTOP", location: { lat: 10, lng: 20 } } },
+    ],
+  }, places);
+  assert.deepEqual(fromGeocode, { source: "geocode", aim: true, point: { lat: 10, lng: 20, locationType: "ROOFTOP" } });
+
+  const interpolated = chooseHousePoint(SIERRA, {
+    status: "OK",
+    results: [
+      { geometry: { location_type: "APPROXIMATE", location: { lat: 1, lng: 1 } } },
+      { geometry: { location_type: "RANGE_INTERPOLATED", location: { lat: 2.5, lng: -3.5 } } },
+    ],
+  }, places);
+  assert.equal(interpolated.source, "geocode");
+  assert.deepEqual(interpolated.point, { lat: 2.5, lng: -3.5, locationType: "RANGE_INTERPOLATED" });
+
+  const fromPlaces = chooseHousePoint(SIERRA, geocode, places);
+  assert.deepEqual(fromPlaces, {
+    source: "places",
+    aim: true,
+    point: { lat: 38.8915, lng: -121.2935, locationType: "PLACE" },
+  });
+
+  const coarse = chooseHousePoint(
+    SIERRA,
+    geocode,
+    sierraPlace({ formattedAddress: "90 Sierra View Ct, Lincoln, CA 95648, USA", latitude: 1, longitude: 2 }),
+  );
+  assert.deepEqual(coarse, {
+    source: "coarse",
+    aim: false,
+    point: { lat: 38.891, lng: -121.293, locationType: "GEOMETRIC_CENTER" },
+  });
+  assert.equal(chooseHousePoint(SIERRA, geocode, sierraPlace({ types: ["route"] })).source, "coarse");
+  assert.deepEqual(chooseHousePoint(SIERRA, geocode, null).point, coarse.point);
+
+  const pano = { id: "pano92", lat: 38.891, lng: -121.2935 };
+  const heading = bearingDegrees(pano.lat, pano.lng, 38.8915, -121.2935);
+  const aimed = housePicture(fromPlaces, { status: "OK", pano, noPano: false }, "test-key");
+  assert.equal(aimed?.metadataStatus, "OK");
+  assert.equal(aimed?.url, aimedStreetViewUrl("pano92", heading, "test-key"));
+  assert.equal(aimed?.url.includes("location="), false);
+  assert.equal(aimed?.url.includes("fov=80"), false);
+
+  const noPano = housePicture(fromPlaces, { status: "ZERO_RESULTS", pano: null, noPano: true }, "test-key");
+  assert.equal(noPano?.url, rooftopSatelliteUrl(38.8915, -121.2935, ROOFTOP_SATELLITE_ZOOM, "test-key"));
+  assert.equal(noPano?.url.includes("streetview"), false);
+
+  const satellite = housePicture(coarse, { status: "OK", pano, noPano: false }, "test-key");
+  assert.equal(satellite?.metadataStatus, "ZERO_RESULTS");
+  assert.equal(satellite?.url, rooftopSatelliteUrl(38.891, -121.293, INTERPOLATED_SATELLITE_ZOOM, "test-key"));
+  assert.equal(satellite?.url.includes("streetview"), false);
+  assert.equal(satellite?.url.includes("scale=2"), true);
+  assert.equal(satellite?.url.includes("markers="), true);
+  assert.equal(satellite?.url.includes("maptype=satellite"), true);
+  assert.equal(satellite?.url.includes("92"), false);
+
+  assert.equal(housePicture(fromPlaces, null, "test-key"), null);
+  assert.equal(chooseHousePoint(SIERRA, { status: "ZERO_RESULTS", results: [] }, { places: [] }).source, "none");
+  assert.equal(housePicture({ source: "none", point: null, aim: false }, null, "test-key"), null);
+  assert.deepEqual(chooseHousePoint(SIERRA, {
+    status: "OK",
+    results: [
+      { partial_match: true, geometry: { location_type: "ROOFTOP", location: { lat: 9, lng: 9 } } },
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 4, lng: 5 } } },
+    ],
+  }, null), {
+    source: "coarse",
+    aim: false,
+    point: { lat: 4, lng: 5, locationType: "GEOMETRIC_CENTER" },
+  });
+});
+
+test("a coarse satellite point prefers a geometric center over an approximate point", () => {
+  assert.deepEqual(pickCoarsePoint({
+    status: "OK",
+    results: [
+      { geometry: { location_type: "APPROXIMATE", location: { lat: 1, lng: 1 } } },
+      { partial_match: true, geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 8, lng: 8 } } },
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 3, lng: 4 } } },
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 5, lng: 6 } } },
+    ],
+  }), { lat: 3, lng: 4, locationType: "GEOMETRIC_CENTER" });
+
+  assert.deepEqual(pickCoarsePoint({
+    status: "OK",
+    results: [
+      { partial_match: true, geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 8, lng: 8 } } },
+      { geometry: { location_type: "APPROXIMATE", location: { lat: 1, lng: 2 } } },
+    ],
+  }), { lat: 8, lng: 8, locationType: "GEOMETRIC_CENTER" });
+
+  assert.deepEqual(pickCoarsePoint({
+    status: "OK",
+    results: [{ geometry: { location_type: "APPROXIMATE", location: { lat: 1.5, lng: 2.5 } } }],
+  }), { lat: 1.5, lng: 2.5, locationType: "APPROXIMATE" });
+
+  assert.equal(pickCoarsePoint({
+    status: "OK",
+    results: [{ partial_match: true, geometry: { location_type: "APPROXIMATE", location: { lat: 7, lng: 7 } } }],
+  })?.lat, 7);
+  assert.equal(pickCoarsePoint({
+    status: "OK",
+    results: [{ geometry: { location_type: "ROOFTOP", location: { lat: 1, lng: 2 } } }],
+  }), null);
+  assert.equal(pickCoarsePoint({ status: "REQUEST_DENIED", results: [] }), null);
+  assert.equal(pickCoarsePoint({ status: "OK", results: [{ geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 91, lng: 0 } } }] }), null);
+  assert.equal(pickCoarsePoint(null), null);
+  assert.equal(satelliteZoom("GEOMETRIC_CENTER"), INTERPOLATED_SATELLITE_ZOOM);
+  assert.equal(satelliteZoom("APPROXIMATE"), INTERPOLATED_SATELLITE_ZOOM);
+  assert.equal(satelliteZoom("PLACE"), ROOFTOP_SATELLITE_ZOOM);
+});
+
 test("a fallback line names the Google status and leaves out the key and the url", () => {
   const key = "AIzaSyD-secret-key-value";
   const denied = googleStatusFallback("geocode", 200, {
@@ -265,6 +517,45 @@ test("a fallback line names the Google status and leaves out the key and the url
   assert.equal(leaked.includes(key), false);
   assert.equal(leaked.includes("https://"), false);
   assert.equal(leaked.includes("example.com"), false);
+
+  const deniedPlaces = placesStatusFallback(403, {
+    error: {
+      status: "PERMISSION_DENIED",
+      message: `key ${key} is bad.\nSee https://places.googleapis.com/v1/places:searchText`,
+    },
+  }, key);
+  assert.equal(
+    deniedPlaces,
+    "house-view fallback: places HTTP 403 status=PERMISSION_DENIED error_message=key [redacted] is bad. See [url]",
+  );
+  assert.equal(deniedPlaces?.includes(key), false);
+  assert.equal(deniedPlaces?.includes("places.googleapis.com"), false);
+  assert.equal(placesStatusFallback(200, { places: [] }, key), null);
+  assert.equal(placesStatusFallback(200, {}, key), null);
+  assert.equal(placesStatusFallback(200, null, key), "house-view fallback: places HTTP 200 status=missing error_message=");
+  assert.equal(placesDefinitive(200, { places: [] }), true);
+  assert.equal(placesDefinitive(200, {}), true);
+  assert.equal(placesDefinitive(200, { error: { status: "PERMISSION_DENIED" } }), false);
+  assert.equal(placesDefinitive(403, null), false);
+  assert.equal(geocodeDefinitive(200, { status: "OK" }), true);
+  assert.equal(geocodeDefinitive(200, { status: "ZERO_RESULTS" }), true);
+  assert.equal(geocodeDefinitive(200, { status: "REQUEST_DENIED" }), false);
+  assert.equal(geocodeDefinitive(500, { status: "OK" }), false);
+  assert.equal(geocodeDefinitive(0, null), false);
+
+  const rejected = placesPointFallback(SIERRA, {
+    places: [{
+      types: ["route"],
+      formattedAddress: `https://evil.example/${key}`,
+      location: { latitude: 1, longitude: 2 },
+    }],
+  }, key);
+  assert.equal(rejected, "house-view fallback: places rejected types=route");
+  assert.equal(rejected.includes(key), false);
+  assert.equal(rejected.includes("https://"), false);
+  assert.equal(placesPointFallback(SIERRA, { places: [] }, key), "house-view fallback: places no result");
+  assert.equal(coarseSatelliteFallback("GEOMETRIC_CENTER", key), "house-view fallback: satellite location_type=GEOMETRIC_CENTER");
+  assert.equal(houseViewFallback("no point", key), "house-view fallback: no point");
 });
 
 test("street view metadata yields a panorama only when the outdoor search hits", () => {

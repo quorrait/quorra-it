@@ -1,8 +1,9 @@
 // Signed-in only. Each address is fetched from Google at most once and kept in the private house-views bucket.
 // Needs GOOGLE_MAPS_API_KEY and migration 0061_house_view_cache.sql.
-// The "Dispatch house view" key allows Street View Static API and Maps Static API.
-// Also enable the Geocoding API and add it to that key. Until then, the photo falls back to the older street-level shot.
-// Cache keys are v3, so street-level fallback images stored under v2 are not reused. Deploy with JWT checking ON.
+// The "Dispatch house view" key allows Street View Static API, Maps Static API, Geocoding, and Places API (New).
+// Lookup: a rooftop or range-interpolated geocode, then Places Text Search, then an aimed Street View photo.
+// With no precise point, or no outdoor panorama within 50m, the photo is a satellite image with a marker.
+// The address-based Street View photo is not used. Cache keys are v4. Deploy with JWT checking ON.
 // The key stays on the server. Storage and the miss table use the service role.
 import { admin, corsHeaders, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import {
@@ -12,12 +13,15 @@ import {
   MARKER_SATELLITE,
   STREET_VIEW_RADIUS_M,
   addressKey,
-  aimedView,
+  chooseHousePoint,
+  coarseSatelliteFallback,
   formatLatLng,
+  geocodeDefinitive,
   geocodePointFallback,
   geocodeUrl,
   googleOutcome,
   googleStatusFallback,
+  housePicture,
   houseViewFallback,
   imagePath,
   markerPath,
@@ -27,7 +31,10 @@ import {
   normalizeAddress,
   parseStreetViewMetadata,
   pickHousePoint,
-  pictureRequest,
+  placesDecision,
+  placesPointFallback,
+  placesSearchRequest,
+  placesStatusFallback,
   readMarker,
 } from "../_shared/houseView.ts";
 
@@ -85,24 +92,47 @@ async function googleJson(res: Response): Promise<unknown> {
   return res.json().catch(() => null);
 }
 
-/** Rooftop, or a range-interpolated point. Null when Geocoding is off, denied, or has no precise hit. */
-async function geocodeHouse(address: string, key: string) {
+type GoogleFetch = {
+  body: unknown;
+  httpStatus: number;
+  /** HTTP 2xx and a usable status. A logged failure is not ok. */
+  ok: boolean;
+};
+
+/** Geocoding response. A transport error or a non-OK status is logged once and is not ok. */
+async function geocodeHouse(address: string, key: string): Promise<GoogleFetch> {
   let res: Response;
   try {
     res = await fetch(geocodeUrl(address, key), { cache: "no-store" });
   } catch {
     console.error(houseViewFallback("geocode fetch failed"));
-    return null;
+    return { body: null, httpStatus: 0, ok: false };
   }
   const body = await googleJson(res);
   const statusLine = googleStatusFallback("geocode", res.status, body, key);
-  if (statusLine) {
-    console.error(statusLine);
-    return null;
+  if (statusLine) console.error(statusLine);
+  return { body, httpStatus: res.status, ok: statusLine == null };
+}
+
+/** Places Text Search. Called only when Geocoding has no rooftop or range-interpolated point. */
+async function placesHouse(address: string, key: string): Promise<GoogleFetch> {
+  const request = placesSearchRequest(address, key);
+  let res: Response;
+  try {
+    res = await fetch(request.url, {
+      method: "POST",
+      cache: "no-store",
+      headers: request.headers,
+      body: JSON.stringify(request.body),
+    });
+  } catch {
+    console.error(houseViewFallback("places fetch failed"));
+    return { body: null, httpStatus: 0, ok: false };
   }
-  const point = pickHousePoint(body);
-  if (!point) console.error(geocodePointFallback(body, key));
-  return point;
+  const body = await googleJson(res);
+  const statusLine = placesStatusFallback(res.status, body, key);
+  if (statusLine) console.error(statusLine);
+  return { body, httpStatus: res.status, ok: statusLine == null };
 }
 
 type MetadataFetch = {
@@ -123,29 +153,6 @@ async function outdoorMetadata(lat: number, lng: number, key: string): Promise<M
   const body = await googleJson(res);
   if (!res.ok) return { meta: parseStreetViewMetadata({ status: "UNKNOWN_ERROR" }), httpStatus: res.status, body };
   return { meta: parseStreetViewMetadata(body), httpStatus: res.status, body };
-}
-
-type AddressMetadata = {
-  status: string | undefined;
-  httpStatus: number;
-  body: unknown;
-};
-
-/** Address metadata. Same statuses as before geocoding, including a satellite try when the call errors. */
-async function addressMetadata(address: string, key: string): Promise<AddressMetadata> {
-  let metaRes: Response;
-  try {
-    metaRes = await fetch(metadataUrl(address, key), { cache: "no-store" });
-  } catch {
-    console.error(houseViewFallback("metadata fetch failed"));
-    throw new HttpError(502, "Could not load the picture");
-  }
-  const body = await googleJson(metaRes);
-  if (!metaRes.ok) return { status: "UNKNOWN_ERROR", httpStatus: metaRes.status, body };
-  const status = body && typeof body === "object" && typeof (body as { status?: unknown }).status === "string"
-    ? (body as { status: string }).status
-    : undefined;
-  return { status, httpStatus: metaRes.status, body };
 }
 
 /** One row per cache miss. Old rows for this user are dropped so the hour window can slide. */
@@ -183,13 +190,27 @@ handler(async (req) => {
 
   await chargeMiss(user.id);
 
-  const point = await geocodeHouse(address, key);
+  const geocoded = await geocodeHouse(address, key);
+  if (geocoded.ok && !pickHousePoint(geocoded.body)) console.error(geocodePointFallback(geocoded.body, key));
+
+  let placesBody: unknown | null = null;
+  let placesOk = true;
+  if (!pickHousePoint(geocoded.body)) {
+    const placed = await placesHouse(address, key);
+    placesOk = placed.ok;
+    if (placed.ok) {
+      placesBody = placed.body;
+      if (!placesDecision(address, placed.body).point) console.error(placesPointFallback(address, placed.body, key));
+    }
+  }
+
+  const choice = chooseHousePoint(address, geocoded.body, placesBody);
   let pictureUrl: string;
   let metaStatus: string | undefined;
-  if (point) {
-    const fetched = await outdoorMetadata(point.lat, point.lng, key);
+  if (choice.aim) {
+    const fetched = await outdoorMetadata(choice.point.lat, choice.point.lng, key);
     if (!fetched) throw new HttpError(502, "Could not load the picture");
-    const aimed = aimedView(point, fetched.meta, key);
+    const aimed = housePicture(choice, fetched.meta, key);
     if (!aimed) {
       console.error(
         googleStatusFallback("metadata", fetched.httpStatus, fetched.body, key)
@@ -208,17 +229,18 @@ handler(async (req) => {
     }
     pictureUrl = aimed.url;
     metaStatus = aimed.metadataStatus;
-  } else {
-    const fetched = await addressMetadata(address, key);
-    metaStatus = fetched.status;
-    const picture = pictureRequest(address, metaStatus, key);
+  } else if (choice.source === "coarse") {
+    console.error(coarseSatelliteFallback(choice.point.locationType, key));
+    const picture = housePicture(choice, null, key);
+    if (!picture) throw new HttpError(502, "Could not load the picture");
     pictureUrl = picture.url;
-    if (picture.marker === "satellite") {
-      console.error(
-        googleStatusFallback("satellite", fetched.httpStatus, fetched.body, key)
-          ?? houseViewFallback(`satellite status=${metaStatus ?? "missing"}`, key),
-      );
-    }
+    metaStatus = picture.metadataStatus;
+  } else if (!geocodeDefinitive(geocoded.httpStatus, geocoded.body) || !placesOk) {
+    throw new HttpError(502, "Could not load the picture");
+  } else {
+    console.error(houseViewFallback("no point", key));
+    await upload(markerPath(hash), new TextEncoder().encode(MARKER_NONE), "text/plain");
+    throw new HttpError(404, "No picture for that address");
   }
 
   let img: Response;
