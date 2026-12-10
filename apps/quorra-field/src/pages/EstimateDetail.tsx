@@ -14,10 +14,11 @@ import { openPrintable, renderTemplate } from "../lib/customHtml";
 import { quoteUrl } from "../lib/publicLinks";
 import SendSheet from "../components/SendSheet";
 import PrintHeader from "../components/PrintHeader";
-import type { EstimateStatus, TierId } from "../lib/types";
+import type { Estimate, EstimateStatus, TierId } from "../lib/types";
 import { customerQuote, needsChoice, tierLabel, tierTotal, validTiers, withChoice } from "../lib/tiers";
 import { MemberPriceNote, MemberSavingsLine } from "../components/MemberSavings";
 import { activeMember, documentHasMemberPrice, memberSavingsAmount, memberSavingsCents } from "../lib/membership";
+import { formatOffer, offerHours, type OfferSlot } from "../lib/offerSlots";
 
 export default function EstimateDetail() {
   const { id } = useParams();
@@ -57,10 +58,24 @@ export default function EstimateDetail() {
     }
   }
 
-  async function markSent(choice: TierId | null) {
+  function withOffered(base: Estimate, slots?: OfferSlot[]): Estimate {
+    if (!slots || (!slots.length && base.offered_slots == null)) return base;
+    return { ...base, offered_slots: slots };
+  }
+
+  async function saveOffered(slots: OfferSlot[]) {
+    const current = est!;
+    const next = withOffered(current, slots);
+    if (next === current || JSON.stringify(next.offered_slots ?? []) === JSON.stringify(current.offered_slots ?? [])) return;
+    await store.saveRow("estimates", next);
+    await refresh();
+  }
+
+  async function markSent(choice: TierId | null, slots?: OfferSlot[]) {
     setBusy(true);
     try {
-      const next = choice ? { ...withChoice(est!, choice), status: "sent" as EstimateStatus } : { ...est!, status: "sent" as EstimateStatus };
+      const base = choice ? withChoice(est!, choice) : est!;
+      const next = { ...withOffered(base, slots), status: "sent" as EstimateStatus };
       await store.saveRow("estimates", next);
       const lead = leads.find((l) => l.estimate_id === est!.id);
       if (lead) await store.saveRow("leads", { ...lead, stage: "quote_sent" });
@@ -149,6 +164,8 @@ export default function EstimateDetail() {
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
         </div>}
         {est.notes && <p className="small" style={{ marginTop: 12, whiteSpace: "pre-wrap" }}>{est.notes}</p>}
+        {!!est.offered_slots?.length && <p className="small" style={{ marginTop: 12 }}><b>Times offered:</b> {est.offered_slots.map((s) => formatOffer(s.start, s.end, offerHours(business.hours).tz)).join(" · ")}</p>}
+        {!!est.schedule_note && <p className="small" style={{ marginTop: 8 }}><b>Customer asked for other times:</b> {est.schedule_note}</p>}
       </div>
 
       <div className="card stack no-print">
@@ -203,7 +220,8 @@ export default function EstimateDetail() {
       {invOpen && est && <InvoiceForm estimateId={est.id} customerId={est.customer_id} jobId={est.job_id ?? undefined} onClose={() => setInvOpen(false)} onSaved={(i) => nav(`/invoices/${i.id}`)} />}
       {sendOpen && (
         <SendSheet kind="quote" title="Send quote" filename={`Estimate-${est.number}.pdf`} makePdf={makePdf} portalLink={link || portalPreviewUrl()} docTitle={est.title} amount={money(totals.total)} memberSavings={saved > 0 ? memberSavingsAmount(saved) : undefined} validUntil={fmtDate(est.valid_until)} to={customer?.email} phone={customer?.phone} subject={subject} body={body}
-          onConfirm={est.status === "draft" ? () => markSent(offer) : undefined} onClose={() => { setSendOpen(false); setOffer(null); }} />
+          hours={business.hours} durationMin={est.duration_min} initialSlots={est.offered_slots} onSaveSlots={saveOffered}
+          onConfirm={est.status === "draft" ? (slots) => markSent(offer, slots) : undefined} onClose={() => { setSendOpen(false); setOffer(null); }} />
       )}
       {editing && <EstimateForm estimate={est} onClose={() => setEditing(false)} />}
       {scheduling && (

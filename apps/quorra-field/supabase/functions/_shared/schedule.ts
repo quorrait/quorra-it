@@ -61,3 +61,26 @@ export async function availableSlots(db: SupabaseClient, ownerId: string, hoursR
   }
   return { slots: out, tz: h.tz, job_minutes: h.job_minutes };
 }
+
+/** Drop offered windows that already overlap as many jobs as the business has technicians. Same overlap rule as availableSlots. */
+export async function hideTakenSlots<T extends { start: string; end: string }>(db: SupabaseClient, ownerId: string, hoursRaw: Hours | null | undefined, slots: T[], excludeJobId?: string): Promise<T[]> {
+  if (!slots.length) return [];
+  const h = normHours(hoursRaw);
+  const starts = slots.map((s) => new Date(s.start).getTime());
+  const ends = slots.map((s) => new Date(s.end).getTime());
+  const min = Math.min(...starts) - h.buffer_minutes * 60000;
+  const max = Math.max(...ends) + h.buffer_minutes * 60000;
+  const [{ data: jobs, error: jobsErr }, { data: techs, error: techErr }] = await Promise.all([
+    db.from("jobs").select("id,start_at,end_at").eq("owner_id", ownerId).in("status", ["scheduled", "in_progress"]).lt("start_at", new Date(max).toISOString()).gt("end_at", new Date(min).toISOString()),
+    db.from("team_members").select("id").eq("owner_id", ownerId).eq("active", true).eq("role", "Technician"),
+  ]);
+  if (jobsErr) throw jobsErr;
+  if (techErr) throw techErr;
+  const busy = (jobs ?? []).filter((j) => j.id !== excludeJobId).map((j) => [new Date(j.start_at).getTime(), new Date(j.end_at).getTime()] as const);
+  const capacity = Math.max(1, (techs ?? []).length);
+  return slots.filter((s) => {
+    const lo = new Date(s.start).getTime() - h.buffer_minutes * 60000;
+    const hi = new Date(s.end).getTime() + h.buffer_minutes * 60000;
+    return busy.filter(([bs, be]) => bs < hi && be > lo).length < capacity;
+  });
+}

@@ -139,6 +139,8 @@ export interface Estimate {
   job_id: string | null;
   invoice_id: string | null;
   duration_min?: number; // how long the job takes; 0 or empty = business default
+  offered_slots?: { start: string; end: string }[] | null; // times the customer may pick; empty = any open time
+  schedule_note?: string; // customer note when none of the offered times work
   schedule_nudges?: number; // how many times the business nudged an accepted quote to schedule
   tiers?: Tier[] | null; // office-only Good / Better / Best options; empty means a normal estimate
   chosen_tier?: TierId | null; // set when the tech sends one option; items then holds that option
