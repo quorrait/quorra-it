@@ -20,7 +20,17 @@
   }
   function soft(hex) {
     var n = parseInt(hex.slice(1), 16);
-    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + ",0.18)";
+    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + ",0.14)";
+  }
+  function lin(c) {
+    var x = c / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  }
+  /** White on a dark accent, near-black on a light one, so the label stays readable. */
+  function onColor(hex) {
+    var n = parseInt(hex.slice(1), 16);
+    var L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+    return (1.05 / (L + 0.05)) >= 4.5 ? "#ffffff" : "#111827";
   }
   function logoOk(value) {
     var logo = String(value || "").trim();
@@ -31,7 +41,7 @@
   }
   function letterMark(name, accent) {
     var letter = (String(name || "").match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase();
-    var svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='" + accent + "'/><text x='32' y='43' text-anchor='middle' font-family='system-ui,sans-serif' font-size='32' font-weight='700' fill='#fff'>" + letter + "</text></svg>";
+    var svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='" + accent + "'/><text x='32' y='43' text-anchor='middle' font-family='system-ui,sans-serif' font-size='32' font-weight='700' fill='" + onColor(accent) + "'>" + letter + "</text></svg>";
     return "data:image/svg+xml," + encodeURIComponent(svg);
   }
   function setLink(rel, href) {
@@ -60,6 +70,7 @@
       document.documentElement.style.setProperty("--brand", accent);
       document.documentElement.style.setProperty("--brand-dark", shade(accent, 18));
       document.documentElement.style.setProperty("--brand-soft", soft(accent));
+      document.documentElement.style.setProperty("--on-brand", onColor(accent));
       var theme = document.querySelector('meta[name="theme-color"]');
       if (!theme) {
         theme = document.createElement("meta");

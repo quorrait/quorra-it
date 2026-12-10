@@ -14,10 +14,12 @@
   };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var fmt = function (iso) { return new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }); };
-  function fail(m) { app.innerHTML = '<div class="card"><b>' + esc(m) + "</b></div>"; }
-  if (!t) return fail("This quote link is not valid.");
+  function fail(m) { app.innerHTML = '<div class="card empty"><b>' + esc(m) + "</b></div>"; }
+  var demo = q.get("demo") === "1";
+  if (!t && !demo) return fail("This quote link is not valid.");
 
   function post(body) {
+    if (demo) return Promise.reject(new Error("Preview only. On a live account this sends your answer."));
     body.t = t;
     return fetch(api + "/quote-respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Something went wrong"); return j; }); });
@@ -36,12 +38,12 @@
     (d.items || []).forEach(function (li) {
       if (li.member_label && li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) saved += lineCents(li.qty, li.list_unit_cents - li.unit_cents);
     });
-    h += '<div class="card"><div class="muted">Quote #' + esc(d.number) + " for " + esc(d.customer) + (member ? ' <span style="display:inline-block;background:#137a3c;color:#fff;font-size:11px;font-weight:700;border-radius:99px;padding:1px 8px">Member</span>' : "") + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:6px\">" + esc(d.title) + "</h1>";
+    h += '<div class="card"><div class="kicker">Quote #' + esc(d.number) + " for " + esc(d.customer) + (member ? ' <span class="badge">Member</span>' : "") + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:8px\">" + esc(d.title) + "</h1>";
     (d.items || []).forEach(function (li) {
-      var note = li.member_label ? '<div class="muted" style="color:#137a3c">' + esc(li.member_label) + (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was <s>" + esc(money(li.list_unit_cents)) + "</s>" : "") + "</div>" : "";
+      var note = li.member_label ? '<div class="member-note" style="color:#137a3c">' + esc(li.member_label) + (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was <s>" + esc(money(li.list_unit_cents)) + "</s>" : "") + "</div>" : "";
       h += '<div class="li"><div>' + esc(li.description || "Item") + note + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
     });
-    if (saved > 0) h += '<div class="tot" style="color:#137a3c;font-weight:700"><span>Member savings</span><span>\u2212' + esc(money(saved)) + "</span></div>";
+    if (saved > 0) h += '<div class="tot save" style="color:#137a3c"><span>Member savings</span><span>\u2212' + esc(money(saved)) + "</span></div>";
     h += '<div class="tot muted"><span>Subtotal</span><span>' + esc(money(d.subtotal_cents)) + "</span></div>";
     h += '<div class="tot muted"><span>Tax (' + esc(d.tax_rate) + '%)</span><span>' + esc(money(d.total_cents - d.subtotal_cents)) + "</span></div>";
     h += '<div class="tot g"><span>Total</span><span>' + esc(money(d.total_cents)) + "</span></div>";
@@ -169,6 +171,18 @@
   }
 
   function load() {
+    if (demo) {
+      var soon = new Date(Date.now() + 14 * 86400000).toISOString();
+      return render({
+        number: 311, title: "Water heater replacement", status: "sent", customer: "Dana Whitfield", valid_until: soon,
+        tax_rate: 0, subtotal_cents: 127400, total_cents: 127400, notes: "Includes haul-away of the old unit.",
+        business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: "#0F2742" },
+        items: [
+          { description: "40 gal water heater", qty: 1, unit_cents: 89900, list_unit_cents: 98900, member_label: "Member price" },
+          { description: "Labor", qty: 3, unit_cents: 12500 }
+        ]
+      });
+    }
     return fetch(api + "/quote-view?slots=1&t=" + encodeURIComponent(t))
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || (r.status === 404 ? "The online quote is not switched on yet (the quote-view function is not deployed)." : r.status === 401 ? "The online quote needs to be redeployed with Verify JWT turned off." : (j.message || j.msg || "Could not load this quote (error " + r.status + ")"))); return j; }); })
       .then(render)
