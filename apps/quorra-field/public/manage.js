@@ -28,14 +28,13 @@
   if (demo) {
     var demoName = q.get("n") || "Sierra Valley Heating";
     var demoAccent = /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#1D4E89";
-    paint({ name: demoName, accent: demoAccent, logo: "" });
-    var mark = document.getElementById("brand-logo");
-    if (mark) {
-      var label = demoName.replace(/[&<>"']/g, "").slice(0, 22);
-      var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='56' viewBox='0 0 240 56'><rect width='240' height='56' rx='8' fill='" + demoAccent + "'/><text x='120' y='36' text-anchor='middle' font-family='system-ui,sans-serif' font-size='18' font-weight='700' fill='#fff'>" + label + "</text></svg>";
-      mark.src = "data:image/svg+xml," + encodeURIComponent(svg);
-      mark.hidden = false;
-    }
+    paint({
+      name: demoName,
+      accent: demoAccent,
+      logo: window.previewWordmark ? window.previewWordmark(demoName, demoAccent) : "",
+      phone: "(916) 555-0100",
+      email: "office@sierravalley.example"
+    });
   } else if (!keyOk && !slug) {
     show("err", "This page is not set up correctly.");
     go.disabled = true;

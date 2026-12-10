@@ -29,16 +29,15 @@
   var fmtT = function (iso) { return new Date(iso).toLocaleString("en-US", { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
   function render(d) {
     var b = d.business || {};
-    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b, { page: "Quote" }));
-    var logo = /^https:\/\//i.test(String(b.logo || "")) || /^data:image\//i.test(String(b.logo || "")) ? esc(b.logo) : "";
-    var h = '<div class="card"><header>' + (logo ? '<img src="' + logo + '" alt="">' : "") +
-      '<div><h1>' + esc(b.name) + '</h1><div class="muted">' + esc([b.phone, b.email].filter(Boolean).join(" · ")) + "</div></div></header></div>";
+    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b, { page: "Your quote" }));
+    var first = String(d.customer || "").trim().split(/\s+/)[0] || "there";
+    var h = "";
     var member = (d.items || []).some(function (li) { return li.member_label; });
     var saved = 0;
     (d.items || []).forEach(function (li) {
       if (li.member_label && li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) saved += lineCents(li.qty, li.list_unit_cents - li.unit_cents);
     });
-    h += '<div class="card"><div class="kicker">Quote #' + esc(d.number) + " for " + esc(d.customer) + (member ? ' <span class="badge">Member</span>' : "") + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:8px\">" + esc(d.title) + "</h1>";
+    h += '<div class="card"><div class="hello">Hi <b>' + esc(first) + '</b></div><div class="kicker">Quote #' + esc(d.number) + (member ? ' <span class="badge">Member</span>' : "") + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:8px\">" + esc(d.title) + "</h1>";
     (d.items || []).forEach(function (li) {
       var note = li.member_label ? '<div class="member-note" style="color:#137a3c">' + esc(li.member_label) + (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was <s>" + esc(money(li.list_unit_cents)) + "</s>" : "") + "</div>" : "";
       h += '<div class="li"><div>' + esc(li.description || "Item") + note + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
@@ -54,7 +53,7 @@
     if (d.status === "approved" && !picking) {
       var canChange = d.job_status === "scheduled" && d.slots;
       h += '<div class="card"><div class="msg ok">Quote accepted. You are scheduled for ' + esc(fmtT(d.scheduled_for)) + ".</div>" +
-        '<button class="accept" id="ics">Add to my phone calendar</button><a id="gcal" target="_blank" rel="noopener" style="display:block;text-align:center;margin-top:10px;font-weight:700;color:var(--ink)">Add to Google Calendar</a>' +
+        '<button class="accept" id="ics">Add to my phone calendar</button><a id="gcal" class="quiet" target="_blank" rel="noopener" style="display:block;text-align:center;margin-top:10px;font-weight:700">Add to Google Calendar</a>' +
         (d.job_status === "scheduled" ? '<button class="decline" id="chg">Reschedule</button>' : "") + "</div>";
     } else if (picking) {
       var days = {}, order = [];
@@ -176,7 +175,7 @@
       return render({
         number: 311, title: "Water heater replacement", status: "sent", customer: "Dana Whitfield", valid_until: soon,
         tax_rate: 0, subtotal_cents: 127400, total_cents: 127400, notes: "Includes haul-away of the old unit.",
-        business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: "#0F2742" },
+        business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#0F2742", logo: window.previewWordmark ? window.previewWordmark("Summit Home Services", /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#0F2742") : "" },
         items: [
           { description: "40 gal water heater", qty: 1, unit_cents: 89900, list_unit_cents: 98900, member_label: "Member price" },
           { description: "Labor", qty: 3, unit_cents: 12500 }

@@ -59,3 +59,20 @@ export function publicBrand(row: BrandingBusiness & { name?: unknown }): { name:
   const name = typeof row.name === "string" ? row.name.replace(/\s+/g, " ").trim().slice(0, 120) : "";
   return { name, logo: publicLogo(row.logo), accent: explicitAccent(row) };
 }
+
+/** A phone the customer can tap. Anything that is not a phone number is dropped. */
+export function publicPhone(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.replace(/[\r\n]/g, " ").trim().slice(0, 40);
+  const digits = text.replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) return "";
+  return text;
+}
+
+/** A public email address. Anything else is dropped. */
+export function publicEmail(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim().slice(0, 120);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(text)) return "";
+  return text;
+}

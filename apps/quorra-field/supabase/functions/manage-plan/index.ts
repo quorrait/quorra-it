@@ -1,7 +1,7 @@
 // Public: a customer asks for the portal link on file for one contractor.
 // They enter an email or a mobile number. A name or address is rejected before any lookup.
 // The response is the same whether or not someone matched. Deploy with --no-verify-jwt.
-import { publicBrand } from "../_shared/brandAccent.ts";
+import { publicBrand, publicEmail, publicPhone } from "../_shared/brandAccent.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
 import {
@@ -144,9 +144,9 @@ async function deliver(db: ReturnType<typeof admin>, biz: Biz, contact: PlanCont
   }
 }
 
-const EMPTY_BRAND = { name: "", logo: null, accent: null };
+const EMPTY_BRAND = { name: "", logo: null, accent: null, phone: "", email: "" };
 
-/** Public name, logo, and accent. No key, slug, email, or account id. Missing businesses look the same as an empty name. */
+/** Public name, logo, accent, and the phone and email already shown to customers. No key, slug, or account id. */
 async function brandResponse(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const key = (url.searchParams.get("k") ?? "").trim();
@@ -154,12 +154,13 @@ async function brandResponse(req: Request): Promise<Response> {
   const byKey = validLeadKey(key);
   if (!byKey && !slug) throw new HttpError(400, "Invalid request");
   const db = admin();
-  const query = db.from("business").select("name,logo,doc_settings,email_templates,lead_form");
+  const query = db.from("business").select("name,phone,email,logo,doc_settings,email_templates,lead_form");
   const { data, error } = byKey
     ? await query.eq("lead_key", key).maybeSingle()
     : await query.eq("portal_slug", slug).maybeSingle();
   if (error) throw error;
-  return json(data ? publicBrand(data) : EMPTY_BRAND);
+  if (!data) return json(EMPTY_BRAND);
+  return json({ ...publicBrand(data), phone: publicPhone(data.phone), email: publicEmail(data.email) });
 }
 
 handler(async (req) => {
