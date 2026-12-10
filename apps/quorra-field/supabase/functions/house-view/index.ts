@@ -12,6 +12,7 @@ import {
   imagePath,
   markerPath,
   metadataUrl,
+  missingObject,
   missAllowed,
   normalizeAddress,
   pictureRequest,
@@ -29,14 +30,10 @@ function mediaType(header: string | null): string {
   return type.startsWith("image/") ? type : "image/jpeg";
 }
 
-function missingObject(error: { message?: string }): boolean {
-  return /object not found/i.test(error.message ?? "");
-}
-
 async function download(path: string): Promise<{ bytes: Uint8Array; type: string } | null> {
   const { data, error } = await admin().storage.from(HOUSE_VIEW_BUCKET).download(path);
   if (error) {
-    if (missingObject(error)) return null;
+    if (await missingObject(error)) return null;
     console.error(error);
     throw new HttpError(500, "Server error");
   }
@@ -134,7 +131,7 @@ handler(async (req) => {
       await upload(markerPath(hash), new TextEncoder().encode(MARKER_SATELLITE), "text/plain");
     } else {
       const removed = await admin().storage.from(HOUSE_VIEW_BUCKET).remove([markerPath(hash)]);
-      if (removed.error && !missingObject(removed.error)) console.error(removed.error);
+      if (removed.error && !(await missingObject(removed.error))) console.error(removed.error);
     }
   } catch (e) {
     console.error(e instanceof HttpError ? e.message : "house-view store failed");

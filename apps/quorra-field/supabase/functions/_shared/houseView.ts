@@ -79,3 +79,125 @@ export function googleOutcome(metadataStatus: string | undefined, imageOk: boole
   }
   return { action: "fail" };
 }
+
+const MISSING_OBJECT_TEXT = /nosuchkey|not_found|object not found/i;
+const MAX_STORAGE_ERROR_BYTES = 4096;
+
+function missingStatus(value: unknown): boolean {
+  if (typeof value === "number") return value === 400 || value === 404;
+  if (typeof value === "string" && value.trim() !== "") {
+    const status = Number(value);
+    return status === 400 || status === 404;
+  }
+  return false;
+}
+
+function missingText(value: unknown): boolean {
+  return typeof value === "string" && MISSING_OBJECT_TEXT.test(value);
+}
+
+function storageRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null;
+  return value as Record<string, unknown>;
+}
+
+function recordIsMissing(record: Record<string, unknown>): boolean {
+  return missingStatus(record.status)
+    || missingStatus(record.statusCode)
+    || missingText(record.name)
+    || missingText(record.code)
+    || missingText(record.error)
+    || missingText(record.message);
+}
+
+function headerValue(headers: unknown, name: string): string | null {
+  if (!headers || typeof headers !== "object") return null;
+  const readable = headers as { get?: (header: string) => string | null };
+  if (typeof readable.get === "function") return readable.get(name);
+  const raw = (headers as Record<string, unknown>)[name] ?? (headers as Record<string, unknown>)[name.toLowerCase()];
+  return typeof raw === "string" ? raw : null;
+}
+
+/** Storage error bodies are a few dozen bytes. Skip anything larger than this. */
+function declaredLength(headers: unknown): number | null {
+  const raw = headerValue(headers, "content-length");
+  if (raw == null || raw.trim() === "") return null;
+  const length = Number(raw);
+  return Number.isFinite(length) && length >= 0 ? length : null;
+}
+
+function errorBodyType(headers: unknown): boolean {
+  const type = (headerValue(headers, "content-type") ?? "").toLowerCase();
+  if (!type) return true;
+  return type.includes("json") || type.includes("xml") || type.includes("text/plain");
+}
+
+async function cappedText(response: Record<string, unknown>): Promise<string | null> {
+  const body = response.body as { getReader?: () => ReadableStreamDefaultReader<Uint8Array> } | null | undefined;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        total += value.byteLength;
+        if (total > MAX_STORAGE_ERROR_BYTES) {
+          await reader.cancel();
+          return null;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      try { await reader.cancel(); } catch { /* the copy is unusable */ }
+      return null;
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+  }
+  if (typeof response.text !== "function") return null;
+  const text = await (response.text as () => Promise<string>)();
+  return text.length <= MAX_STORAGE_ERROR_BYTES ? text : null;
+}
+
+/** Read a small JSON or XML error body. A locked or oversized body is left alone. */
+async function bodyIsMissing(record: Record<string, unknown>): Promise<boolean> {
+  if (record.bodyUsed === true || typeof record.clone !== "function") return false;
+  if (!errorBodyType(record.headers)) return false;
+  const length = declaredLength(record.headers);
+  if (length != null && length > MAX_STORAGE_ERROR_BYTES) return false;
+  try {
+    const copy = storageRecord(record.clone.call(record));
+    if (!copy) return false;
+    const text = await cappedText(copy);
+    return text != null && missingText(text);
+  } catch {
+    return false;
+  }
+}
+
+async function valueIsMissing(value: unknown): Promise<boolean> {
+  const record = storageRecord(value);
+  if (!record) return false;
+  if (recordIsMissing(record)) return true;
+  return bodyIsMissing(record);
+}
+
+/**
+ * True when the bucket has no object at this path.
+ * storage-js 2.7.0 turns that download into StorageUnknownError. The message is empty
+ * ("{}"), and the HTTP 400 plus NoSuchKey text stay on the underlying response.
+ */
+export async function missingObject(error: unknown): Promise<boolean> {
+  if (await valueIsMissing(error)) return true;
+  const original = storageRecord(error)?.originalError;
+  if (original == null || original === error) return false;
+  return valueIsMissing(original);
+}
