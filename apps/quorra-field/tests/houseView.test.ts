@@ -65,6 +65,10 @@ import {
   streetViewUrl,
   addressHasLocality,
   businessLocality,
+  curbPanoNear,
+  CURB_FOV_MIN,
+  CURB_HOUSE_MAX_M,
+  CURB_PANO_RADIUS_M,
   chooseDestinationTarget,
   chooseGeocodeTarget,
   destinationsOk,
@@ -82,8 +86,9 @@ import {
   unclearStreetFallback,
 } from "../supabase/functions/_shared/houseView.ts";
 
-/** sha256("v9|123 main st"). v8 stored a scored ring of panoramas. */
-const KEY = "c31276212bb755379c47b270e509687bd2d59a414470b992d8d641cc2fc67960";
+/** sha256("v10|123 main st"). v9 stopped at 50m from the house. */
+const KEY = "301ece279fc169c11de9015d68ea7a2ca8323dbfa2a6f83d6d736c1e95a1afea";
+const V9_KEY = "c31276212bb755379c47b270e509687bd2d59a414470b992d8d641cc2fc67960";
 const V8_KEY = "a64305bcc3bd0c998201e48cb99394dfb8b95baafc38a059590b3b6bfb36f682";
 const V7_KEY = "0d3d9be039a6431667ea4f824f768a7e5fd5c3ea57b34794a5ac9ccfdf86ecb5";
 const V6_KEY = "0eb0ff6bffc733c34fa4790d0883034719a3a561bdaf5ec091f89a9ea97c29d8";
@@ -98,10 +103,11 @@ test("addresses that differ only by case or spacing share one cache key", async 
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
-  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v9");
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v10");
   assert.equal(HOUSE_VIEW_PRECISION_HEADER, "X-House-View-Precision");
   assert.equal(HOUSE_VIEW_VIEWPOINT_HEADER, "X-House-View-Viewpoint");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, V9_KEY);
   assert.notEqual(hash, V8_KEY);
   assert.notEqual(hash, V7_KEY);
   assert.notEqual(hash, V6_KEY);
@@ -1018,6 +1024,7 @@ test("search destinations uses the entrance, then the building point, and reject
   assert.equal(entrance?.kind, "entrance");
   assert.equal(entrance?.pin, true);
   assert.equal(entrance?.lat, 38.8914);
+  assert.deepEqual(entrance?.navigation, [{ lat: 38.8917, lng: -121.2935 }]);
 
   const located = chooseDestinationTarget(SIERRA, {
     destinations: [{
@@ -1139,7 +1146,7 @@ test("search destinations uses the entrance, then the building point, and reject
   assert.equal(chooseGeocodeTarget({
     status: "OK",
     results: [{ geometry: { location_type: "ROOFTOP", location: { lat: 4, lng: 5 } } }],
-  })?.kind, "rooftop");
+  })?.navigation?.length, 0);
   assert.equal(chooseGeocodeTarget({
     status: "OK",
     results: [{ geometry: { location_type: "RANGE_INTERPOLATED", location: { lat: 4, lng: 5 } } }],
@@ -1189,6 +1196,8 @@ test("the street photo is the nearest Google panorama within 30m, else 50m", () 
 
   assert.equal(streetViewFov(15), 80);
   assert.equal(streetViewFov(100), 35);
+  assert.equal(streetViewFov(100, CURB_FOV_MIN), 30);
+  assert.equal(streetViewFov(15, CURB_FOV_MIN), 80);
   const fov = streetViewFov(30);
   assert.ok(fov >= 50 && fov <= 56, `expected about 53, got ${fov}`);
 
@@ -1199,4 +1208,30 @@ test("the street photo is the nearest Google panorama within 30m, else 50m", () 
   assert.match(pinned, /scale=2/);
   assert.match(pinned, /markers=/);
   assert.equal(hybridMapUrl(38.8912, -121.2934, "test-key", false).includes("markers="), false);
+});
+
+test("a curb panorama is near the road and still within 120m of the house", () => {
+  const house = { lat: 38.678, lng: -121.221 };
+  const access = offsetByMeters(house.lat, house.lng, 90, 0);
+  const at30 = offsetByMeters(access.lat, access.lng, CURB_PANO_RADIUS_M, 0);
+  const past30 = offsetByMeters(access.lat, access.lng, CURB_PANO_RADIUS_M + 1, 0);
+  const google = (id: string, point: { lat: number; lng: number }, copyright = "© Google") => ({
+    id, ...point, copyright, date: "2023-04",
+  });
+  assert.ok(distanceMeters(at30.lat, at30.lng, access.lat, access.lng) <= CURB_PANO_RADIUS_M);
+  assert.ok(distanceMeters(past30.lat, past30.lng, access.lat, access.lng) > CURB_PANO_RADIUS_M);
+  assert.ok(distanceMeters(at30.lat, at30.lng, house.lat, house.lng) <= CURB_HOUSE_MAX_M);
+  assert.equal(curbPanoNear(google("curb", at30), access, house)?.id, "curb");
+  assert.equal(curbPanoNear(google("past-curb", past30), access, house), null);
+
+  const farAccess = offsetByMeters(house.lat, house.lng, 100, 180);
+  const at120 = offsetByMeters(house.lat, house.lng, CURB_HOUSE_MAX_M, 180);
+  const past120 = offsetByMeters(house.lat, house.lng, CURB_HOUSE_MAX_M + 1, 180);
+  assert.ok(distanceMeters(at120.lat, at120.lng, farAccess.lat, farAccess.lng) <= CURB_PANO_RADIUS_M);
+  assert.ok(distanceMeters(past120.lat, past120.lng, farAccess.lat, farAccess.lng) <= CURB_PANO_RADIUS_M);
+  assert.ok(distanceMeters(at120.lat, at120.lng, house.lat, house.lng) <= CURB_HOUSE_MAX_M);
+  assert.ok(distanceMeters(past120.lat, past120.lng, house.lat, house.lng) > CURB_HOUSE_MAX_M);
+  assert.equal(curbPanoNear(google("edge", at120), farAccess, house)?.id, "edge");
+  assert.equal(curbPanoNear(google("too-far", past120), farAccess, house), null);
+  assert.equal(curbPanoNear(google("user", at30, "© 2024 Hometown Realty"), access, house), null);
 });
