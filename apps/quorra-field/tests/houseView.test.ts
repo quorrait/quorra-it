@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  HOUSE_VIEW_CACHE_VERSION,
   HOUSE_VIEW_MISS_LIMIT,
+  INTERPOLATED_SATELLITE_ZOOM,
   MARKER_NONE,
   MARKER_SATELLITE,
+  ROOFTOP_SATELLITE_ZOOM,
+  STREET_VIEW_FOV,
+  STREET_VIEW_PITCH,
+  STREET_VIEW_RADIUS_M,
   addressKey,
+  aimedStreetViewUrl,
+  aimedView,
+  bearingDegrees,
+  formatLatLng,
+  geocodeUrl,
   googleOutcome,
   imagePath,
   markerPath,
@@ -12,17 +23,24 @@ import {
   missingObject,
   missAllowed,
   normalizeAddress,
+  parseStreetViewMetadata,
+  pickHousePoint,
   pictureRequest,
   readMarker,
+  rooftopSatelliteUrl,
 } from "../supabase/functions/_shared/houseView.ts";
 
-const KEY = "c56a092e33fef672c4d8658e31ad4b17e8ceac569d5a88ca481846966d364fe5";
+/** sha256("v2|123 main st"). v1 was the address alone and aimed the camera down the road. */
+const KEY = "4de93d9595bf9e4febaa2388e7a6f8eeb1a2966e68b3fa89669ccc0ad2e2d1fd";
+const LEGACY_KEY = "c56a092e33fef672c4d8658e31ad4b17e8ceac569d5a88ca481846966d364fe5";
 
 test("addresses that differ only by case or spacing share one cache key", async () => {
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v2");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, LEGACY_KEY);
   assert.equal(await addressKey("123 main st"), hash);
   assert.equal(imagePath(hash), `${hash}.jpg`);
   assert.equal(markerPath(hash), `${hash}.marker`);
@@ -34,7 +52,7 @@ test("a normalized address is capped at 200 characters", () => {
   assert.equal(normalizeAddress("\n\t10   Oak\tAve\n"), "10 oak ave");
 });
 
-test("street view is used only when metadata is OK; otherwise the satellite fallback", () => {
+test("without a rooftop, the address photo is unchanged", () => {
   const loc = encodeURIComponent("123 main st");
   const street = pictureRequest("123 main st", "OK", "test-key");
   assert.equal(street.marker, null);
@@ -69,6 +87,142 @@ test("a user can miss the cache 60 times an hour", () => {
   assert.equal(missAllowed(0), true);
   assert.equal(missAllowed(59), true);
   assert.equal(missAllowed(60), false);
+});
+
+test("bearing is the compass direction from the camera to the house", () => {
+  assert.equal(bearingDegrees(0, 0, 1, 0), 0);
+  assert.equal(bearingDegrees(0, 0, 0, 1), 90);
+  assert.equal(bearingDegrees(0, 0, -1, 0), 180);
+  assert.equal(bearingDegrees(0, 0, 0, -1), 270);
+  assert.equal(bearingDegrees(38.89, -121.29, 38.89, -121.29), 0);
+  const northeast = bearingDegrees(0, 0, 1, 1);
+  assert.ok(northeast > 44 && northeast < 46, `expected about 45, got ${northeast}`);
+
+  const forward = bearingDegrees(38.88, -121.31, 38.885, -121.302);
+  const back = bearingDegrees(38.885, -121.302, 38.88, -121.31);
+  const turn = ((forward - back) % 360 + 360) % 360;
+  assert.ok(Math.abs(turn - 180) <= 1, `${forward} vs ${back}`);
+
+  assert.equal(bearingDegrees(38.8907, -121.2934, 38.8912, -121.2934), 0);
+  assert.equal(bearingDegrees(38.8912, -121.2929, 38.8912, -121.2934), 270);
+});
+
+test("the street photo is requested by panorama id, aimed at the house", () => {
+  assert.equal(STREET_VIEW_FOV, 65);
+  assert.ok(STREET_VIEW_FOV >= 60 && STREET_VIEW_FOV <= 70);
+  assert.equal(STREET_VIEW_PITCH, 5);
+  assert.ok(STREET_VIEW_PITCH >= 0 && STREET_VIEW_PITCH <= 5);
+  assert.equal(STREET_VIEW_RADIUS_M, 50);
+
+  const house = { lat: 38.8912, lng: -121.2934, locationType: "ROOFTOP" as const };
+  const pano = { id: "abc_123-XYZ", lat: 38.8907, lng: -121.2934 };
+  const view = aimedView(house, { status: "OK", pano, noPano: false }, "test-key");
+  assert.deepEqual(view, {
+    metadataStatus: "OK",
+    url: "https://maps.googleapis.com/maps/api/streetview?size=640x360&pano=abc_123-XYZ&heading=0&fov=65&pitch=5&key=test-key",
+  });
+  assert.equal(
+    aimedStreetViewUrl("pano/id+1", 359.6, "test-key"),
+    "https://maps.googleapis.com/maps/api/streetview?size=640x360&pano=pano%2Fid%2B1&heading=0&fov=65&pitch=5&key=test-key",
+  );
+  assert.equal(
+    aimedStreetViewUrl("pano", 360, "test-key"),
+    "https://maps.googleapis.com/maps/api/streetview?size=640x360&pano=pano&heading=0&fov=65&pitch=5&key=test-key",
+  );
+
+  const where = formatLatLng(house.lat, house.lng);
+  assert.equal(where, "38.8912,-121.2934");
+  assert.equal(formatLatLng(38.5, -121), "38.5,-121");
+  assert.equal(
+    metadataUrl(where, "test-key", STREET_VIEW_RADIUS_M),
+    `https://maps.googleapis.com/maps/api/streetview/metadata?location=${encodeURIComponent(where)}&radius=50&source=outdoor&key=test-key`,
+  );
+  assert.equal(
+    geocodeUrl("92 sierra view ct, lincoln, ca 95648", "test-key"),
+    "https://maps.googleapis.com/maps/api/geocode/json?address=92%20sierra%20view%20ct%2C%20lincoln%2C%20ca%2095648&key=test-key",
+  );
+});
+
+test("no outdoor panorama within 50m uses a satellite centered on the house", () => {
+  assert.equal(ROOFTOP_SATELLITE_ZOOM, 20);
+  assert.equal(INTERPOLATED_SATELLITE_ZOOM, 19);
+  const rooftop = { lat: 38.8912, lng: -121.2934, locationType: "ROOFTOP" as const };
+  const missed = aimedView(rooftop, { status: "ZERO_RESULTS", pano: null, noPano: true }, "test-key");
+  assert.equal(missed?.metadataStatus, "ZERO_RESULTS");
+  assert.equal(
+    missed?.url,
+    "https://maps.googleapis.com/maps/api/staticmap?center=38.8912%2C-121.2934&zoom=20&size=640x360&scale=2&maptype=satellite&markers=color%3Ared%7C38.8912%2C-121.2934&key=test-key",
+  );
+  assert.equal(rooftopSatelliteUrl(rooftop.lat, rooftop.lng, 20, "test-key"), missed?.url);
+
+  const interpolated = aimedView(
+    { ...rooftop, locationType: "RANGE_INTERPOLATED" },
+    { status: "NOT_FOUND", pano: null, noPano: true },
+    "test-key",
+  );
+  assert.equal(interpolated?.metadataStatus, "NOT_FOUND");
+  assert.match(interpolated?.url ?? "", /[?&]zoom=19&/);
+  assert.match(interpolated?.url ?? "", /[?&]scale=2&/);
+  assert.match(interpolated?.url ?? "", /[?&]markers=/);
+
+  const unusable = parseStreetViewMetadata({ status: "OK", location: { lat: 1, lng: 2 } });
+  assert.equal(unusable.noPano, true);
+  assert.equal(aimedView(rooftop, unusable, "test-key")?.metadataStatus, "ZERO_RESULTS");
+  assert.equal(aimedView(rooftop, { status: "REQUEST_DENIED", pano: null, noPano: false }, "test-key"), null);
+  assert.equal(aimedView(rooftop, parseStreetViewMetadata({ status: "OVER_QUERY_LIMIT" }), "test-key"), null);
+  assert.equal(aimedView(rooftop, parseStreetViewMetadata(null), "test-key"), null);
+});
+
+test("geocoding prefers an exact rooftop, then an interpolated point", () => {
+  assert.deepEqual(pickHousePoint({
+    status: "OK",
+    results: [
+      { geometry: { location_type: "RANGE_INTERPOLATED", location: { lat: 1, lng: 2 } } },
+      { partial_match: true, geometry: { location_type: "ROOFTOP", location: { lat: 9, lng: 9 } } },
+      { geometry: { location_type: "GEOMETRIC_CENTER", location: { lat: 3, lng: 4 } } },
+      { geometry: { location_type: "ROOFTOP", location: { lat: 38.1, lng: -121.2 } } },
+      { geometry: { location_type: "ROOFTOP", location: { lat: 5, lng: 6 } } },
+    ],
+  }), { lat: 38.1, lng: -121.2, locationType: "ROOFTOP" });
+
+  assert.deepEqual(pickHousePoint({
+    status: "OK",
+    results: [
+      { geometry: { location_type: "APPROXIMATE", location: { lat: 1, lng: 1 } } },
+      { geometry: { location_type: "RANGE_INTERPOLATED", location: { lat: 2.5, lng: -3.5 } } },
+    ],
+  }), { lat: 2.5, lng: -3.5, locationType: "RANGE_INTERPOLATED" });
+
+  assert.equal(pickHousePoint(null), null);
+  assert.equal(pickHousePoint({ status: "REQUEST_DENIED", results: [], error_message: "This API is not activated" }), null);
+  assert.equal(pickHousePoint({ status: "ZERO_RESULTS", results: [] }), null);
+  assert.equal(pickHousePoint({ status: "OK", results: [] }), null);
+  assert.equal(pickHousePoint({
+    status: "OK",
+    results: [{ partial_match: true, geometry: { location_type: "ROOFTOP", location: { lat: 1, lng: 2 } } }],
+  }), null);
+  assert.equal(pickHousePoint({
+    status: "OK",
+    results: [{ geometry: { location_type: "ROOFTOP", location: { lat: 91, lng: 0 } } }],
+  }), null);
+  assert.equal(pickHousePoint({ status: "OK", results: [{ geometry: { location_type: "ROOFTOP" } }] }), null);
+  assert.equal(pickHousePoint({ status: "OK", results: [null, "nope"] }), null);
+});
+
+test("street view metadata yields a panorama only when the outdoor search hits", () => {
+  assert.deepEqual(parseStreetViewMetadata({
+    status: "OK",
+    pano_id: " pano1 ",
+    location: { lat: 38.89, lng: -121.29 },
+    copyright: "© Google",
+  }), { status: "OK", pano: { id: "pano1", lat: 38.89, lng: -121.29 }, noPano: false });
+  assert.deepEqual(parseStreetViewMetadata({ status: "ZERO_RESULTS" }), { status: "ZERO_RESULTS", pano: null, noPano: true });
+  assert.deepEqual(parseStreetViewMetadata({ status: "NOT_FOUND" }), { status: "NOT_FOUND", pano: null, noPano: true });
+  assert.deepEqual(parseStreetViewMetadata({ status: "REQUEST_DENIED" }), { status: "REQUEST_DENIED", pano: null, noPano: false });
+  assert.deepEqual(parseStreetViewMetadata({ status: "UNKNOWN_ERROR" }), { status: "UNKNOWN_ERROR", pano: null, noPano: false });
+  assert.deepEqual(parseStreetViewMetadata(null), { status: undefined, pano: null, noPano: false });
+  assert.equal(parseStreetViewMetadata({ status: "OK", pano_id: "  ", location: { lat: 1, lng: 2 } }).noPano, true);
+  assert.equal(parseStreetViewMetadata({ status: "OK", pano_id: "x", location: { lat: "38", lng: 1 } }).noPano, true);
 });
 
 function storageUnknown(message: string, originalError: unknown): Error {
