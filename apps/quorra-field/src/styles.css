@@ -129,6 +129,19 @@ h1, h2, h3, p { margin: 0; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
 .card.flush { padding: 0; overflow: hidden; }
 .card-title { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
+.house-shot { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.house-shot img {
+  width: 100%; max-width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover;
+  border-radius: 10px; display: block; margin-inline: auto;
+}
+.house-shot img.google { max-width: 640px; }
+.house-caption { width: 100%; text-align: center; font-size: 12px; color: var(--muted); }
+.house-empty {
+  border: 1px dashed var(--line); border-radius: 10px; padding: 18px 14px; text-align: center;
+  color: var(--ink-2); display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.house-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 520px) { .house-actions { grid-template-columns: 1fr; } }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;

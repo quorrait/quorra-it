@@ -1,5 +1,6 @@
 import { useState } from "react";
 import HouseView from "../components/HouseView";
+import { streetViewUrl } from "../../supabase/functions/_shared/houseView";
 import { supabase } from "../lib/supabase";
 import { errMsg } from "../lib/errors";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -33,6 +34,7 @@ export default function JobDetail() {
   const [hrs, setHrs] = useState("");
   const [mins, setMins] = useState("");
   const [textAsk, setTextAsk] = useState<{ phone: string; body: string; title: string } | null>(null);
+  const [streetHref, setStreetHref] = useState("");
 
   if (loading) return <Spinner />;
   const job = jobs.find((j) => j.id === id);
@@ -167,10 +169,11 @@ export default function JobDetail() {
           <div className="bold" style={{ fontSize: 18 }}>{customer?.name}</div>
           <div className="small muted copy">{job.address}</div>
         </div>
-        <HouseView address={job.address ?? ""} />
-        <div className="grid2">
+        <HouseView address={job.address ?? ""} customerId={job.customer_id} onStreetHref={setStreetHref} />
+        <div className="house-actions">
           <a className="btn" href={`tel:${customer?.phone ?? ""}`}>{Icon.phone} Call</a>
           <a className="btn" href={maps} target="_blank" rel="noopener">{Icon.pin} Navigate</a>
+          <a className="btn" href={streetHref || streetViewUrl(job.address ?? "", null)} target="_blank" rel="noopener">Street View</a>
         </div>
         {job.assigned_to && <div className="small muted">Assigned to <b>{job.assigned_to}</b></div>}
         {job.description && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{job.description}</p>}

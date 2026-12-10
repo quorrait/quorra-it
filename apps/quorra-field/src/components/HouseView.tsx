@@ -1,44 +1,163 @@
 import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { errMsg } from "../lib/errors";
+import { HOUSE_PHOTO_BUCKET, housePhotoPath, resizeHousePhoto } from "../lib/housePhoto";
 import { apiBase } from "../lib/publicLinks";
-import { Icon } from "./ui";
+import { supabase } from "../lib/supabase";
+import { streetViewUrl } from "../../supabase/functions/_shared/houseView";
+import { useToast } from "./ui";
 
-/** Outside view of the property (street photo, or satellite if none). Quietly hides itself when not set up. */
-export default function HouseView({ address }: { address: string }) {
-  const [src, setSrc] = useState("");
-  const [approximate, setApproximate] = useState(false);
-  const [failed, setFailed] = useState(false);
+const GOOGLE_WIDTH = 640;
+
+type Props = {
+  address: string;
+  /** Set on the job so the tech can take the photo that replaces Google. */
+  customerId?: string;
+  onStreetHref?: (href: string) => void;
+};
+
+/** House photo from the visit, or a Street View shot only when Google placed the front door. */
+export default function HouseView({ address, customerId, onStreetHref }: Props) {
+  const toast = useToast();
   const addr = address.trim();
-  const link = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`;
+  const [techSrc, setTechSrc] = useState("");
+  const [techWidth, setTechWidth] = useState(0);
+  const [googleSrc, setGoogleSrc] = useState("");
+  const [noPhoto, setNoPhoto] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [streetHref, setStreetHref] = useState(() => streetViewUrl(addr, null));
+
+  useEffect(() => { onStreetHref?.(streetHref); }, [streetHref, onStreetHref]);
 
   useEffect(() => {
-    setSrc(""); setApproximate(false); setFailed(false);
+    setTechSrc(""); setTechWidth(0); setGoogleSrc(""); setNoPhoto(false); setFailed(false);
+    const search = streetViewUrl(addr, null);
+    setStreetHref(search);
     const base = apiBase();
     if (!supabase || !base || addr.length < 6) return;
-    let url = ""; let dead = false;
+    let blobUrl = "";
+    let dead = false;
+    const wait = customerId ? 0 : 600;
     const t = setTimeout(async () => {
       try {
+        if (customerId) {
+          const tech = await loadTechPhoto(customerId);
+          if (dead) return;
+          if (tech) { setTechSrc(tech.url); setTechWidth(tech.width); return; }
+        }
         const { data } = await supabase!.auth.getSession();
         const token = data.session?.access_token;
         if (!token) return;
         const r = await fetch(`${base}/house-view?address=${encodeURIComponent(addr)}`, { headers: { Authorization: `Bearer ${token}` } });
-        if (!r.ok) { if (!dead) setFailed(true); return; }
-        const imprecise = r.headers.get("X-House-View-Precision") === "approximate";
-        url = URL.createObjectURL(await r.blob());
-        if (!dead) { setApproximate(imprecise); setSrc(url); }
+        if (dead) return;
+        const viewpoint = r.headers.get("X-House-View-Viewpoint");
+        setStreetHref(streetViewUrl(addr, viewpoint));
+        if (r.status === 204 || r.headers.get("X-House-View-Precision") === "none") { setNoPhoto(true); return; }
+        if (!r.ok) { setFailed(true); return; }
+        const blob = await r.blob();
+        if (blob.size === 0) { setNoPhoto(true); return; }
+        blobUrl = URL.createObjectURL(blob);
+        if (!dead) setGoogleSrc(blobUrl);
       } catch { if (!dead) setFailed(true); }
-    }, 600);
-    return () => { dead = true; clearTimeout(t); if (url) URL.revokeObjectURL(url); };
-  }, [addr]);
+    }, wait);
+    return () => { dead = true; clearTimeout(t); if (blobUrl) URL.revokeObjectURL(blobUrl); };
+  }, [addr, customerId]);
 
-  if (addr.length < 6) return null;
-  if (!src) return failed ? <a className="btn block" href={link} target="_blank" rel="noopener">{Icon.pin} View the house on Google Maps</a> : null;
+  async function onFile(file: File) {
+    if (!supabase || !customerId) return;
+    setBusy(true);
+    try {
+      const photo = await resizeHousePhoto(file);
+      const { data, error } = await supabase.from("business").select("owner_id").maybeSingle();
+      if (error) throw error;
+      const ownerId = typeof data?.owner_id === "string" ? data.owner_id.trim().toLowerCase() : "";
+      if (!ownerId) throw new Error("Could not find this business");
+      const path = housePhotoPath(ownerId, customerId);
+      const up = await supabase.storage.from(HOUSE_PHOTO_BUCKET).upload(path, photo.blob, { contentType: "image/jpeg", upsert: true });
+      if (up.error) throw up.error;
+      const row = await supabase.from("customer_house_photos").upsert({
+        customer_id: customerId,
+        owner_id: ownerId,
+        storage_path: path,
+      }, { onConflict: "customer_id" });
+      if (row.error) throw row.error;
+      const signed = await supabase.storage.from(HOUSE_PHOTO_BUCKET).createSignedUrl(path, 60 * 60);
+      if (signed.error || !signed.data?.signedUrl) throw signed.error ?? new Error("Could not open the photo");
+      if (googleSrc.startsWith("blob:")) URL.revokeObjectURL(googleSrc);
+      setTechSrc(signed.data.signedUrl);
+      setTechWidth(photo.width);
+      setGoogleSrc("");
+      setNoPhoto(false);
+      setFailed(false);
+      toast(techSrc ? "House photo replaced" : "House photo saved");
+    } catch (e) {
+      toast(errMsg(e, "Could not save the house photo"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (addr.length < 6 || !supabase) return null;
+  const src = techSrc || googleSrc;
+  const kind = techSrc ? "tech" : "google";
+  const pending = !src && !noPhoto && !failed;
+  if (pending && !customerId) return null;
+
   return (
-    <div>
-      <a href={link} target="_blank" rel="noopener" aria-label="Open in Google Maps">
-        <img src={src} alt="Outside view of the property" style={{ width: "100%", borderRadius: 10, display: "block", aspectRatio: "16 / 9", objectFit: "cover" }} />
-      </a>
-      {approximate && <div className="small muted" style={{ marginTop: 6 }}>Approximate location</div>}
+    <div className="stack">
+      {src ? (
+        <div className="house-shot">
+          <a href={streetHref} target="_blank" rel="noopener" aria-label="Open Street View">
+            <img
+              src={src}
+              alt={kind === "tech" ? "House photo from the visit" : "Street View of the property"}
+              className={kind}
+              style={kind === "tech" && techWidth > 0 ? { maxWidth: techWidth } : undefined}
+              onLoad={(e) => { const width = e.currentTarget.naturalWidth; if (kind === "tech" && width > 0) setTechWidth(width); }}
+            />
+          </a>
+          <div className="house-caption">{kind === "tech" ? "Photo from the visit" : "Google Street View"}</div>
+        </div>
+      ) : noPhoto ? (
+        <div className="house-empty">
+          <div>No good photo yet — take one on site</div>
+          <a className="btn sm" href={streetHref} target="_blank" rel="noopener">Street View</a>
+        </div>
+      ) : failed ? (
+        <a className="btn block" href={streetHref} target="_blank" rel="noopener">View the house on Google Maps</a>
+      ) : null}
+      {customerId && (
+        <label className="btn block" style={busy ? { opacity: 0.55, pointerEvents: "none" } : undefined}>
+          {busy ? "Saving photo..." : techSrc ? "Replace photo" : "Take house photo"}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            disabled={busy}
+            onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void onFile(file); }}
+          />
+        </label>
+      )}
     </div>
   );
+}
+
+async function loadTechPhoto(customerId: string): Promise<{ url: string; width: number } | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("customer_house_photos").select("storage_path").eq("customer_id", customerId).maybeSingle();
+  if (error || !data || typeof data.storage_path !== "string" || !data.storage_path) return null;
+  const signed = await supabase.storage.from(HOUSE_PHOTO_BUCKET).createSignedUrl(data.storage_path, 60 * 60);
+  if (signed.error || !signed.data?.signedUrl) return null;
+  const width = await imageWidth(signed.data.signedUrl);
+  return { url: signed.data.signedUrl, width };
+}
+
+function imageWidth(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth || GOOGLE_WIDTH);
+    img.onerror = () => resolve(GOOGLE_WIDTH);
+    img.src = url;
+  });
 }
