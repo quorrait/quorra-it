@@ -1,4 +1,4 @@
-/** Address key, camera aim, and Google fallback rules. The house-view function and the unit tests both use this file. */
+/** Address key, camera aim, Places lookup, and Google fallback rules. The house-view function and the unit tests both use this file. */
 
 export const HOUSE_VIEW_BUCKET = "house-views";
 export const HOUSE_VIEW_MISS_LIMIT = 60;
@@ -7,9 +7,10 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
 /**
  * v1 was the address alone and aimed the camera down the road.
  * v2 stored the street-level photo when geocoding did not place the house.
- * v3 keys are `v3|` plus the address, so those fallback images are left unused.
+ * v3 still stored that street-level photo when geocoding returned only a geometric center.
+ * v4 keys are `v4|` plus the address, so those photos are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v3";
+export const HOUSE_VIEW_CACHE_VERSION = "v4";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -26,7 +27,7 @@ export const STREET_VIEW_FOV = 65;
 /** A few degrees up puts the door and the facade in frame instead of the pavement. */
 export const STREET_VIEW_PITCH = 5;
 
-/** One roof. Zoom 19 is the whole lot, used when the point is only interpolated. */
+/** One roof. Zoom 19 is the whole lot, used when the point is interpolated or only a center. */
 export const ROOFTOP_SATELLITE_ZOOM = 20;
 export const INTERPOLATED_SATELLITE_ZOOM = 19;
 
@@ -83,21 +84,6 @@ export function metadataUrl(location: string, key: string, radiusMeters?: number
   return `https://maps.googleapis.com/maps/api/streetview/metadata?location=${loc}${radius}&source=outdoor&key=${key}`;
 }
 
-/** Address lookup used when geocoding cannot place the house. Unchanged from the road-aimed photo. */
-export function pictureRequest(address: string, metadataStatus: string | undefined, key: string): { url: string; marker: "satellite" | null } {
-  const loc = encodeURIComponent(address);
-  if (metadataStatus === "OK") {
-    return {
-      url: `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&location=${loc}&fov=80&source=outdoor&key=${key}`,
-      marker: null,
-    };
-  }
-  return {
-    url: `https://maps.googleapis.com/maps/api/staticmap?center=${loc}&zoom=19&size=${HOUSE_VIEW_IMAGE_SIZE}&maptype=satellite&key=${key}`,
-    marker: "satellite",
-  };
-}
-
 /**
  * Remember a miss only when Google answered that there is no picture.
  * Quota, auth, and server errors stay uncached so the next try can succeed.
@@ -110,7 +96,7 @@ export function googleOutcome(metadataStatus: string | undefined, imageOk: boole
   return { action: "fail" };
 }
 
-export type HouseLocationType = "ROOFTOP" | "RANGE_INTERPOLATED";
+export type HouseLocationType = "ROOFTOP" | "RANGE_INTERPOLATED" | "PLACE" | "GEOMETRIC_CENTER" | "APPROXIMATE";
 
 export type HousePoint = {
   lat: number;
@@ -175,7 +161,8 @@ export function geocodeUrl(address: string, key: string): string {
 
 /**
  * Exact rooftop first, then a range-interpolated point.
- * A partial match or a coarse center can be a different building, so the caller keeps the older address photo.
+ * A partial match is a different building, so it is skipped.
+ * A geometric center is not precise enough to aim. The caller tries Places, then a satellite image.
  */
 export function pickHousePoint(payload: unknown): HousePoint | null {
   if (!payload || typeof payload !== "object") return null;
@@ -261,6 +248,195 @@ export function geocodePointFallback(body: unknown, key?: string): string {
   return houseViewFallback(`geocode no precise point results=${rows.length} location_types=${seen}`, key);
 }
 
+const ACCEPTED_PLACE_TYPES = new Set(["street_address", "premise", "subpremise"]);
+const COARSE_LOCATION_TYPES = ["GEOMETRIC_CENTER", "APPROXIMATE"] as const;
+const DEFINITIVE_GEOCODE = new Set(["OK", "ZERO_RESULTS"]);
+
+/** First street-number token. One optional letter, or a hyphenated range. Ordinals such as 4th are not numbers. */
+export function streetNumberToken(address: string): string | null {
+  const match = address.match(/\b(\d+[a-z]?(?:-\d+[a-z]?)?)\b/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/**
+ * The formatted address is the same house when its first street-number token equals the input's.
+ * A longer number, or a ZIP later in the string, does not count.
+ */
+export function formattedAddressMatchesStreetNumber(input: string, formatted: string): boolean {
+  const wanted = streetNumberToken(input);
+  if (!wanted) return false;
+  return streetNumberToken(formatted) === wanted;
+}
+
+export const PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText";
+export const PLACES_FIELD_MASK = "places.location,places.formattedAddress,places.types";
+
+export type PlacesSearchRequest = {
+  url: string;
+  headers: {
+    "Content-Type": "application/json";
+    "X-Goog-Api-Key": string;
+    "X-Goog-FieldMask": string;
+  };
+  body: { textQuery: string; maxResultCount: 1 };
+};
+
+/** Text Search. The key is a header, never part of the URL. */
+export function placesSearchRequest(address: string, key: string): PlacesSearchRequest {
+  return {
+    url: PLACES_SEARCH_URL,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": key,
+      "X-Goog-FieldMask": PLACES_FIELD_MASK,
+    },
+    body: { textQuery: address, maxResultCount: 1 },
+  };
+}
+
+function placeTypes(raw: unknown): string[] {
+  if (!raw || typeof raw !== "object") return [];
+  const types = (raw as { types?: unknown }).types;
+  if (!Array.isArray(types)) return [];
+  const out: string[] = [];
+  for (const type of types) {
+    if (typeof type !== "string") continue;
+    const trimmed = collapseLog(type);
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+  }
+  return out;
+}
+
+function acceptedPlaceType(types: string[]): boolean {
+  return types.some((type) => ACCEPTED_PLACE_TYPES.has(type.toLowerCase()));
+}
+
+function placesLatLng(raw: unknown): { lat: number; lng: number } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const location = (raw as { location?: unknown }).location;
+  if (!location || typeof location !== "object") return null;
+  const loc = location as { latitude?: unknown; longitude?: unknown };
+  const lat = finiteCoord(loc.latitude, 90);
+  const lng = finiteCoord(loc.longitude, 180);
+  if (lat == null || lng == null) return null;
+  return { lat, lng };
+}
+
+export type PlacesDecision = {
+  point: HousePoint | null;
+  /** Short reason when the result is not a house. Empty when point is set. */
+  detail: string;
+};
+
+/**
+ * The first Text Search result, and only when it is a street address, premise, or subpremise
+ * whose formatted address has the same street number as the query.
+ */
+export function placesDecision(address: string, payload: unknown): PlacesDecision {
+  const places = payload && typeof payload === "object" ? (payload as { places?: unknown }).places : undefined;
+  const place = Array.isArray(places) ? places[0] : undefined;
+  if (!place || typeof place !== "object") return { point: null, detail: "no result" };
+  const types = placeTypes(place);
+  const typeLabel = types.length ? types.join(",") : "missing";
+  if (!acceptedPlaceType(types)) return { point: null, detail: `rejected types=${typeLabel}` };
+  const formatted = (place as { formattedAddress?: unknown }).formattedAddress;
+  const formattedText = typeof formatted === "string" ? formatted : "";
+  if (!formattedAddressMatchesStreetNumber(address, formattedText)) {
+    const why = !streetNumberToken(address) || !streetNumberToken(formattedText) ? "missing" : "mismatch";
+    return { point: null, detail: `rejected types=${typeLabel} number=${why}` };
+  }
+  const loc = placesLatLng(place);
+  if (!loc) return { point: null, detail: `rejected types=${typeLabel} number=ok location=missing` };
+  return { point: { lat: loc.lat, lng: loc.lng, locationType: "PLACE" }, detail: "" };
+}
+
+export function placesPointFallback(address: string, body: unknown, key?: string): string {
+  const detail = placesDecision(address, body).detail || "no result";
+  return houseViewFallback(`places ${detail}`, key);
+}
+
+/** HTTP 2xx with status OK or ZERO_RESULTS. Denied, quota, and transport errors are tried again. */
+export function geocodeDefinitive(httpStatus: number, body: unknown): boolean {
+  if (httpStatus < 200 || httpStatus >= 300) return false;
+  return DEFINITIVE_GEOCODE.has(googleField(body, "status"));
+}
+
+/** HTTP 2xx and no Places error object. An empty places list is a real answer. */
+export function placesDefinitive(httpStatus: number, body: unknown): boolean {
+  if (httpStatus < 200 || httpStatus >= 300) return false;
+  if (!body || typeof body !== "object") return false;
+  return (body as { error?: unknown }).error == null;
+}
+
+/** Null when Places answered HTTP 2xx without an error object. */
+export function placesStatusFallback(httpStatus: number, body: unknown, key?: string): string | null {
+  if (placesDefinitive(httpStatus, body)) return null;
+  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+  const record = error && typeof error === "object" ? error as { status?: unknown; message?: unknown } : null;
+  const status = typeof record?.status === "string" && collapseLog(record.status) ? collapseLog(record.status) : "missing";
+  const message = typeof record?.message === "string" ? record.message : "";
+  return houseViewFallback(`places HTTP ${httpStatus} status=${status} error_message=${message}`, key);
+}
+
+function coarseFromResults(results: unknown[], locationType: HouseLocationType, partial: boolean): HousePoint | null {
+  for (const raw of results) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as {
+      partial_match?: unknown;
+      geometry?: { location?: { lat?: unknown; lng?: unknown }; location_type?: unknown };
+    };
+    if ((row.partial_match === true) !== partial) continue;
+    if (row.geometry?.location_type !== locationType) continue;
+    const lat = finiteCoord(row.geometry.location?.lat, 90);
+    const lng = finiteCoord(row.geometry.location?.lng, 180);
+    if (lat == null || lng == null) continue;
+    return { lat, lng, locationType };
+  }
+  return null;
+}
+
+/**
+ * Best point that is not precise enough to aim a street photo.
+ * Geometric center first, then approximate. A non-partial result wins over a partial one of the same type.
+ */
+export function pickCoarsePoint(payload: unknown): HousePoint | null {
+  if (!payload || typeof payload !== "object") return null;
+  const body = payload as { status?: unknown; results?: unknown };
+  if (body.status !== "OK" || !Array.isArray(body.results)) return null;
+  for (const locationType of COARSE_LOCATION_TYPES) {
+    for (const partial of [false, true]) {
+      const point = coarseFromResults(body.results, locationType, partial);
+      if (point) return point;
+    }
+  }
+  return null;
+}
+
+export function coarseSatelliteFallback(locationType: HouseLocationType, key?: string): string {
+  return houseViewFallback(`satellite location_type=${locationType}`, key);
+}
+
+export type HouseChoice =
+  | { source: "geocode" | "places"; point: HousePoint; aim: true }
+  | { source: "coarse"; point: HousePoint; aim: false }
+  | { source: "none"; point: null; aim: false };
+
+/**
+ * Rooftop or range-interpolated geocode, then an accepted Places hit, then the best coarse geocode point.
+ * `places` null means Text Search was not called. A coarse point is satellite only.
+ */
+export function chooseHousePoint(address: string, geocode: unknown, places: unknown | null): HouseChoice {
+  const precise = pickHousePoint(geocode);
+  if (precise) return { source: "geocode", point: precise, aim: true };
+  if (places != null) {
+    const placed = placesDecision(address, places).point;
+    if (placed) return { source: "places", point: placed, aim: true };
+  }
+  const coarse = pickCoarsePoint(geocode);
+  if (coarse) return { source: "coarse", point: coarse, aim: false };
+  return { source: "none", point: null, aim: false };
+}
+
 export function parseStreetViewMetadata(payload: unknown): StreetViewMeta {
   if (!payload || typeof payload !== "object") return { status: undefined, pano: null, noPano: false };
   const body = payload as {
@@ -286,7 +462,8 @@ export function aimedStreetViewUrl(panoId: string, heading: number, key: string)
 }
 
 export function satelliteZoom(locationType: HouseLocationType): number {
-  return locationType === "ROOFTOP" ? ROOFTOP_SATELLITE_ZOOM : INTERPOLATED_SATELLITE_ZOOM;
+  if (locationType === "ROOFTOP" || locationType === "PLACE") return ROOFTOP_SATELLITE_ZOOM;
+  return INTERPOLATED_SATELLITE_ZOOM;
 }
 
 /** Satellite centered on the house, with a marker. scale=2 is supported on the Maps Static API. */
@@ -312,6 +489,22 @@ export function aimedView(point: HousePoint, meta: StreetViewMeta, key: string):
     url: rooftopSatelliteUrl(point.lat, point.lng, satelliteZoom(point.locationType), key),
     metadataStatus,
   };
+}
+
+/**
+ * Aimed street photo for a precise point. Satellite with a marker for a coarse point.
+ * A coarse point never uses the address-based street photo, even when a panorama is nearby.
+ */
+export function housePicture(choice: HouseChoice, meta: StreetViewMeta | null, key: string): AimedPicture | null {
+  if (choice.source === "none") return null;
+  if (!choice.aim) {
+    return {
+      url: rooftopSatelliteUrl(choice.point.lat, choice.point.lng, satelliteZoom(choice.point.locationType), key),
+      metadataStatus: "ZERO_RESULTS",
+    };
+  }
+  if (!meta) return null;
+  return aimedView(choice.point, meta, key);
 }
 
 const MISSING_OBJECT_TEXT = /nosuchkey|not_found|object not found/i;
