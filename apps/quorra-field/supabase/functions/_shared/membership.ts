@@ -10,7 +10,8 @@ import { clientStripeMessage } from "./stripeError.ts";
 import { getStyle } from "./templates.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "./connectBranding.ts";
 import { endsMembershipNow, invoicePaymentRefs, refundRequestCents, RefundAmountError } from "./membershipMoney.ts";
-import { managePlanAgainSentence, managePlanPageUrl } from "./managePlan.ts";
+import { customerManageUrl, managePlanAgainSentence } from "./managePlan.ts";
+import { PUBLIC_SITE_URL } from "./publicUrl.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
@@ -670,7 +671,7 @@ async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceC
   const first = String(customer.name ?? "").split(" ")[0] || "there";
   const token = String(customer.portal_token ?? "");
   const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
-  const manage = managePlanPageUrl(appUrl(), String(biz.lead_key ?? ""));
+  const manage = customerManageUrl(PUBLIC_SITE_URL, appUrl(), { lead_key: biz.lead_key as string | null, portal_slug: biz.portal_slug as string | null });
   const again = managePlanAgainSentence(manage);
   const terms = renewalTerms(planName, priceCents, interval);
   const renews = periodEnd ? `Your next renewal date is ${longDate(periodEnd)}.` : "";
@@ -726,7 +727,7 @@ async function applySubscription(
 ) {
   const membership = await findMembership(db, sub, opts?.checkoutSessionId);
   if (!membership) return;
-  const { data: biz, error: bizErr } = await db.from("business").select("owner_id,name,phone,email,email_templates,stripe_account_id,lead_key").eq("owner_id", membership.owner_id).maybeSingle();
+  const { data: biz, error: bizErr } = await db.from("business").select("owner_id,name,phone,email,email_templates,stripe_account_id,lead_key,portal_slug").eq("owner_id", membership.owner_id).maybeSingle();
   if (bizErr) throw bizErr;
   if (!biz?.stripe_account_id || biz.stripe_account_id !== account) return;
 
@@ -811,7 +812,7 @@ async function sendRenewalReceipt(db: Db, membershipId: string, amountCents: num
   if (error) throw error;
   if (!membership) return;
   const [{ data: biz }, { data: customer }, { data: plan }] = await Promise.all([
-    db.from("business").select("name,phone,email,email_templates,lead_key").eq("owner_id", membership.owner_id).maybeSingle(),
+    db.from("business").select("name,phone,email,email_templates,lead_key,portal_slug").eq("owner_id", membership.owner_id).maybeSingle(),
     db.from("customers").select("name,email,portal_token").eq("id", membership.customer_id).maybeSingle(),
     db.from("membership_plans").select("name").eq("id", membership.plan_id).maybeSingle(),
   ]);
@@ -823,7 +824,7 @@ async function sendRenewalReceipt(db: Db, membershipId: string, amountCents: num
   const amt = dollars(amountCents);
   const token = String(customer?.portal_token ?? "");
   const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
-  const manage = managePlanPageUrl(appUrl(), biz.lead_key);
+  const manage = customerManageUrl(PUBLIC_SITE_URL, appUrl(), biz);
   const again = managePlanAgainSentence(manage);
   await sendEmail({
     to,

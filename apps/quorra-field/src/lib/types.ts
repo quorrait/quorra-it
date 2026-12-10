@@ -19,6 +19,7 @@ export interface Business {
   terminal_location_id?: string | null; // Stripe Terminal location for Tap to Pay, set by the server
   logo: string | null; // small data URL shown on printed invoices/estimates
   lead_key?: string | null; // public key for the website lead form
+  portal_slug?: string | null; // short public name for Manage my plan, /p/this-value
   calendar_token?: string | null; // private link for the all-jobs phone calendar feed
   state?: string | null; // two-letter state, used by the local price guide
   address?: string; // mailing address shown on invoices

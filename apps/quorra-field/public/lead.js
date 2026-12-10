@@ -5,7 +5,18 @@
   var key = q.get("k"), api = API, demo = q.get("demo") === "1", name = q.get("n"), anon = ANON;
   var f = document.getElementById("f"), out = document.getElementById("out"), go = document.getElementById("go");
   var cfg = {}, bizName = name || "";
+  if (name && window.applyContractorBrand) window.applyContractorBrand({ name: name });
   if (name) document.getElementById("biz").textContent = name;
+  function manageHref(formKey, rawSlug) {
+    var slug = window.portalSlugOk ? window.portalSlugOk(rawSlug) : "";
+    if (slug) {
+      var host = location.hostname;
+      if (host === "quorradispatch.com" || host === "www.quorradispatch.com" || /\.pages\.dev$/i.test(host)) return "/p/" + slug;
+      return "manage.html?s=" + encodeURIComponent(slug);
+    }
+    if (formKey) return "manage.html?k=" + encodeURIComponent(formKey);
+    return "";
+  }
   function escHtml(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function show(cls, text) { out.className = "msg " + cls; out.textContent = text; }
   function shade(hex, amt) { var n = parseInt(hex.slice(1), 16), r = Math.max(0, (n >> 16) - amt), g = Math.max(0, ((n >> 8) & 255) - amt), b = Math.max(0, (n & 255) - amt); return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1); }
@@ -88,12 +99,19 @@
   else if (!demo && key && api && anon) {
     fetch(api.replace(/\/functions\/v1\/?$/, "") + "/rest/v1/rpc/lead_form_config", { method: "POST", headers: { "Content-Type": "application/json", apikey: anon, Authorization: "Bearer " + anon }, body: JSON.stringify({ p_key: key }) })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { if (j) { if (j.name && !name) { document.getElementById("biz").textContent = j.name; bizName = j.name; } apply(j.form); } })
+      .then(function (j) {
+        if (!j) return;
+        if (j.name && !name) { document.getElementById("biz").textContent = j.name; bizName = j.name; }
+        if (window.applyContractorBrand) window.applyContractorBrand({ name: bizName || j.name || "", accent: (j.form || {}).accent });
+        var href = manageHref(key, j.portal_slug);
+        if (manage && href) manage.href = href;
+        apply(j.form);
+      })
       .catch(function () {});
   }
   var manage = document.getElementById("manage");
   if (manage) {
-    if (key) manage.href = "manage.html?k=" + encodeURIComponent(key);
+    if (key) manage.href = manageHref(key, "");
     else if (demo) manage.href = "manage.html?demo=1";
     else manage.parentNode.style.display = "none";
   }

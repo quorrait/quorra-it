@@ -27,6 +27,7 @@
   var fmtT = function (iso) { return new Date(iso).toLocaleString("en-US", { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
   function render(d) {
     var b = d.business || {};
+    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b, { page: "Quote" }));
     var logo = /^https:\/\//i.test(String(b.logo || "")) || /^data:image\//i.test(String(b.logo || "")) ? esc(b.logo) : "";
     var h = '<div class="card"><header>' + (logo ? '<img src="' + logo + '" alt="">' : "") +
       '<div><h1>' + esc(b.name) + '</h1><div class="muted">' + esc([b.phone, b.email].filter(Boolean).join(" · ")) + "</div></div></header></div>";
@@ -77,7 +78,15 @@
     var manageUrl = "";
     try {
       var manage = new URL(String(b.manage_url || ""));
-      if (manage.protocol === "https:" && /\/manage\.html$/.test(manage.pathname) && manage.searchParams.get("k")) manageUrl = manage.href;
+      var host = manage.hostname.toLowerCase();
+      var path = manage.pathname.replace(/\/+$/, "");
+      var key = manage.searchParams.get("k") || "";
+      var slug = (path.match(/^\/p\/([a-z0-9]+(?:-[a-z0-9]+)*)$/) || [])[1] || "";
+      var slugOk = window.portalSlugOk ? window.portalSlugOk(slug) : "";
+      if (manage.protocol === "https:" && !manage.username && (host === "quorradispatch.com" || host === "www.quorradispatch.com")) {
+        if ((path === "/app/manage.html" || path === "/app/manage") && /^[a-zA-Z0-9]{16,64}$/.test(key)) manageUrl = manage.origin + path + "?k=" + encodeURIComponent(key);
+        else if (slugOk && !manage.search) manageUrl = manage.origin + "/p/" + slugOk;
+      }
     } catch (e) { manageUrl = ""; }
     if (manageUrl) h += '<p class="muted" style="text-align:center"><a href="' + esc(manageUrl) + '">Already a member? Manage your plan</a></p>';
     app.innerHTML = h;
@@ -93,7 +102,8 @@
       var st = new Date(d.scheduled_for), en = new Date(d.scheduled_end || (st.getTime() + 7200000));
       var z = function (x) { return x.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, ""); };
       var ttl = (d.title || "Service visit") + " - " + (b.name || "");
-      var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Quorra Dispatch//EN\r\nBEGIN:VEVENT\r\nUID:" + z(st) + "-" + (d.number || "q") + "@quorradispatch.com\r\nDTSTAMP:" + z(new Date()) + "\r\nDTSTART:" + z(st) + "\r\nDTEND:" + z(en) + "\r\nSUMMARY:" + ttl.replace(/[,;]/g, " ") + "\r\nDESCRIPTION:" + (b.phone ? "Questions? Call " + b.phone : "") + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+      var prod = String(b.name || "Visit").replace(/[\r\n,;\\]/g, " ").trim().slice(0, 60) || "Visit";
+      var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//" + prod + "//EN\r\nBEGIN:VEVENT\r\nUID:" + z(st) + "-" + (d.number || "q") + "@visit\r\nDTSTAMP:" + z(new Date()) + "\r\nDTSTART:" + z(st) + "\r\nDTEND:" + z(en) + "\r\nSUMMARY:" + ttl.replace(/[,;]/g, " ") + "\r\nDESCRIPTION:" + (b.phone ? "Questions? Call " + b.phone : "") + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
       icsBtn.onclick = function () {
         var blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
         var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "visit.ics"; document.body.appendChild(a); a.click(); a.remove();
@@ -133,7 +143,7 @@
           var k = new Date(y, m, d).toDateString(), has = !!days[k];
           h2 += '<button type="button" class="d' + (has ? " has" : "") + (k === new Date().toDateString() ? " today" : "") + (k === selKey ? " sel" : "") + '" data-k="' + esc(k) + '"' + (has ? "" : " disabled") + ">" + esc(d) + "</button>";
         }
-        calEl.innerHTML = h2 + '</div><div class="cal-key"><span><i style="background:#ffedd5;border:1px solid #fdba74"></i>Open days</span><span><i style="box-shadow:inset 0 0 0 2px #0f1b2d"></i>Today, ' + new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }) + "</span></div>";
+        calEl.innerHTML = h2 + '</div><div class="cal-key"><span><i class="swatch-open"></i>Open days</span><span><i style="box-shadow:inset 0 0 0 2px #0f1b2d"></i>Today, ' + new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }) + "</span></div>";
         document.getElementById("pm").onclick = function () { cur = new Date(y, m - 1, 1); drawCal(); };
         document.getElementById("nm").onclick = function () { cur = new Date(y, m + 1, 1); drawCal(); };
         Array.prototype.forEach.call(calEl.querySelectorAll(".d.has"), function (el) { el.onclick = function () { showTimes(el.getAttribute("data-k")); }; });

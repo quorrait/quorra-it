@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { publicBrand, publicLogo } from "../supabase/functions/_shared/brandAccent.ts";
 import {
   MANAGE_PLAN_MESSAGE,
+  RESERVED_PORTAL_SLUGS,
   contactLimitKey,
+  customerManageUrl,
   customerMatchesContact,
+  friendlyManageUrl,
   managePlanAgainSentence,
   managePlanPageUrl,
   parseContact,
   phoneDigits,
   planLinkMessage,
+  portalSlugError,
+  safeCustomerManageUrl,
+  suggestPortalSlug,
+  validPortalSlug,
 } from "../supabase/functions/_shared/managePlan.ts";
 
 test("phone numbers normalize to 10 digits", () => {
@@ -51,6 +60,62 @@ test("the public page url is the contractor key and nothing else", () => {
   assert.equal(managePlanPageUrl("https://quorradispatch.com/app/", key), `https://quorradispatch.com/app/manage.html?k=${key}`);
   assert.equal(managePlanPageUrl("https://quorradispatch.com/app", "short"), "");
   assert.equal(managePlanPageUrl("https://quorradispatch.com/app", ""), "");
+});
+
+test("a short link is a lowercase slug, and the key link still works without one", () => {
+  const key = "b".repeat(32);
+  assert.equal(validPortalSlug("Sierra-Valley"), "sierra-valley");
+  assert.equal(validPortalSlug("sierra--valley"), "");
+  assert.equal(validPortalSlug("-sierra"), "");
+  assert.equal(validPortalSlug("ab"), "");
+  assert.equal(validPortalSlug("a".repeat(41)), "");
+  assert.equal(validPortalSlug("admin"), "");
+  assert.equal(portalSlugError("Admin"), "That name is reserved. Try another.");
+  assert.equal(portalSlugError("sierra valley"), "Use lowercase letters, numbers, and hyphens. It cannot start or end with a hyphen.");
+  assert.equal(portalSlugError("sierra-valley"), "");
+  assert.equal(suggestPortalSlug("Sierra Valley Heating, LLC"), "sierra-valley-heating");
+  assert.equal(suggestPortalSlug("Quorra Dispatch"), "");
+  assert.equal(suggestPortalSlug("A"), "");
+  assert.equal(friendlyManageUrl("https://quorradispatch.com", "sierra-valley"), "https://quorradispatch.com/p/sierra-valley");
+  assert.equal(friendlyManageUrl("http://quorradispatch.com", "sierra-valley"), "");
+  assert.equal(
+    customerManageUrl("https://quorradispatch.com", "https://quorradispatch.com/app", { lead_key: key, portal_slug: "sierra-valley" }),
+    "https://quorradispatch.com/p/sierra-valley",
+  );
+  assert.equal(
+    customerManageUrl("https://quorradispatch.com", "https://quorradispatch.com/app/", { lead_key: key, portal_slug: "" }),
+    `https://quorradispatch.com/app/manage.html?k=${key}`,
+  );
+  assert.equal(safeCustomerManageUrl("https://quorradispatch.com/p/sierra-valley"), "https://quorradispatch.com/p/sierra-valley");
+  assert.equal(safeCustomerManageUrl("https://www.quorradispatch.com/p/sierra-valley?x=1"), "");
+  assert.equal(safeCustomerManageUrl("https://evil.example/p/sierra-valley"), "");
+  assert.equal(safeCustomerManageUrl("https://quorradispatch.com/p/admin"), "");
+  assert.equal(safeCustomerManageUrl(`https://quorradispatch.com/app/manage.html?k=${key}&next=https://evil.example`), `https://quorradispatch.com/app/manage.html?k=${key}`);
+});
+
+test("the reserved slug list matches the page and the migration", () => {
+  const joined = RESERVED_PORTAL_SLUGS.join(" ");
+  const brand = readFileSync(new URL("../public/brand.js", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../supabase/migrations/0072_portal_slug.sql", import.meta.url), "utf8");
+  assert.match(brand, new RegExp(joined.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  for (const word of RESERVED_PORTAL_SLUGS) assert.match(sql, new RegExp(`'${word}'`));
+  assert.match(sql, /portal_slug/);
+  assert.match(sql, /business_portal_slug_uidx/);
+});
+
+test("a public brand is the name, logo, and accent only", () => {
+  const brand = publicBrand({
+    name: "  Sierra   Valley ",
+    logo: "javascript:alert(1)",
+    doc_settings: { accent: "#1d4e89", note: "private" },
+    email_templates: { _style: { accent: "#ffffff" }, invoice: "secret wording" },
+  });
+  assert.deepEqual(brand, { name: "Sierra Valley", logo: null, accent: "#1D4E89" });
+  assert.equal(publicLogo("https://cdn.example.com/logo.png"), "https://cdn.example.com/logo.png");
+  assert.equal(publicLogo("http://cdn.example.com/logo.png"), null);
+  assert.equal(publicLogo("data:image/svg+xml,<svg></svg>"), null);
+  const png = "data:image/png;base64,aaaa";
+  assert.equal(publicLogo(png), png);
 });
 
 test("the portal link message names the business and not the price", () => {

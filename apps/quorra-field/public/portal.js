@@ -24,7 +24,7 @@
 
   var SAMPLE = {
     customer: "Dana Whitfield", can_pay: true,
-    business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example" },
+    business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: "#0F2742" },
     invoices: [
       { id: "d1", number: 1042, status: "sent", issued_at: day(-20), due_at: day(-6), items: [{ description: "Replace kitchen faucet", qty: 1, unit_cents: 98000 }, { description: "Labor", qty: 6, unit_cents: 14333 }], total_cents: 183998, paid_cents: 50000, balance_cents: 133998, payments: [{ amount_cents: 50000, date: day(-18), method: "card" }] },
       { id: "d2", number: 1051, status: "sent", issued_at: day(-3), due_at: day(11), total_cents: 42500, paid_cents: 0, balance_cents: 42500, payments: [] },
@@ -111,6 +111,7 @@
   }
   function render(d) {
     var b = d.business || {};
+    if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b));
     var today = new Date().toISOString().slice(0, 10);
     var openInv = d.invoices.filter(function (i) { return i.status === "sent" && i.balance_cents > 0; });
     var totalDue = openInv.reduce(function (s, i) { return s + i.balance_cents; }, 0);

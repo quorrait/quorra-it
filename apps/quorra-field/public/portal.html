@@ -3,13 +3,11 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<link rel="icon" href="favicon-32.png" type="image/png" />
-<link rel="shortcut icon" href="favicon.ico" />
-<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<meta name="robots" content="noindex" />
 <title>Customer portal</title>
 <style>
 .items{margin:-4px 0 12px;padding:8px 12px;background:#f8fafc;border-radius:10px;font-size:14px}.items>div{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
-  :root { --brand:#e8590c; --ink:#111827; --muted:#6b7280; --line:#e3e7ee; --bad:#b42318; --good:#137a3c; }
+  :root { --brand:#111827; --brand-dark:#0b1220; --brand-soft:rgba(17,24,39,.12); --ink:#111827; --muted:#6b7280; --line:#e3e7ee; --bad:#b42318; --good:#137a3c; }
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; max-width: 100%; touch-action: pan-y; -webkit-text-size-adjust: 100%; }
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:#f3f4f6; -webkit-user-select:none; user-select:none; }
@@ -47,6 +45,7 @@
 </head>
 <body>
 <main id="app"><div class="card muted">Loading...</div></main>
+<script src="brand.js"></script>
 <script src="portal.js"></script>
 
 </body>

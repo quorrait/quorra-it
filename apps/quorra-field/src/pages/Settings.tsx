@@ -15,6 +15,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth, useData } from "../lib/app";
 import { sidebarRoleLine } from "../lib/accessGate";
 import { Field, Icon, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
+import { friendlyManageUrl, portalSlugError, suggestPortalSlug, validPortalSlug } from "../../supabase/functions/_shared/managePlan";
 import { leadFormUrl } from "../lib/publicLinks";
 import { APP_NAME } from "../lib/config";
 import { PUBLIC_PRIVACY_URL, PUBLIC_SITE_URL, PUBLIC_TERMS_URL } from "../lib/publicUrl";
@@ -80,6 +81,7 @@ function SettingsInner() {
   const ask = useConfirm();
   const [params, setParams] = useSearchParams();
   const [f, setF] = useState({ name: "", phone: "", email: "", tax_rate: "0", text_number: "", state: "", address: "", review_url: "", yelp_url: "" });
+  const [slug, setSlug] = useState(business.portal_slug ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [demoForm, setDemoForm] = useState(false);
   type SettingsTab = "business" | "documents" | "emails" | "schedule" | "access" | "log" | "account";
@@ -111,6 +113,8 @@ function SettingsInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [business.name, business.phone, business.email, business.tax_rate, business.text_number, business.state, business.address, business.review_url, business.yelp_url]);
 
+  useEffect(() => { setSlug(business.portal_slug ?? ""); }, [business.portal_slug]);
+
   useEffect(() => {
     const q = params.get("qbo");
     const s = params.get("stripe");
@@ -126,8 +130,35 @@ function SettingsInner() {
   const draftTax = taxPercent(f.tax_rate);
   const bizDirty = f.name !== business.name || f.phone !== business.phone || f.email !== business.email || draftTax !== taxPercent(business.tax_rate) || f.text_number.trim() !== (business.text_number ?? "") || (f.state || "") !== (business.state ?? "") || f.address !== (business.address ?? "") || f.review_url.trim() !== (business.review_url ?? "") || f.yelp_url.trim() !== (business.yelp_url ?? "");
   useRegisterSave("business", !loading && bizDirty, () => run("save", async () => { await store.saveBusiness({ name: f.name, phone: f.phone, email: f.email, tax_rate: draftTax, state: f.state || null, text_number: f.text_number.trim(), address: f.address, review_url: f.review_url.trim(), yelp_url: f.yelp_url.trim() }); }, "Business details saved"));
+  const slugDirty = slug !== (business.portal_slug ?? "");
+  const suggestion = suggestPortalSlug(f.name || business.name);
+  const slugPreview = friendlyManageUrl(PUBLIC_SITE_URL, slug);
+  useRegisterSave("portal-slug", !loading && slugDirty, () => persistSlug());
 
   if (loading) return <Spinner />;
+
+  function onSlug(value: string) {
+    setSlug(value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 40));
+  }
+
+  function slugSaveMessage(e: unknown): string {
+    const code = typeof e === "object" && e && "code" in e ? String((e as { code: unknown }).code) : "";
+    const message = e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : "";
+    if (code === "23505" || /duplicate key|unique constraint/i.test(message)) return "That link is already taken. Try another.";
+    if (code === "23514" || /business_portal_slug/i.test(message)) return "Use 3 to 40 lowercase letters, numbers, and hyphens.";
+    if (/portal_slug/i.test(message) && /schema cache|column/i.test(message)) return "Run the latest database update, then save the link again.";
+    return message || "Could not save the link.";
+  }
+
+  async function persistSlug() {
+    const problem = portalSlugError(slug);
+    if (problem) { toast(problem); return; }
+    const next = slug ? validPortalSlug(slug) : null;
+    await run("slug", async () => {
+      try { await store.saveBusiness({ portal_slug: next }); }
+      catch (e) { throw new Error(slugSaveMessage(e)); }
+    }, next ? "Short link saved" : "Short link removed");
+  }
 
   async function run(key: string, fn: () => Promise<void>, done?: string) {
     setBusy(key);
@@ -153,7 +184,7 @@ function SettingsInner() {
 
       {tab === "business" && <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>Business</div>
-        <Field label="Logo (shows on printed estimates and invoices)">
+        <Field label="Logo (shows on invoices, estimates, and the pages customers open)">
           <div className="row">
             {business.logo && <img src={business.logo} alt="Logo" style={{ height: 48, maxWidth: 140, objectFit: "contain" }} />}
             <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadLogo(file); }} />
@@ -161,6 +192,16 @@ function SettingsInner() {
           </div>
         </Field>
         <Field label="Business name"><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Short link for Manage my plan">
+          <input className="input" value={slug} onChange={(e) => onSlug(e.target.value)} placeholder={suggestion || "sierra-valley"} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={40} aria-label="Short link" />
+        </Field>
+        <div className="small muted" style={{ marginTop: -6 }}>Customers open {slugPreview || `${PUBLIC_SITE_URL}/p/your-name`}. Use lowercase letters, numbers, and hyphens. Changing it replaces the short link. Links that use your key still work.</div>
+        {suggestion && suggestion !== slug && <button className="btn sm" type="button" onClick={() => setSlug(suggestion)}>Use {suggestion}</button>}
+        {portalSlugError(slug) && <div className="small" style={{ color: "#b42318" }}>{portalSlugError(slug)}</div>}
+        {!slugDirty && friendlyManageUrl(PUBLIC_SITE_URL, business.portal_slug) && (
+          <button className="btn sm" type="button" onClick={async () => { const url = friendlyManageUrl(PUBLIC_SITE_URL, business.portal_slug); try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast("Copy failed"); } }}>Copy short link</button>
+        )}
+        {!hasSupabase && <div className="small muted">On a live account this is the link you put on your website. The demo keeps it on this device.</div>}
         <div className="grid2 stack-sm">
           <Field label="Phone"><input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
           <Field label="Email"><input className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
