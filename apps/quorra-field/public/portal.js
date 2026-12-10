@@ -20,7 +20,19 @@
   function fail(m) { app.innerHTML = '<div class="card empty"><b>' + esc(m) + "</b></div>"; }
   if (!demo && !t) return fail("This link is not valid.");
   var here = location.origin + location.pathname + "?" + (demo ? "demo=1" : "t=" + encodeURIComponent(t));
-  var quoteBase = location.origin + location.pathname.replace(/portal\.html$/, "quote.html");
+  // Keep identical to quotePageUrl in src/lib/customerPage.ts.
+  // /app/portal (the address after the .html redirect) must still open /app/quote.html.
+  function quotePageUrl(pageUrl) {
+    var url = new URL(pageUrl);
+    var path = url.pathname.replace(/\/+$/, "").replace(/\.html$/i, "");
+    var slash = path.lastIndexOf("/");
+    var dir = slash >= 0 ? path.slice(0, slash) : "";
+    url.pathname = dir + "/quote.html";
+    url.search = "";
+    url.hash = "";
+    return url.origin + url.pathname;
+  }
+  var quoteBase = quotePageUrl(location.href);
 
   var SAMPLE = {
     customer: "Dana Whitfield", can_pay: true,
@@ -141,7 +153,7 @@
     if (d.invoices.length) h += "</div>";
     if (d.quotes.length) h += '<div class="card"><h2>Quotes</h2>';
     d.quotes.forEach(function (x) {
-      var link = demo ? "#" : quoteBase + "?t=" + encodeURIComponent(x.token);
+      var link = demo ? "#" : quoteBase + "?t=" + encodeURIComponent(x.token || "");
       h += '<div class="row"><div><b>' + esc(x.title || "Quote #" + x.number) + '</b> <span class="badge ' + (x.status === "approved" || x.status === "sent" || x.status === "paid" ? x.status : "") + '">' + esc(x.status === "approved" ? "Accepted" : x.status === "sent" ? "Awaiting your answer" : x.status) + '</span><div class="muted">Quote #' + esc(x.number) + "</div></div>" +
         '<div class="right"><b>' + esc(money(x.total_cents)) + '</b><div><a class="btn alt' + (demo ? ' dq' : '') + '" style="margin-top:8px" href="' + esc(link) + '">' + (x.status === "sent" ? "Review" : "View") + "</a></div></div></div>";
     });
