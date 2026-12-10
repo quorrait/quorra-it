@@ -15,8 +15,11 @@ import {
   aimedView,
   bearingDegrees,
   formatLatLng,
+  geocodePointFallback,
   geocodeUrl,
   googleOutcome,
+  googleStatusFallback,
+  houseViewFallback,
   imagePath,
   markerPath,
   metadataUrl,
@@ -30,16 +33,18 @@ import {
   rooftopSatelliteUrl,
 } from "../supabase/functions/_shared/houseView.ts";
 
-/** sha256("v2|123 main st"). v1 was the address alone and aimed the camera down the road. */
-const KEY = "4de93d9595bf9e4febaa2388e7a6f8eeb1a2966e68b3fa89669ccc0ad2e2d1fd";
+/** sha256("v3|123 main st"). v2 cached the street-level fallback. v1 was the address alone. */
+const KEY = "92101f806c56aaed8c2b185c63bf10f482cd854c57764266b1d254eade4d23d3";
+const V2_KEY = "4de93d9595bf9e4febaa2388e7a6f8eeb1a2966e68b3fa89669ccc0ad2e2d1fd";
 const LEGACY_KEY = "c56a092e33fef672c4d8658e31ad4b17e8ceac569d5a88ca481846966d364fe5";
 
 test("addresses that differ only by case or spacing share one cache key", async () => {
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
-  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v2");
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v3");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, V2_KEY);
   assert.notEqual(hash, LEGACY_KEY);
   assert.equal(await addressKey("123 main st"), hash);
   assert.equal(imagePath(hash), `${hash}.jpg`);
@@ -207,6 +212,59 @@ test("geocoding prefers an exact rooftop, then an interpolated point", () => {
   }), null);
   assert.equal(pickHousePoint({ status: "OK", results: [{ geometry: { location_type: "ROOFTOP" } }] }), null);
   assert.equal(pickHousePoint({ status: "OK", results: [null, "nope"] }), null);
+});
+
+test("a fallback line names the Google status and leaves out the key and the url", () => {
+  const key = "AIzaSyD-secret-key-value";
+  const denied = googleStatusFallback("geocode", 200, {
+    status: "REQUEST_DENIED",
+    error_message: `key ${key} is bad.\nSee https://maps.googleapis.com/maps/api/geocode/json?address=1&key=${key}`,
+    results: [],
+  }, key);
+  assert.equal(
+    denied,
+    "house-view fallback: geocode HTTP 200 status=REQUEST_DENIED error_message=key [redacted] is bad. See [url]",
+  );
+  assert.equal(denied?.includes(key), false);
+  assert.equal(denied?.includes("maps.googleapis.com"), false);
+  assert.equal(denied?.includes("https://"), false);
+  assert.equal(denied?.includes("\n"), false);
+
+  assert.equal(googleStatusFallback("geocode", 200, { status: "OK", results: [] }, key), null);
+  assert.equal(
+    googleStatusFallback("metadata", 403, null, key),
+    "house-view fallback: metadata HTTP 403 status=missing error_message=",
+  );
+  assert.equal(
+    googleStatusFallback("satellite", 200, { status: "ZERO_RESULTS" }, key),
+    "house-view fallback: satellite HTTP 200 status=ZERO_RESULTS error_message=",
+  );
+  assert.equal(
+    googleStatusFallback("geocode", 500, { status: "OK", error_message: "nope" }, key),
+    "house-view fallback: geocode HTTP 500 status=OK error_message=nope",
+  );
+
+  const missed = geocodePointFallback({
+    status: "OK",
+    results: [
+      { geometry: { location_type: "GEOMETRIC_CENTER" } },
+      { geometry: { location_type: "APPROXIMATE" } },
+      { geometry: { location_type: "GEOMETRIC_CENTER" } },
+      null,
+      { geometry: {} },
+    ],
+  }, key);
+  assert.equal(
+    missed,
+    "house-view fallback: geocode no precise point results=5 location_types=GEOMETRIC_CENTER,APPROXIMATE,invalid,missing",
+  );
+  assert.equal(missed.includes(key), false);
+  assert.equal(geocodePointFallback({ status: "OK" }, key), "house-view fallback: geocode no precise point results=0 location_types=none");
+  assert.equal(houseViewFallback("geocode fetch failed", key), "house-view fallback: geocode fetch failed");
+  const leaked = houseViewFallback(`metadata fetch failed ${key} https://example.com/path?key=${key}`, key);
+  assert.equal(leaked.includes(key), false);
+  assert.equal(leaked.includes("https://"), false);
+  assert.equal(leaked.includes("example.com"), false);
 });
 
 test("street view metadata yields a panorama only when the outdoor search hits", () => {
