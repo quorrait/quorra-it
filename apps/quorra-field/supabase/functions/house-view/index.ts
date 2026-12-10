@@ -2,9 +2,10 @@
 // Needs GOOGLE_MAPS_API_KEY and migration 0061_house_view_cache.sql.
 // The "Dispatch house view" key allows Street View Static API, Maps Static API, Geocoding, and Places API (New).
 // Lookup: a rooftop or range-interpolated geocode, then Places Text Search (up to 5), then an aimed Street View photo.
-// An imprecise point is a zoom-19 satellite image with no pin. A precise point with no panorama keeps the pin.
+// An imprecise point looks for an outdoor panorama at 50m, then 100m, and aims across the street at the houses.
+// Satellite with no pin is only used when that search finds no panorama. A precise point with no panorama keeps the pin.
 // X-House-View-Precision is exact or approximate. The address-based Street View photo is not used.
-// Cache keys are v5. Deploy with JWT checking ON.
+// Cache keys are v6. Deploy with JWT checking ON.
 // The key stays on the server. Storage and the miss table use the service role.
 import { admin, corsHeaders, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import {
@@ -31,6 +32,7 @@ import {
   metadataUrl,
   missingObject,
   missAllowed,
+  nextOutdoorRadius,
   normalizeAddress,
   parseStreetViewMetadata,
   pickHousePoint,
@@ -40,6 +42,7 @@ import {
   placesStatusFallback,
   precisionFromMarker,
   readMarker,
+  streetApproxFallback,
   type HouseViewPrecision,
 } from "../_shared/houseView.ts";
 
@@ -153,10 +156,10 @@ type MetadataFetch = {
 };
 
 /** Nearest outdoor panorama to the house. Null when the request itself failed. */
-async function outdoorMetadata(lat: number, lng: number, key: string): Promise<MetadataFetch | null> {
+async function outdoorMetadata(lat: number, lng: number, key: string, radiusMeters: number): Promise<MetadataFetch | null> {
   let res: Response;
   try {
-    res = await fetch(metadataUrl(formatLatLng(lat, lng), key, STREET_VIEW_RADIUS_M), { cache: "no-store" });
+    res = await fetch(metadataUrl(formatLatLng(lat, lng), key, radiusMeters), { cache: "no-store" });
   } catch {
     console.error(houseViewFallback("metadata fetch failed"));
     return null;
@@ -164,6 +167,26 @@ async function outdoorMetadata(lat: number, lng: number, key: string): Promise<M
   const body = await googleJson(res);
   if (!res.ok) return { meta: parseStreetViewMetadata({ status: "UNKNOWN_ERROR" }), httpStatus: res.status, body };
   return { meta: parseStreetViewMetadata(body), httpStatus: res.status, body };
+}
+
+/**
+ * Outdoor panorama near an imprecise point. 50m first, then 100m when that answer is a real miss.
+ * A transport failure returns null so the miss is not cached. Precise addresses stay at 50m.
+ */
+async function outdoorMetadataForChoice(
+  lat: number,
+  lng: number,
+  key: string,
+  expand: boolean,
+): Promise<{ fetched: MetadataFetch; radius: number } | null> {
+  const first = await outdoorMetadata(lat, lng, key, STREET_VIEW_RADIUS_M);
+  if (!first) return null;
+  if (!expand) return { fetched: first, radius: STREET_VIEW_RADIUS_M };
+  const wider = nextOutdoorRadius(first.meta, STREET_VIEW_RADIUS_M);
+  if (wider == null) return { fetched: first, radius: STREET_VIEW_RADIUS_M };
+  const second = await outdoorMetadata(lat, lng, key, wider);
+  if (!second) return null;
+  return { fetched: second, radius: wider };
 }
 
 /** One row per cache miss. Old rows for this user are dropped so the hour window can slide. */
@@ -223,36 +246,33 @@ handler(async (req) => {
   let pictureUrl: string;
   let metaStatus: string | undefined;
   let precision: HouseViewPrecision = "exact";
-  if (choice.aim) {
-    const fetched = await outdoorMetadata(choice.point.lat, choice.point.lng, key);
-    if (!fetched) throw new HttpError(502, "Could not load the picture");
-    const aimed = housePicture(choice, fetched.meta, key);
+  if (choice.source !== "none") {
+    const near = await outdoorMetadataForChoice(choice.point.lat, choice.point.lng, key, !choice.aim);
+    if (!near) throw new HttpError(502, "Could not load the picture");
+    const aimed = housePicture(choice, near.fetched.meta, key, address);
     if (!aimed) {
       console.error(
-        googleStatusFallback("metadata", fetched.httpStatus, fetched.body, key)
-          ?? houseViewFallback(`metadata status=${fetched.meta.status ?? "missing"}`, key),
+        googleStatusFallback("metadata", near.fetched.httpStatus, near.fetched.body, key)
+          ?? houseViewFallback(`metadata status=${near.fetched.meta.status ?? "missing"}`, key),
       );
       throw new HttpError(502, "Could not load the picture");
     }
-    if (aimed.metadataStatus !== "OK") {
+    if (aimed.metadataStatus === "OK" && !choice.aim) {
+      console.error(streetApproxFallback(choice.point.locationType, near.radius, key));
+    } else if (aimed.metadataStatus !== "OK" && choice.aim) {
       console.error(
-        googleStatusFallback("satellite", fetched.httpStatus, fetched.body, key)
+        googleStatusFallback("satellite", near.fetched.httpStatus, near.fetched.body, key)
           ?? houseViewFallback(
-            `satellite no panorama HTTP ${fetched.httpStatus} status=${fetched.meta.status ?? "missing"} error_message=`,
+            `satellite no panorama HTTP ${near.fetched.httpStatus} status=${near.fetched.meta.status ?? "missing"} error_message=`,
             key,
           ),
       );
+    } else if (aimed.metadataStatus !== "OK") {
+      console.error(coarseSatelliteFallback(choice.point.locationType, key));
     }
     pictureUrl = aimed.url;
     metaStatus = aimed.metadataStatus;
     precision = aimed.precision;
-  } else if (choice.source === "coarse") {
-    console.error(coarseSatelliteFallback(choice.point.locationType, key));
-    const picture = housePicture(choice, null, key);
-    if (!picture) throw new HttpError(502, "Could not load the picture");
-    pictureUrl = picture.url;
-    metaStatus = picture.metadataStatus;
-    precision = picture.precision;
   } else if (!geocodeDefinitive(geocoded.httpStatus, geocoded.body) || !placesOk) {
     throw new HttpError(502, "Could not load the picture");
   } else {

@@ -9,9 +9,10 @@ export const HOUSE_VIEW_MISS_WINDOW_SECONDS = 60 * 60;
  * v2 stored the street-level photo when geocoding did not place the house.
  * v3 still stored that street-level photo when geocoding returned only a geometric center.
  * v4 drew a pin on that geometric center.
- * v5 keys are `v5|` plus the address, so those photos are left unused.
+ * v5 left the pin off an imprecise satellite photo.
+ * v6 keys are `v6|` plus the address, so those photos are left unused.
  */
-export const HOUSE_VIEW_CACHE_VERSION = "v5";
+export const HOUSE_VIEW_CACHE_VERSION = "v6";
 
 /** 16:9, same frame the app shows. Street View Static API caps the width at 640 and has no scale parameter. */
 export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
@@ -19,11 +20,26 @@ export const HOUSE_VIEW_IMAGE_SIZE = "640x360";
 /** An outdoor panorama farther than this from the rooftop is not a photo of that house. */
 export const STREET_VIEW_RADIUS_M = 50;
 
+/** Second outdoor search when 50m finds nothing near an imprecise point. */
+export const APPROX_STREET_RADIUS_M = 100;
+
+/**
+ * A panorama this close to the imprecise point is on the street centerline.
+ * Looking at the point would aim down the road, so the camera turns toward the houses.
+ */
+export const STREET_CENTERLINE_M = 10;
+
 /**
  * About 65° frames a single-family front from the curb.
  * The API default of 90° takes in the street and the neighbors.
  */
 export const STREET_VIEW_FOV = 65;
+
+/**
+ * Wider than one front door, so an imprecise photo shows the nearest houses.
+ * Narrower than the API default of 90°.
+ */
+export const APPROX_STREET_FOV = 75;
 
 /** A few degrees up puts the door and the facade in frame instead of the pavement. */
 export const STREET_VIEW_PITCH = 5;
@@ -34,12 +50,15 @@ export const INTERPOLATED_SATELLITE_ZOOM = 19;
 
 /** Written beside the jpeg when a precise point had no panorama and the satellite image, with a pin, was stored. */
 export const MARKER_SATELLITE = "no street view, used satellite";
-/** Written beside the jpeg when the point was only a center or an approximation, so the satellite image has no pin. */
+/**
+ * Written beside the jpeg when the point was only a center or an approximation.
+ * That photo is a street view of the nearest houses, or a satellite image with no pin.
+ */
 export const MARKER_APPROXIMATE = "approximate location, used satellite";
 /** Written alone when Google had no picture to store. */
 export const MARKER_NONE = "none";
 
-/** Sent on the image response so the app can caption an imprecise satellite photo. */
+/** Sent on the image response so the app can caption an imprecise photo. */
 export const HOUSE_VIEW_PRECISION_HEADER = "X-House-View-Precision";
 
 const MAX_ADDRESS = 200;
@@ -170,6 +189,88 @@ export function bearingDegrees(fromLat: number, fromLng: number, toLat: number, 
   return compassHeading((Math.atan2(y, x) * 180) / Math.PI);
 }
 
+const EARTH_RADIUS_M = 6_371_000;
+
+/** Great-circle distance. Used to tell a street centerline from a point in front of the houses. */
+export function distanceMeters(fromLat: number, fromLng: number, toLat: number, toLng: number): number {
+  const toRad = (degrees: number) => (degrees * Math.PI) / 180;
+  const dLat = toRad(toLat - fromLat);
+  const dLng = toRad(toLng - fromLng);
+  const lat1 = toRad(fromLat);
+  const lat2 = toRad(toLat);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export type GeoBox = {
+  northeast: { lat: number; lng: number };
+  southwest: { lat: number; lng: number };
+};
+
+/** Meters in one degree of latitude. Longitude is shortened by cos(latitude). */
+const METERS_PER_DEGREE = 111_320;
+
+/**
+ * A geocode box is only a road when its long side is clearly longer than its short side.
+ * A square box is a neighborhood or a diagonal street, and the panorama bearing is a better axis.
+ */
+const ROAD_BOX_RATIO = 1.25;
+
+/**
+ * 0 when the box runs north-south, 90 when it runs east-west.
+ * Null when the box is missing, tiny, or too square to call a direction.
+ * The heading faces north or east, so "right" is a single side.
+ */
+export function roadHeadingFromBox(box: GeoBox | null, atLat: number): number | null {
+  if (!box || !Number.isFinite(atLat)) return null;
+  const north = (box.northeast.lat - box.southwest.lat) * METERS_PER_DEGREE;
+  const east = (box.northeast.lng - box.southwest.lng) * METERS_PER_DEGREE * Math.cos((atLat * Math.PI) / 180);
+  const absNorth = Math.abs(north);
+  const absEast = Math.abs(east);
+  const long = Math.max(absNorth, absEast);
+  const short = Math.min(absNorth, absEast);
+  if (long < 1) return null;
+  if (short > 0 && long / short < ROAD_BOX_RATIO) return null;
+  return absEast > absNorth ? 90 : 0;
+}
+
+/**
+ * Degrees to add to the road direction so the camera faces the houses.
+ * Even numbers, and a missing number, are on the right. Odd numbers are on the left.
+ * US cities put even and odd on opposite sides; which side is local, so this is stable rather than universal.
+ * A hyphenated range follows the higher number.
+ */
+export function streetSideDegrees(streetNumber: string | null): number {
+  if (!streetNumber) return 90;
+  const nums = [...streetNumber.matchAll(/\d+/g)]
+    .map((match) => Number(match[0]))
+    .filter((n) => Number.isInteger(n));
+  if (nums.length === 0) return 90;
+  return Math.max(...nums) % 2 === 0 ? 90 : -90;
+}
+
+/**
+ * Compass heading for an imprecise point.
+ * Farther than the centerline, the point is off the road, so the camera looks straight at it.
+ * On the centerline, that bearing runs along the street. The long axis of the geocode bounds or viewport
+ * (north or east), or that bearing when the box has no axis, is turned toward the houses.
+ */
+export function approximateHeading(
+  panoLat: number,
+  panoLng: number,
+  pointLat: number,
+  pointLng: number,
+  frame: { bounds: GeoBox | null; viewport: GeoBox | null },
+  streetNumber: string | null,
+): number {
+  const toward = bearingDegrees(panoLat, panoLng, pointLat, pointLng);
+  if (distanceMeters(panoLat, panoLng, pointLat, pointLng) > STREET_CENTERLINE_M) return toward;
+  const road = roadHeadingFromBox(frame.bounds, pointLat)
+    ?? roadHeadingFromBox(frame.viewport, pointLat)
+    ?? toward;
+  return compassHeading(road + streetSideDegrees(streetNumber));
+}
+
 export function geocodeUrl(address: string, key: string): string {
   return `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&key=${key}`;
 }
@@ -177,7 +278,7 @@ export function geocodeUrl(address: string, key: string): string {
 /**
  * Exact rooftop first, then a range-interpolated point.
  * A partial match is a different building, so it is skipped.
- * A geometric center is not precise enough to aim. The caller tries Places, then a satellite image.
+ * A geometric center is not precise enough to aim at one front door. The caller tries Places, then a street photo of the nearest houses.
  */
 export function pickHousePoint(payload: unknown): HousePoint | null {
   if (!payload || typeof payload !== "object") return null;
@@ -407,52 +508,99 @@ export function placesStatusFallback(httpStatus: number, body: unknown, key?: st
   return houseViewFallback(`places HTTP ${httpStatus} status=${status} error_message=${message}`, key);
 }
 
-function coarseFromResults(results: unknown[], locationType: HouseLocationType, partial: boolean): HousePoint | null {
+function parseGeoBox(raw: unknown): GeoBox | null {
+  if (!raw || typeof raw !== "object") return null;
+  const box = raw as {
+    northeast?: { lat?: unknown; lng?: unknown };
+    southwest?: { lat?: unknown; lng?: unknown };
+  };
+  const neLat = finiteCoord(box.northeast?.lat, 90);
+  const neLng = finiteCoord(box.northeast?.lng, 180);
+  const swLat = finiteCoord(box.southwest?.lat, 90);
+  const swLng = finiteCoord(box.southwest?.lng, 180);
+  if (neLat == null || neLng == null || swLat == null || swLng == null) return null;
+  if (neLat < swLat) return null;
+  return { northeast: { lat: neLat, lng: neLng }, southwest: { lat: swLat, lng: swLng } };
+}
+
+type CoarseFrame = { point: HousePoint; bounds: GeoBox | null; viewport: GeoBox | null };
+
+function coarseFromResults(results: unknown[], locationType: HouseLocationType, partial: boolean): CoarseFrame | null {
   for (const raw of results) {
     if (!raw || typeof raw !== "object") continue;
     const row = raw as {
       partial_match?: unknown;
-      geometry?: { location?: { lat?: unknown; lng?: unknown }; location_type?: unknown };
+      geometry?: {
+        location?: { lat?: unknown; lng?: unknown };
+        location_type?: unknown;
+        bounds?: unknown;
+        viewport?: unknown;
+      };
     };
     if ((row.partial_match === true) !== partial) continue;
     if (row.geometry?.location_type !== locationType) continue;
     const lat = finiteCoord(row.geometry.location?.lat, 90);
     const lng = finiteCoord(row.geometry.location?.lng, 180);
     if (lat == null || lng == null) continue;
-    return { lat, lng, locationType };
+    return {
+      point: { lat, lng, locationType },
+      bounds: parseGeoBox(row.geometry.bounds),
+      viewport: parseGeoBox(row.geometry.viewport),
+    };
   }
   return null;
 }
 
 /**
- * Best point that is not precise enough to aim a street photo.
+ * Best point that is not precise enough to aim at one front door, plus the box that orients the street.
  * Geometric center first, then approximate. A non-partial result wins over a partial one of the same type.
  */
-export function pickCoarsePoint(payload: unknown): HousePoint | null {
+function coarseGeometry(payload: unknown): CoarseFrame | null {
   if (!payload || typeof payload !== "object") return null;
   const body = payload as { status?: unknown; results?: unknown };
   if (body.status !== "OK" || !Array.isArray(body.results)) return null;
   for (const locationType of COARSE_LOCATION_TYPES) {
     for (const partial of [false, true]) {
-      const point = coarseFromResults(body.results, locationType, partial);
-      if (point) return point;
+      const frame = coarseFromResults(body.results, locationType, partial);
+      if (frame) return frame;
     }
   }
   return null;
+}
+
+/** Best point that is not precise enough to aim at one front door. */
+export function pickCoarsePoint(payload: unknown): HousePoint | null {
+  return coarseGeometry(payload)?.point ?? null;
 }
 
 export function coarseSatelliteFallback(locationType: HouseLocationType, key?: string): string {
   return houseViewFallback(`satellite location_type=${locationType}`, key);
 }
 
+/** An imprecise point had an outdoor panorama, so the photo is street-level instead of satellite. */
+export function streetApproxFallback(locationType: HouseLocationType, radiusMeters: number, key?: string): string {
+  return houseViewFallback(`street-approx location_type=${locationType} radius=${Math.round(radiusMeters)}`, key);
+}
+
+/**
+ * 100m after a definitive miss at a shorter radius. A panorama or an error stops the search.
+ * Precise addresses do not call this.
+ */
+export function nextOutdoorRadius(meta: StreetViewMeta, radiusMeters: number): number | null {
+  if (meta.pano || !meta.noPano) return null;
+  if (radiusMeters >= APPROX_STREET_RADIUS_M) return null;
+  return APPROX_STREET_RADIUS_M;
+}
+
 export type HouseChoice =
   | { source: "geocode" | "places"; point: HousePoint; aim: true }
-  | { source: "coarse"; point: HousePoint; aim: false }
+  | { source: "coarse"; point: HousePoint; aim: false; bounds: GeoBox | null; viewport: GeoBox | null }
   | { source: "none"; point: null; aim: false };
 
 /**
  * Rooftop or range-interpolated geocode, then an accepted Places hit, then the best coarse geocode point.
- * `places` null means Text Search was not called. A coarse point is satellite only.
+ * `places` null means Text Search was not called.
+ * A coarse point keeps the bounds and viewport so the camera can turn toward the houses.
  */
 export function chooseHousePoint(address: string, geocode: unknown, places: unknown | null): HouseChoice {
   const precise = pickHousePoint(geocode);
@@ -461,8 +609,16 @@ export function chooseHousePoint(address: string, geocode: unknown, places: unkn
     const placed = placesDecision(address, places).point;
     if (placed) return { source: "places", point: placed, aim: true };
   }
-  const coarse = pickCoarsePoint(geocode);
-  if (coarse) return { source: "coarse", point: coarse, aim: false };
+  const coarse = coarseGeometry(geocode);
+  if (coarse) {
+    return {
+      source: "coarse",
+      aim: false,
+      point: coarse.point,
+      bounds: coarse.bounds,
+      viewport: coarse.viewport,
+    };
+  }
   return { source: "none", point: null, aim: false };
 }
 
@@ -483,11 +639,12 @@ export function parseStreetViewMetadata(payload: unknown): StreetViewMeta {
   return { status, pano: null, noPano: status === "OK" || NO_PANO_STATUS.has(status ?? "") };
 }
 
-/** Street photo by panorama id. Heading is the compass bearing from that camera to the house. */
-export function aimedStreetViewUrl(panoId: string, heading: number, key: string): string {
+/** Street photo by panorama id. Heading is degrees clockwise from north. Exact photos use the default field of view. */
+export function aimedStreetViewUrl(panoId: string, heading: number, key: string, fov = STREET_VIEW_FOV): string {
   const pano = encodeURIComponent(panoId);
   const aim = compassHeading(heading);
-  return `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&pano=${pano}&heading=${aim}&fov=${STREET_VIEW_FOV}&pitch=${STREET_VIEW_PITCH}&key=${key}`;
+  const frame = Math.round(fov);
+  return `https://maps.googleapis.com/maps/api/streetview?size=${HOUSE_VIEW_IMAGE_SIZE}&pano=${pano}&heading=${aim}&fov=${frame}&pitch=${STREET_VIEW_PITCH}&key=${key}`;
 }
 
 export function satelliteZoom(locationType: HouseLocationType): number {
@@ -533,11 +690,34 @@ export function aimedView(point: HousePoint, meta: StreetViewMeta, key: string):
 
 /**
  * Aimed street photo for a precise point.
- * An imprecise point is a zoom-19 satellite image with no pin, even when a panorama is nearby.
+ * An imprecise point is a wider street photo of the nearest houses when an outdoor panorama exists.
+ * Satellite with no pin is only the fallback when that search finds no panorama.
+ * Null when metadata failed and should be retried rather than cached.
+ * `address` supplies the street number used to pick which side of the road to face.
  */
-export function housePicture(choice: HouseChoice, meta: StreetViewMeta | null, key: string): AimedPicture | null {
+export function housePicture(choice: HouseChoice, meta: StreetViewMeta | null, key: string, address = ""): AimedPicture | null {
   if (choice.source === "none") return null;
-  if (!choice.aim) return satelliteImage(choice.point, "ZERO_RESULTS", key);
+  if (choice.source === "coarse") {
+    if (!meta) return null;
+    if (meta.pano) {
+      const heading = approximateHeading(
+        meta.pano.lat,
+        meta.pano.lng,
+        choice.point.lat,
+        choice.point.lng,
+        { bounds: choice.bounds, viewport: choice.viewport },
+        streetNumberToken(address),
+      );
+      return {
+        url: aimedStreetViewUrl(meta.pano.id, heading, key, APPROX_STREET_FOV),
+        metadataStatus: "OK",
+        precision: "approximate",
+      };
+    }
+    if (!meta.noPano) return null;
+    const metadataStatus = meta.status && meta.status !== "OK" ? meta.status : "ZERO_RESULTS";
+    return satelliteImage(choice.point, metadataStatus, key);
+  }
   if (!meta) return null;
   return aimedView(choice.point, meta, key);
 }
