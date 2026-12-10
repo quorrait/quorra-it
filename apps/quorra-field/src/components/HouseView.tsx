@@ -38,7 +38,7 @@ export default function HouseView({ address }: { address: string }) {
       <a href={link} target="_blank" rel="noopener" aria-label="Open in Google Maps">
         <img src={src} alt="Outside view of the property" style={{ width: "100%", borderRadius: 10, display: "block", aspectRatio: "16 / 9", objectFit: "cover" }} />
       </a>
-      {approximate && <div className="small muted" style={{ marginTop: 6 }}>Approximate location</div>}
+      {approximate && <div className="small muted" style={{ marginTop: 6 }}>Nearby street view, may not be the exact house.</div>}
     </div>
   );
 }
