@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  APPROX_STREET_FOV,
+  APPROX_STREET_RADIUS_M,
   HOUSE_VIEW_CACHE_VERSION,
   HOUSE_VIEW_MISS_LIMIT,
   HOUSE_VIEW_PRECISION_HEADER,
@@ -12,15 +14,18 @@ import {
   PLACES_MAX_RESULTS,
   PLACES_SEARCH_URL,
   ROOFTOP_SATELLITE_ZOOM,
+  STREET_CENTERLINE_M,
   STREET_VIEW_FOV,
   STREET_VIEW_PITCH,
   STREET_VIEW_RADIUS_M,
   addressKey,
   aimedStreetViewUrl,
   aimedView,
+  approximateHeading,
   bearingDegrees,
   chooseHousePoint,
   coarseSatelliteFallback,
+  distanceMeters,
   formatLatLng,
   formattedAddressMatchesStreetNumber,
   geocodeDefinitive,
@@ -35,6 +40,7 @@ import {
   metadataUrl,
   missingObject,
   missAllowed,
+  nextOutdoorRadius,
   normalizeAddress,
   parseStreetViewMetadata,
   pickCoarsePoint,
@@ -46,14 +52,18 @@ import {
   placesSearchRequest,
   placesStatusFallback,
   readMarker,
+  roadHeadingFromBox,
   rooftopSatelliteUrl,
   satelliteMarksPoint,
   satelliteZoom,
+  streetApproxFallback,
   streetNumberToken,
+  streetSideDegrees,
 } from "../supabase/functions/_shared/houseView.ts";
 
-/** sha256("v5|123 main st"). v4 still drew a pin on an imprecise satellite image. */
-const KEY = "6b0a7e72ac5bd6795c36a48e94336eeaa393a2de6b9a95065fe0c96bd2c5e726";
+/** sha256("v6|123 main st"). v5 left the pin off an imprecise satellite image. */
+const KEY = "0eb0ff6bffc733c34fa4790d0883034719a3a561bdaf5ec091f89a9ea97c29d8";
+const V5_KEY = "6b0a7e72ac5bd6795c36a48e94336eeaa393a2de6b9a95065fe0c96bd2c5e726";
 const V4_KEY = "6e85b71b37adcd28867af5b5d39c24bcfd174718172edb1596dddcc17198b82f";
 const V3_KEY = "92101f806c56aaed8c2b185c63bf10f482cd854c57764266b1d254eade4d23d3";
 const V2_KEY = "4de93d9595bf9e4febaa2388e7a6f8eeb1a2966e68b3fa89669ccc0ad2e2d1fd";
@@ -64,9 +74,10 @@ test("addresses that differ only by case or spacing share one cache key", async 
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
-  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v5");
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v6");
   assert.equal(HOUSE_VIEW_PRECISION_HEADER, "X-House-View-Precision");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, V5_KEY);
   assert.notEqual(hash, V4_KEY);
   assert.notEqual(hash, V3_KEY);
   assert.notEqual(hash, V2_KEY);
@@ -156,6 +167,13 @@ test("the street photo is requested by panorama id, aimed at the house", () => {
     aimedStreetViewUrl("pano", 360, "test-key"),
     "https://maps.googleapis.com/maps/api/streetview?size=640x360&pano=pano&heading=0&fov=65&pitch=5&key=test-key",
   );
+
+  const closePano = { id: "near-door", lat: 38.89118, lng: -121.2934 };
+  const closeView = aimedView(house, { status: "OK", pano: closePano, noPano: false }, "test-key");
+  assert.equal(closeView?.precision, "exact");
+  assert.equal(closeView?.url, aimedStreetViewUrl("near-door", bearingDegrees(closePano.lat, closePano.lng, house.lat, house.lng), "test-key"));
+  assert.match(closeView?.url ?? "", /fov=65/);
+  assert.equal(closeView?.url.includes("fov=75"), false);
 
   const where = formatLatLng(house.lat, house.lng);
   assert.equal(where, "38.8912,-121.2934");
@@ -421,7 +439,159 @@ test("places accepts a street address, premise, or subpremise with the same stre
   );
 });
 
-test("lookup uses geocoding, then places, then satellite, and never the unaimed street photo", () => {
+/** Same meters-per-degree the road axis uses, so a test box has the span the function measures. */
+const METERS_PER_DEGREE = 111_320;
+
+function boxAround(lat: number, lng: number, northM: number, eastM: number) {
+  const dLat = northM / METERS_PER_DEGREE;
+  const dLng = eastM / (METERS_PER_DEGREE * Math.cos((lat * Math.PI) / 180));
+  return {
+    northeast: { lat: lat + dLat / 2, lng: lng + dLng / 2 },
+    southwest: { lat: lat - dLat / 2, lng: lng - dLng / 2 },
+  };
+}
+
+test("an approximate photo looks across the street at the houses", () => {
+  assert.equal(APPROX_STREET_FOV, 75);
+  assert.ok(APPROX_STREET_FOV >= 70 && APPROX_STREET_FOV <= 80);
+  assert.equal(APPROX_STREET_RADIUS_M, 100);
+  assert.equal(STREET_CENTERLINE_M, 10);
+  assert.equal(STREET_VIEW_FOV, 65);
+
+  const point = { lat: 38.891, lng: -121.293 };
+  const pano = { lat: 38.89103, lng: -121.293 };
+  const apart = distanceMeters(pano.lat, pano.lng, point.lat, point.lng);
+  assert.ok(apart > 0 && apart <= STREET_CENTERLINE_M, `expected within 10m, got ${apart}`);
+  assert.equal(bearingDegrees(pano.lat, pano.lng, point.lat, point.lng), 180);
+
+  assert.equal(streetSideDegrees(null), 90);
+  assert.equal(streetSideDegrees("92"), 90);
+  assert.equal(streetSideDegrees("92a"), 90);
+  assert.equal(streetSideDegrees("92-94"), 90);
+  assert.equal(streetSideDegrees("91-100"), 90);
+  assert.equal(streetSideDegrees("91"), -90);
+  assert.equal(streetSideDegrees("123"), -90);
+  assert.equal(streetSideDegrees("91-93"), -90);
+  assert.equal(streetSideDegrees("100-101"), -90);
+  assert.equal(streetSideDegrees("4th"), 90);
+
+  const none = { bounds: null, viewport: null };
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, none, "92"), 270);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, none, null), 270);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, none, "91"), 90);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, none, "100-101"), 90);
+
+  const eastWest = boxAround(point.lat, point.lng, 20, 200);
+  const northSouth = boxAround(point.lat, point.lng, 200, 20);
+  const square = boxAround(point.lat, point.lng, 100, 100);
+  assert.equal(roadHeadingFromBox(eastWest, point.lat), 90);
+  assert.equal(roadHeadingFromBox(northSouth, point.lat), 0);
+  assert.equal(roadHeadingFromBox(square, point.lat), null);
+  assert.equal(roadHeadingFromBox(boxAround(point.lat, point.lng, 100, 110), point.lat), null);
+  assert.equal(roadHeadingFromBox(boxAround(point.lat, point.lng, 100, 130), point.lat), 90);
+  assert.equal(roadHeadingFromBox(null, point.lat), null);
+  assert.equal(roadHeadingFromBox(boxAround(point.lat, point.lng, 0.2, 0.2), point.lat), null);
+
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, { bounds: eastWest, viewport: northSouth }, "92"), 180);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, { bounds: eastWest, viewport: null }, "91"), 0);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, { bounds: null, viewport: northSouth }, "100"), 90);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, { bounds: null, viewport: northSouth }, "101"), 270);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, { bounds: square, viewport: null }, "92"), 270);
+  assert.equal(approximateHeading(pano.lat, pano.lng, point.lat, point.lng, { bounds: square, viewport: eastWest }, "92"), 180);
+
+  const wired = housePicture({
+    source: "coarse",
+    aim: false,
+    point: { lat: point.lat, lng: point.lng, locationType: "GEOMETRIC_CENTER" },
+    bounds: eastWest,
+    viewport: null,
+  }, { status: "OK", pano: { id: "curb", lat: pano.lat, lng: pano.lng }, noPano: false }, "test-key", "92 sierra view ct");
+  assert.equal(wired?.precision, "approximate");
+  assert.equal(wired?.url, aimedStreetViewUrl("curb", 180, "test-key", APPROX_STREET_FOV));
+  const oddSide = housePicture({
+    source: "coarse",
+    aim: false,
+    point: { lat: point.lat, lng: point.lng, locationType: "GEOMETRIC_CENTER" },
+    bounds: eastWest,
+    viewport: null,
+  }, { status: "OK", pano: { id: "curb", lat: pano.lat, lng: pano.lng }, noPano: false }, "test-key", "91 sierra view ct");
+  assert.equal(oddSide?.url, aimedStreetViewUrl("curb", 0, "test-key", APPROX_STREET_FOV));
+
+  const far = { lat: 38.891, lng: -121.2935 };
+  const farApart = distanceMeters(far.lat, far.lng, point.lat, point.lng);
+  assert.ok(farApart > STREET_CENTERLINE_M, `expected beyond 10m, got ${farApart}`);
+  const toward = bearingDegrees(far.lat, far.lng, point.lat, point.lng);
+  assert.equal(approximateHeading(far.lat, far.lng, point.lat, point.lng, { bounds: eastWest, viewport: northSouth }, "92"), toward);
+  assert.equal(approximateHeading(far.lat, far.lng, point.lat, point.lng, none, "91"), toward);
+  assert.equal(approximateHeading(point.lat, point.lng, point.lat, point.lng, none, "92"), 90);
+
+  assert.equal(nextOutdoorRadius({ status: "ZERO_RESULTS", pano: null, noPano: true }, STREET_VIEW_RADIUS_M), APPROX_STREET_RADIUS_M);
+  assert.equal(nextOutdoorRadius({ status: "NOT_FOUND", pano: null, noPano: true }, 50), 100);
+  assert.equal(nextOutdoorRadius({ status: "OK", pano: null, noPano: true }, 50), 100);
+  assert.equal(nextOutdoorRadius({ status: "ZERO_RESULTS", pano: null, noPano: true }, 100), null);
+  assert.equal(nextOutdoorRadius({ status: "OK", pano: { id: "p", lat: 1, lng: 2 }, noPano: false }, 50), null);
+  assert.equal(nextOutdoorRadius({ status: "REQUEST_DENIED", pano: null, noPano: false }, 50), null);
+  assert.equal(
+    metadataUrl("38.891,-121.293", "test-key", APPROX_STREET_RADIUS_M),
+    `https://maps.googleapis.com/maps/api/streetview/metadata?location=${encodeURIComponent("38.891,-121.293")}&radius=100&source=outdoor&key=test-key`,
+  );
+});
+
+test("a coarse point keeps the box that orients its street", () => {
+  assert.deepEqual(chooseHousePoint(SIERRA, {
+    status: "OK",
+    results: [
+      {
+        geometry: {
+          location_type: "APPROXIMATE",
+          location: { lat: 1, lng: 1 },
+          viewport: { northeast: { lat: 2, lng: 2 }, southwest: { lat: 0, lng: 0 } },
+        },
+      },
+      {
+        geometry: {
+          location_type: "GEOMETRIC_CENTER",
+          location: { lat: 38.891, lng: -121.293 },
+          bounds: { northeast: { lat: 38.892, lng: -121.29 }, southwest: { lat: 38.89, lng: -121.296 } },
+          viewport: { northeast: { lat: 38.893, lng: -121.289 }, southwest: { lat: 38.889, lng: -121.297 } },
+        },
+      },
+      {
+        geometry: {
+          location_type: "GEOMETRIC_CENTER",
+          location: { lat: 9, lng: 9 },
+          bounds: { northeast: { lat: 10, lng: 10 }, southwest: { lat: 8, lng: 8 } },
+        },
+      },
+    ],
+  }, { places: [] }), {
+    source: "coarse",
+    aim: false,
+    point: { lat: 38.891, lng: -121.293, locationType: "GEOMETRIC_CENTER" },
+    bounds: { northeast: { lat: 38.892, lng: -121.29 }, southwest: { lat: 38.89, lng: -121.296 } },
+    viewport: { northeast: { lat: 38.893, lng: -121.289 }, southwest: { lat: 38.889, lng: -121.297 } },
+  });
+
+  assert.deepEqual(chooseHousePoint("10 oak ave", {
+    status: "OK",
+    results: [{
+      geometry: {
+        location_type: "APPROXIMATE",
+        location: { lat: 3, lng: 4 },
+        bounds: { northeast: { lat: 1, lng: 5 }, southwest: { lat: 2, lng: 3 } },
+        viewport: { northeast: { lat: "nope", lng: 1 }, southwest: { lat: 0, lng: 0 } },
+      },
+    }],
+  }, null), {
+    source: "coarse",
+    aim: false,
+    point: { lat: 3, lng: 4, locationType: "APPROXIMATE" },
+    bounds: null,
+    viewport: null,
+  });
+});
+
+test("lookup uses geocoding, then places, then a street photo of the nearest houses", () => {
   const places = sierraPlace();
   const geocode = sierraGeocode();
   const fromGeocode = chooseHousePoint(SIERRA, {
@@ -458,6 +628,8 @@ test("lookup uses geocoding, then places, then satellite, and never the unaimed 
   assert.deepEqual(coarse, {
     source: "coarse",
     aim: false,
+    bounds: null,
+    viewport: null,
     point: { lat: 38.891, lng: -121.293, locationType: "GEOMETRIC_CENTER" },
   });
   assert.equal(chooseHousePoint(SIERRA, geocode, sierraPlace({ types: ["route"] })).source, "coarse");
@@ -477,24 +649,45 @@ test("lookup uses geocoding, then places, then satellite, and never the unaimed 
   assert.equal(noPano?.url.includes("streetview"), false);
   assert.equal(noPano?.url.includes("markers="), true);
 
-  const satellite = housePicture(coarse, { status: "OK", pano, noPano: false }, "test-key");
-  assert.equal(satellite?.metadataStatus, "ZERO_RESULTS");
-  assert.equal(satellite?.precision, "approximate");
-  assert.equal(satellite?.url, rooftopSatelliteUrl(38.891, -121.293, INTERPOLATED_SATELLITE_ZOOM, "test-key", false));
-  assert.equal(satellite?.url.includes("streetview"), false);
-  assert.equal(satellite?.url.includes("zoom=19"), true);
-  assert.equal(satellite?.url.includes("scale=2"), true);
-  assert.equal(satellite?.url.includes("markers="), false);
-  assert.equal(satellite?.url.includes("maptype=satellite"), true);
-  assert.equal(satellite?.url.includes("92"), false);
+  assert.equal(coarse.source, "coarse");
+  if (coarse.source !== "coarse") return;
+  assert.ok(distanceMeters(pano.lat, pano.lng, coarse.point.lat, coarse.point.lng) > STREET_CENTERLINE_M);
+  const across = bearingDegrees(pano.lat, pano.lng, coarse.point.lat, coarse.point.lng);
+  const street = housePicture(coarse, { status: "OK", pano, noPano: false }, "test-key", SIERRA);
+  assert.equal(street?.metadataStatus, "OK");
+  assert.equal(street?.precision, "approximate");
+  assert.equal(street?.url, aimedStreetViewUrl("pano92", across, "test-key", APPROX_STREET_FOV));
+  assert.match(street?.url ?? "", /size=640x360/);
+  assert.match(street?.url ?? "", /fov=75/);
+  assert.match(street?.url ?? "", /pitch=5/);
+  assert.equal(street?.url.includes("location="), false);
+  assert.equal(street?.url.includes("fov=65"), false);
+  assert.equal(street?.url.includes("fov=80"), false);
+  assert.equal(street?.url.includes("markers="), false);
+
+  const missed = housePicture(coarse, { status: "ZERO_RESULTS", pano: null, noPano: true }, "test-key", SIERRA);
+  assert.equal(missed?.metadataStatus, "ZERO_RESULTS");
+  assert.equal(missed?.precision, "approximate");
+  assert.equal(missed?.url, rooftopSatelliteUrl(38.891, -121.293, INTERPOLATED_SATELLITE_ZOOM, "test-key", false));
+  assert.equal(missed?.url.includes("streetview"), false);
+  assert.equal(missed?.url.includes("zoom=19"), true);
+  assert.equal(missed?.url.includes("scale=2"), true);
+  assert.equal(missed?.url.includes("markers="), false);
+  assert.equal(missed?.url.includes("maptype=satellite"), true);
+  assert.equal(housePicture(coarse, { status: "REQUEST_DENIED", pano: null, noPano: false }, "test-key", SIERRA), null);
+  assert.equal(housePicture(coarse, null, "test-key", SIERRA), null);
 
   const approximate = housePicture({
     source: "coarse",
     aim: false,
+    bounds: null,
+    viewport: null,
     point: { lat: 1.5, lng: 2.5, locationType: "APPROXIMATE" },
-  }, { status: "OK", pano, noPano: false }, "test-key");
+  }, { status: "OK", pano, noPano: false }, "test-key", "15 oak ave");
   assert.equal(approximate?.precision, "approximate");
-  assert.equal(approximate?.url, rooftopSatelliteUrl(1.5, 2.5, INTERPOLATED_SATELLITE_ZOOM, "test-key", false));
+  assert.equal(approximate?.metadataStatus, "OK");
+  assert.match(approximate?.url ?? "", /streetview/);
+  assert.match(approximate?.url ?? "", /fov=75/);
   assert.equal(approximate?.url.includes("markers="), false);
 
   assert.equal(housePicture(fromPlaces, null, "test-key"), null);
@@ -509,6 +702,8 @@ test("lookup uses geocoding, then places, then satellite, and never the unaimed 
   }, null), {
     source: "coarse",
     aim: false,
+    bounds: null,
+    viewport: null,
     point: { lat: 4, lng: 5, locationType: "GEOMETRIC_CENTER" },
   });
 });
@@ -644,6 +839,9 @@ test("a fallback line names the Google status and leaves out the key and the url
   assert.equal(rejected.includes("https://"), false);
   assert.equal(placesPointFallback(SIERRA, { places: [] }, key), "house-view fallback: places no result");
   assert.equal(coarseSatelliteFallback("GEOMETRIC_CENTER", key), "house-view fallback: satellite location_type=GEOMETRIC_CENTER");
+  assert.equal(streetApproxFallback("GEOMETRIC_CENTER", 50, key), "house-view fallback: street-approx location_type=GEOMETRIC_CENTER radius=50");
+  assert.equal(streetApproxFallback("APPROXIMATE", 100, key), "house-view fallback: street-approx location_type=APPROXIMATE radius=100");
+  assert.equal(streetApproxFallback("GEOMETRIC_CENTER", 50, key).includes(key), false);
   assert.equal(houseViewFallback("no point", key), "house-view fallback: no point");
 });
 
