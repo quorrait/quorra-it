@@ -3,10 +3,13 @@ import { test } from "node:test";
 import {
   HOUSE_VIEW_CACHE_VERSION,
   HOUSE_VIEW_MISS_LIMIT,
+  HOUSE_VIEW_PRECISION_HEADER,
   INTERPOLATED_SATELLITE_ZOOM,
+  MARKER_APPROXIMATE,
   MARKER_NONE,
   MARKER_SATELLITE,
   PLACES_FIELD_MASK,
+  PLACES_MAX_RESULTS,
   PLACES_SEARCH_URL,
   ROOFTOP_SATELLITE_ZOOM,
   STREET_VIEW_FOV,
@@ -36,6 +39,7 @@ import {
   parseStreetViewMetadata,
   pickCoarsePoint,
   pickHousePoint,
+  precisionFromMarker,
   placesDecision,
   placesDefinitive,
   placesPointFallback,
@@ -43,12 +47,14 @@ import {
   placesStatusFallback,
   readMarker,
   rooftopSatelliteUrl,
+  satelliteMarksPoint,
   satelliteZoom,
   streetNumberToken,
 } from "../supabase/functions/_shared/houseView.ts";
 
-/** sha256("v4|123 main st"). v3 still stored the street-level photo when geocoding had no rooftop. */
-const KEY = "6e85b71b37adcd28867af5b5d39c24bcfd174718172edb1596dddcc17198b82f";
+/** sha256("v5|123 main st"). v4 still drew a pin on an imprecise satellite image. */
+const KEY = "6b0a7e72ac5bd6795c36a48e94336eeaa393a2de6b9a95065fe0c96bd2c5e726";
+const V4_KEY = "6e85b71b37adcd28867af5b5d39c24bcfd174718172edb1596dddcc17198b82f";
 const V3_KEY = "92101f806c56aaed8c2b185c63bf10f482cd854c57764266b1d254eade4d23d3";
 const V2_KEY = "4de93d9595bf9e4febaa2388e7a6f8eeb1a2966e68b3fa89669ccc0ad2e2d1fd";
 const LEGACY_KEY = "c56a092e33fef672c4d8658e31ad4b17e8ceac569d5a88ca481846966d364fe5";
@@ -58,8 +64,10 @@ test("addresses that differ only by case or spacing share one cache key", async 
   assert.equal(normalizeAddress("  123  Main   ST "), "123 main st");
   assert.equal(normalizeAddress("\n\t123\tmain\tst\n"), "123 main st");
   const hash = await addressKey(normalizeAddress("  123  Main   ST "));
-  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v4");
+  assert.equal(HOUSE_VIEW_CACHE_VERSION, "v5");
+  assert.equal(HOUSE_VIEW_PRECISION_HEADER, "X-House-View-Precision");
   assert.equal(hash, KEY);
+  assert.notEqual(hash, V4_KEY);
   assert.notEqual(hash, V3_KEY);
   assert.notEqual(hash, V2_KEY);
   assert.notEqual(hash, LEGACY_KEY);
@@ -93,7 +101,11 @@ test("a failed picture is remembered only when Google will not succeed later", (
   assert.deepEqual(googleOutcome("OK", false, 500), { action: "fail" });
   assert.equal(readMarker(MARKER_NONE), "none");
   assert.equal(readMarker(`  ${MARKER_SATELLITE}\n`), "satellite");
+  assert.equal(readMarker(MARKER_APPROXIMATE), "approximate");
   assert.equal(readMarker("street"), null);
+  assert.equal(precisionFromMarker("satellite"), "exact");
+  assert.equal(precisionFromMarker(null), "exact");
+  assert.equal(precisionFromMarker("approximate"), "approximate");
 });
 
 test("a user can miss the cache 60 times an hour", () => {
@@ -133,6 +145,7 @@ test("the street photo is requested by panorama id, aimed at the house", () => {
   const view = aimedView(house, { status: "OK", pano, noPano: false }, "test-key");
   assert.deepEqual(view, {
     metadataStatus: "OK",
+    precision: "exact",
     url: "https://maps.googleapis.com/maps/api/streetview?size=640x360&pano=abc_123-XYZ&heading=0&fov=65&pitch=5&key=test-key",
   });
   assert.equal(
@@ -163,6 +176,7 @@ test("no outdoor panorama within 50m uses a satellite centered on the house", ()
   const rooftop = { lat: 38.8912, lng: -121.2934, locationType: "ROOFTOP" as const };
   const missed = aimedView(rooftop, { status: "ZERO_RESULTS", pano: null, noPano: true }, "test-key");
   assert.equal(missed?.metadataStatus, "ZERO_RESULTS");
+  assert.equal(missed?.precision, "exact");
   assert.equal(
     missed?.url,
     "https://maps.googleapis.com/maps/api/staticmap?center=38.8912%2C-121.2934&zoom=20&size=640x360&scale=2&maptype=satellite&markers=color%3Ared%7C38.8912%2C-121.2934&key=test-key",
@@ -175,9 +189,15 @@ test("no outdoor panorama within 50m uses a satellite centered on the house", ()
     "test-key",
   );
   assert.equal(interpolated?.metadataStatus, "NOT_FOUND");
+  assert.equal(interpolated?.precision, "exact");
   assert.match(interpolated?.url ?? "", /[?&]zoom=19&/);
   assert.match(interpolated?.url ?? "", /[?&]scale=2&/);
   assert.match(interpolated?.url ?? "", /[?&]markers=/);
+  assert.equal(satelliteMarksPoint("ROOFTOP"), true);
+  assert.equal(satelliteMarksPoint("RANGE_INTERPOLATED"), true);
+  assert.equal(satelliteMarksPoint("PLACE"), true);
+  assert.equal(satelliteMarksPoint("GEOMETRIC_CENTER"), false);
+  assert.equal(satelliteMarksPoint("APPROXIMATE"), false);
 
   const unusable = parseStreetViewMetadata({ status: "OK", location: { lat: 1, lng: 2 } });
   assert.equal(unusable.noPano, true);
@@ -275,7 +295,8 @@ test("places text search posts the address and keeps the key out of the url", ()
   assert.equal(request.headers["X-Goog-Api-Key"], "test-key");
   assert.equal(request.headers["X-Goog-FieldMask"], PLACES_FIELD_MASK);
   assert.equal(request.headers["X-Goog-FieldMask"], "places.location,places.formattedAddress,places.types");
-  assert.deepEqual(request.body, { textQuery: SIERRA, maxResultCount: 1 });
+  assert.equal(PLACES_MAX_RESULTS, 5);
+  assert.deepEqual(request.body, { textQuery: SIERRA, maxResultCount: 5 });
 });
 
 test("places accepts a street address, premise, or subpremise with the same street number", () => {
@@ -318,6 +339,20 @@ test("places accepts a street address, premise, or subpremise with the same stre
     "rejected types=street_address number=ok location=missing",
   );
   assert.deepEqual(placesDecision(SIERRA, {
+    places: [
+      {
+        types: ["street_address"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 91, longitude: 0 },
+      },
+      {
+        types: ["subpremise"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 4, longitude: 5 },
+      },
+    ],
+  }).point, { lat: 4, lng: 5, locationType: "PLACE" });
+  assert.deepEqual(placesDecision(SIERRA, {
     places: [{
       types: ["street_address"],
       formatted_address: "92 Sierra View Ct, Lincoln, CA 95648, USA",
@@ -336,8 +371,47 @@ test("places accepts a street address, premise, or subpremise with the same stre
       },
       {
         types: ["street_address"],
+        formattedAddress: "90 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 3, longitude: 4 },
+      },
+      {
+        types: ["premise"],
         formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
-        location: { latitude: 9, longitude: 9 },
+        location: { latitude: 9, longitude: 8 },
+      },
+      {
+        types: ["subpremise"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 7, longitude: 7 },
+      },
+    ],
+  }), { point: { lat: 9, lng: 8, locationType: "PLACE" }, detail: "" });
+  assert.deepEqual(placesDecision(SIERRA, {
+    places: [
+      {
+        types: ["street_address"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 5, longitude: 6 },
+      },
+      {
+        types: ["premise"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 9, longitude: 8 },
+      },
+    ],
+  }).point, { lat: 5, lng: 6, locationType: "PLACE" });
+  assert.deepEqual(placesDecision(SIERRA, {
+    places: [
+      null,
+      {
+        types: ["route"],
+        formattedAddress: "92 Sierra View Ct, Lincoln, CA 95648, USA",
+        location: { latitude: 1, longitude: 2 },
+      },
+      {
+        types: ["locality"],
+        formattedAddress: "Lincoln, CA, USA",
+        location: { latitude: 3, longitude: 4 },
       },
     ],
   }), { point: null, detail: "rejected types=route" });
@@ -398,17 +472,30 @@ test("lookup uses geocoding, then places, then satellite, and never the unaimed 
   assert.equal(aimed?.url.includes("fov=80"), false);
 
   const noPano = housePicture(fromPlaces, { status: "ZERO_RESULTS", pano: null, noPano: true }, "test-key");
+  assert.equal(noPano?.precision, "exact");
   assert.equal(noPano?.url, rooftopSatelliteUrl(38.8915, -121.2935, ROOFTOP_SATELLITE_ZOOM, "test-key"));
   assert.equal(noPano?.url.includes("streetview"), false);
+  assert.equal(noPano?.url.includes("markers="), true);
 
   const satellite = housePicture(coarse, { status: "OK", pano, noPano: false }, "test-key");
   assert.equal(satellite?.metadataStatus, "ZERO_RESULTS");
-  assert.equal(satellite?.url, rooftopSatelliteUrl(38.891, -121.293, INTERPOLATED_SATELLITE_ZOOM, "test-key"));
+  assert.equal(satellite?.precision, "approximate");
+  assert.equal(satellite?.url, rooftopSatelliteUrl(38.891, -121.293, INTERPOLATED_SATELLITE_ZOOM, "test-key", false));
   assert.equal(satellite?.url.includes("streetview"), false);
+  assert.equal(satellite?.url.includes("zoom=19"), true);
   assert.equal(satellite?.url.includes("scale=2"), true);
-  assert.equal(satellite?.url.includes("markers="), true);
+  assert.equal(satellite?.url.includes("markers="), false);
   assert.equal(satellite?.url.includes("maptype=satellite"), true);
   assert.equal(satellite?.url.includes("92"), false);
+
+  const approximate = housePicture({
+    source: "coarse",
+    aim: false,
+    point: { lat: 1.5, lng: 2.5, locationType: "APPROXIMATE" },
+  }, { status: "OK", pano, noPano: false }, "test-key");
+  assert.equal(approximate?.precision, "approximate");
+  assert.equal(approximate?.url, rooftopSatelliteUrl(1.5, 2.5, INTERPOLATED_SATELLITE_ZOOM, "test-key", false));
+  assert.equal(approximate?.url.includes("markers="), false);
 
   assert.equal(housePicture(fromPlaces, null, "test-key"), null);
   assert.equal(chooseHousePoint(SIERRA, { status: "ZERO_RESULTS", results: [] }, { places: [] }).source, "none");
@@ -463,7 +550,9 @@ test("a coarse satellite point prefers a geometric center over an approximate po
   assert.equal(pickCoarsePoint(null), null);
   assert.equal(satelliteZoom("GEOMETRIC_CENTER"), INTERPOLATED_SATELLITE_ZOOM);
   assert.equal(satelliteZoom("APPROXIMATE"), INTERPOLATED_SATELLITE_ZOOM);
+  assert.equal(satelliteZoom("RANGE_INTERPOLATED"), INTERPOLATED_SATELLITE_ZOOM);
   assert.equal(satelliteZoom("PLACE"), ROOFTOP_SATELLITE_ZOOM);
+  assert.equal(satelliteZoom("ROOFTOP"), ROOFTOP_SATELLITE_ZOOM);
 });
 
 test("a fallback line names the Google status and leaves out the key and the url", () => {

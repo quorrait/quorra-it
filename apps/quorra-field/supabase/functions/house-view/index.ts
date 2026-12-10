@@ -1,14 +1,17 @@
 // Signed-in only. Each address is fetched from Google at most once and kept in the private house-views bucket.
 // Needs GOOGLE_MAPS_API_KEY and migration 0061_house_view_cache.sql.
 // The "Dispatch house view" key allows Street View Static API, Maps Static API, Geocoding, and Places API (New).
-// Lookup: a rooftop or range-interpolated geocode, then Places Text Search, then an aimed Street View photo.
-// With no precise point, or no outdoor panorama within 50m, the photo is a satellite image with a marker.
-// The address-based Street View photo is not used. Cache keys are v4. Deploy with JWT checking ON.
+// Lookup: a rooftop or range-interpolated geocode, then Places Text Search (up to 5), then an aimed Street View photo.
+// An imprecise point is a zoom-19 satellite image with no pin. A precise point with no panorama keeps the pin.
+// X-House-View-Precision is exact or approximate. The address-based Street View photo is not used.
+// Cache keys are v5. Deploy with JWT checking ON.
 // The key stays on the server. Storage and the miss table use the service role.
 import { admin, corsHeaders, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import {
   HOUSE_VIEW_BUCKET,
   HOUSE_VIEW_MISS_WINDOW_SECONDS,
+  HOUSE_VIEW_PRECISION_HEADER,
+  MARKER_APPROXIMATE,
   MARKER_NONE,
   MARKER_SATELLITE,
   STREET_VIEW_RADIUS_M,
@@ -35,12 +38,20 @@ import {
   placesPointFallback,
   placesSearchRequest,
   placesStatusFallback,
+  precisionFromMarker,
   readMarker,
+  type HouseViewPrecision,
 } from "../_shared/houseView.ts";
 
-function imageResponse(bytes: Uint8Array, contentType: string): Response {
+function imageResponse(bytes: Uint8Array, contentType: string, precision: HouseViewPrecision): Response {
   return new Response(bytes, {
-    headers: { ...corsHeaders, "Content-Type": contentType, "Cache-Control": "private, max-age=86400" },
+    headers: {
+      ...corsHeaders,
+      "Content-Type": contentType,
+      "Cache-Control": "private, max-age=86400",
+      [HOUSE_VIEW_PRECISION_HEADER]: precision,
+      "Access-Control-Expose-Headers": HOUSE_VIEW_PRECISION_HEADER,
+    },
   });
 }
 
@@ -178,7 +189,11 @@ handler(async (req) => {
   const hash = await addressKey(address);
 
   const cached = await download(imagePath(hash));
-  if (cached && cached.bytes.byteLength > 0) return imageResponse(cached.bytes, mediaType(cached.type));
+  if (cached && cached.bytes.byteLength > 0) {
+    const markerFile = await download(markerPath(hash));
+    const stored = markerFile ? readMarker(new TextDecoder().decode(markerFile.bytes)) : null;
+    return imageResponse(cached.bytes, mediaType(cached.type), precisionFromMarker(stored));
+  }
 
   const markerFile = await download(markerPath(hash));
   if (markerFile && readMarker(new TextDecoder().decode(markerFile.bytes)) === "none") {
@@ -207,6 +222,7 @@ handler(async (req) => {
   const choice = chooseHousePoint(address, geocoded.body, placesBody);
   let pictureUrl: string;
   let metaStatus: string | undefined;
+  let precision: HouseViewPrecision = "exact";
   if (choice.aim) {
     const fetched = await outdoorMetadata(choice.point.lat, choice.point.lng, key);
     if (!fetched) throw new HttpError(502, "Could not load the picture");
@@ -229,12 +245,14 @@ handler(async (req) => {
     }
     pictureUrl = aimed.url;
     metaStatus = aimed.metadataStatus;
+    precision = aimed.precision;
   } else if (choice.source === "coarse") {
     console.error(coarseSatelliteFallback(choice.point.locationType, key));
     const picture = housePicture(choice, null, key);
     if (!picture) throw new HttpError(502, "Could not load the picture");
     pictureUrl = picture.url;
     metaStatus = picture.metadataStatus;
+    precision = picture.precision;
   } else if (!geocodeDefinitive(geocoded.httpStatus, geocoded.body) || !placesOk) {
     throw new HttpError(502, "Could not load the picture");
   } else {
@@ -267,8 +285,11 @@ handler(async (req) => {
   const type = mediaType(img.headers.get("Content-Type"));
   try {
     await upload(imagePath(hash), bytes, type);
-    if (outcome.marker === "satellite") {
-      await upload(markerPath(hash), new TextEncoder().encode(MARKER_SATELLITE), "text/plain");
+    let markerText: string | null = null;
+    if (precision === "approximate") markerText = MARKER_APPROXIMATE;
+    else if (outcome.marker === "satellite") markerText = MARKER_SATELLITE;
+    if (markerText) {
+      await upload(markerPath(hash), new TextEncoder().encode(markerText), "text/plain");
     } else {
       const removed = await admin().storage.from(HOUSE_VIEW_BUCKET).remove([markerPath(hash)]);
       if (removed.error && !(await missingObject(removed.error))) console.error(removed.error);
@@ -276,5 +297,5 @@ handler(async (req) => {
   } catch (e) {
     console.error(e instanceof HttpError ? e.message : "house-view store failed");
   }
-  return imageResponse(bytes, type);
+  return imageResponse(bytes, type, precision);
 });
