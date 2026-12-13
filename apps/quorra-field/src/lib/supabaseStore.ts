@@ -1,4 +1,5 @@
 import { brandingChanged } from "./brandAccent";
+import { customerWithoutQuoId } from "./quoSync";
 import type { Business, CollectionName, Collections, Customer, Invoice, Job, New, Payment } from "./types";
 import { quoConnectedFromRpc } from "./integrationCard";
 import type { Store } from "./store";
@@ -113,7 +114,14 @@ export function createSupabaseStore(): Store {
     },
 
     listCustomers: () => list<Customer>("customers", "name", true),
-    saveCustomer: (c: New<Customer>) => { guardWrite(); return upsert<Customer>("customers", c); },
+    async saveCustomer(c: New<Customer>) {
+      guardWrite();
+      const saved = await upsert<Customer>("customers", customerWithoutQuoId(c));
+      // Quo learns the name after the save. A failure here does not undo the customer.
+      const id = saved?.id;
+      if (id) void invoke("quo-sync-contact", { action: "sync", customerId: id }).catch((e) => console.error("quo contact", e));
+      return saved;
+    },
 
     listJobs: () => list<Job>("jobs", "start_at", true),
     async saveJob(j: New<Job>) {

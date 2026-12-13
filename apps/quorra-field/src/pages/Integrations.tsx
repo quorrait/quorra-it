@@ -148,6 +148,8 @@ export default function Integrations() {
 
 interface QuoNumber { id: string; name: string; phoneNumber: string; formattedNumber: string | null }
 interface QuoStatus { connected: boolean; phoneNumber: string | null; phoneNumberId: string | null; numbers?: QuoNumber[] }
+interface QuoSyncBatch { synced?: number; failed?: number; done?: boolean; cursor?: string | null; wait?: boolean }
+interface QuoSyncStatus { pending?: number; failed?: number }
 
 /** Paste a Quo API key, pick one of that account's numbers, or disconnect. Available on every plan. */
 function QuoPanel({ manager }: { manager: boolean }) {
@@ -158,14 +160,23 @@ function QuoPanel({ manager }: { manager: boolean }) {
   const [numbers, setNumbers] = useState<QuoNumber[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [failedSync, setFailedSync] = useState(0);
+  const [pendingSync, setPendingSync] = useState(0);
 
   async function call(action: string, extra?: object) {
     return invokeEdge<QuoStatus>("quo-connect", { action, ...extra });
+  }
+  function syncCall<T>(action: string, extra?: object) {
+    return invokeEdge<T>("quo-sync-contact", { action, ...extra });
   }
   useEffect(() => {
     if (!hasSupabase || !supabase) { setStatus({ connected: false, phoneNumber: null, phoneNumberId: null }); return; }
     void call("status").then(setStatus).catch((e) => setProblem(errMsg(e, "Could not check Quo.")));
   }, []);
+  useEffect(() => {
+    if (!status?.connected) return;
+    void syncCall<QuoSyncStatus>("status").then((r) => { setFailedSync(r.failed ?? 0); setPendingSync(r.pending ?? 0); }).catch(() => { setFailedSync(0); setPendingSync(0); });
+  }, [status?.connected]);
 
   async function run(id: string, fn: () => Promise<void>) {
     setBusy(id); setProblem(null);
@@ -183,6 +194,40 @@ function QuoPanel({ manager }: { manager: boolean }) {
         <div className="stack">
           <div className="badge good" style={{ alignSelf: "flex-start" }}>Connected</div>
           <div>Sending from <b>{status.phoneNumber}</b></div>
+          <div className="card stack" style={{ background: "#f8fafc" }}>
+            <div className="bold">Customer names in Quo</div>
+            <p className="small muted" style={{ margin: 0 }}>Adding or editing a customer updates their name, phone and email on the matching Quo contact. This sends people already in Quorra.</p>
+            {(pendingSync > 0 || failedSync > 0) && <p className="small muted" style={{ margin: 0 }}>{pendingSync > 0 ? `${pendingSync} still waiting to update in Quo. ` : ""}{failedSync > 0 ? `${failedSync} could not be updated. Saving them again tries once more.` : ""}</p>}
+            <button className="btn" disabled={busy === "quo-sync"} onClick={() => void run("quo-sync", async () => {
+              let cursor: string | null = null;
+              let synced = 0;
+              let failed = 0;
+              let stalls = 0;
+              for (let page = 0; page < 400; page++) {
+                const batch: QuoSyncBatch = await syncCall<QuoSyncBatch>("backfill", cursor ? { cursor } : {});
+                synced += batch.synced ?? 0;
+                failed += batch.failed ?? 0;
+                if (batch.done) break;
+                if (batch.wait) {
+                  stalls += 1;
+                  if (stalls > 15) break;
+                  await new Promise((res) => setTimeout(res, 2000));
+                } else stalls = 0;
+                const next = typeof batch.cursor === "string" ? batch.cursor : "";
+                if (!next || next === cursor) {
+                  if (!batch.wait) break;
+                } else cursor = next;
+              }
+              const again = await syncCall<QuoSyncStatus>("status").catch(() => ({ failed: failedSync, pending: pendingSync }));
+              setFailedSync(again.failed ?? 0);
+              setPendingSync(again.pending ?? 0);
+              toast(failed
+                ? `Updated ${synced} in Quo. ${failed} could not be updated.`
+                : stalls > 15
+                  ? `Quo is busy. Updated ${synced}. Try the rest in a minute.`
+                  : `Updated ${synced} customer${synced === 1 ? "" : "s"} in Quo`);
+            })}>{busy === "quo-sync" ? "Syncing…" : "Sync customers to Quo"}</button>
+          </div>
           <button className="btn" disabled={busy === "numbers"} onClick={() => void run("numbers", async () => { const r = await call("numbers"); setNumbers(r.numbers ?? []); })}>{busy === "numbers" ? "Loading…" : "Use a different number"}</button>
           <button className="btn danger" disabled={busy === "off"} onClick={() => void run("off", async () => { await call("disconnect"); setStatus({ connected: false, phoneNumber: null, phoneNumberId: null }); setKey(""); toast("Quo disconnected"); })}>Disconnect</button>
         </div>
