@@ -14,7 +14,7 @@ import { demoMode, hasSupabase, supabase } from "./supabase";
 import { demoPlanPreview } from "./demoMode";
 import { featureAllowed, planLabel, resolvePlanId, seatLimit, type GatedFeature, type PlanId } from "./plans";
 import { isIOSNative } from "./platform";
-import { billingPhase, type BillingPhase } from "./billingPhase";
+import { billingView, nextBillingSnapshot, subscriptionFromReads, type BillingPhase, type BillingSnapshot } from "./billingAccess";
 import { PUBLIC_APP_URL } from "./publicUrl";
 import { passwordError } from "./safeUrl";
 
@@ -188,8 +188,14 @@ interface DataCtx {
   loading: boolean;
   /** False until this member's role is safe to enforce. Owner-only UI must not render before this. */
   roleReady: boolean;
-  /** False until the subscription row has been read. Export billing copy stays quiet until then. */
+  /** False until a subscription read has settled. A failed read stays false so it is not treated as unpaid. */
   billingReady: boolean;
+  /** True when the latest read failed and no earlier read has settled. */
+  billingError: boolean;
+  /** Failed-payment banner. Stays false until a past-due row is actually loaded. */
+  paymentFailed: boolean;
+  /** Billing notice that the last charge failed. Stays false until a past-due row is loaded. */
+  pastDueNotice: boolean;
   error: string | null;
   business: Business;
   customers: Customer[];
@@ -234,6 +240,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [roleReady, setRoleReady] = useState(false);
   const [billingReady, setBillingReady] = useState(false);
+  const [billingError, setBillingError] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [business, setBusiness] = useState<Business>(EMPTY_BUSINESS);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -265,9 +272,48 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loginFlags, setLoginFlags] = useState<Record<string, boolean>>({});
   const [demoOff, setDemoOff] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("qd-demo-login-off") || "[]"); } catch { return []; } });
   const refreshSeq = useRef(0);
+  const billingSnap = useRef<BillingSnapshot<Subscription>>({ confirmed: false, failed: false, sub: null });
+  const seenEmail = useRef<string | null>(null);
+  const billingRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const billingRetryArmed = useRef(false);
+  const refreshRef = useRef<() => Promise<void>>(async () => undefined);
+
+  const applyBilling = (read: { load: "error" } | { load: "ready"; sub: Subscription | null }) => {
+    const next = nextBillingSnapshot(billingSnap.current, read);
+    billingSnap.current = next;
+    setSubscription(next.sub);
+    setBillingReady(next.confirmed);
+    setBillingError(next.failed);
+    if (next.failed) {
+      // One quick retry, then the regular refresh keeps trying. A failure is not a lapsed plan.
+      if (!billingRetryArmed.current) {
+        billingRetryArmed.current = true;
+        billingRetryTimer.current = setTimeout(() => {
+          billingRetryTimer.current = null;
+          void refreshRef.current();
+        }, 3000);
+      }
+      return;
+    }
+    billingRetryArmed.current = false;
+    if (billingRetryTimer.current != null) {
+      clearTimeout(billingRetryTimer.current);
+      billingRetryTimer.current = null;
+    }
+  };
 
   const refresh = useCallback(async () => {
     const mine = ++refreshSeq.current;
+    if (seenEmail.current !== email) {
+      seenEmail.current = email;
+      billingSnap.current = { confirmed: false, failed: false, sub: null };
+      billingRetryArmed.current = false;
+      if (billingRetryTimer.current != null) clearTimeout(billingRetryTimer.current);
+      billingRetryTimer.current = null;
+      setSubscription(null);
+      setBillingReady(false);
+      setBillingError(false);
+    }
     let staff = false;
     try {
       // Someone who opened an invite link joins that business before anything loads.
@@ -278,7 +324,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
           rememberInvite(null);
           if (err) setError(err);
         }
-        const uid = (await supabase.auth.getUser()).data.user?.id ?? "";
+        const { data: sessionData } = await supabase.auth.getSession();
+        const sessionUserId = sessionData.session?.user?.id ?? "";
+        let uid = sessionUserId;
+        try {
+          const got = await supabase.auth.getUser();
+          if (got.data.user?.id) uid = got.data.user.id;
+        } catch { /* a saved session is enough to try the read */ }
+        if (!uid) {
+          // Signed-out, or the session was cleared while this refresh was starting.
+          // Do not treat the plan as missing.
+          if (mine !== refreshSeq.current) return;
+          applyBilling({ load: "error" });
+          return;
+        }
         let mem = await supabase.from("account_members").select("team_member_id, active").eq("user_id", uid).maybeSingle();
         if (mem.error) mem = await supabase.from("account_members").select("team_member_id").eq("user_id", uid).maybeSingle();
         if (mem.data && "active" in mem.data && mem.data.active === false) {
@@ -296,12 +355,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
           supabase.rpc("is_platform_admin"),
           supabase.from("account_members").select("team_member_id, active"),
         ]);
+        if (mine !== refreshSeq.current) return;
+        // Re-read after the query. A local sign-out (a device past the 5-device cap) or a
+        // token refresh can drop the JWT for one request. Row level security then returns
+        // no row and no error, the same shape as a business that never subscribed.
+        const reads = [sub];
+        let still = (await supabase.auth.getSession()).data.session?.user?.id ?? "";
+        if (!sub.error && sub.data == null && still) {
+          const again = await supabase.auth.getUser();
+          if (!again.data.user?.id) still = "";
+          else {
+            reads.push(await supabase.from("subscriptions").select("*").maybeSingle());
+            still = (await supabase.auth.getSession()).data.session?.user?.id ?? "";
+          }
+        }
+        if (mine !== refreshSeq.current) return;
         staff = Boolean(mem.data);
         setMyRole(typeof rol.data === "string" ? rol.data : null);
         setIsStaff(staff);
         setMyMemberId((mem.data?.team_member_id as string | null | undefined) ?? null);
-        setSubscription((sub.data as Subscription | null) ?? null);
-        setBillingReady(true);
+        applyBilling(subscriptionFromReads(reads, still));
         // Owners have no custom access list, so guarded screens can open before the directory loads.
         if (accessReady({ live: true, membershipSettled: true, directorySettled: false, isStaff: staff })) setRoleReady(true);
         setRequireSub(Boolean(set.data?.require_subscription));
@@ -322,8 +395,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           setActiveLogins(1 + (fallback.data?.length ?? 0));
         }
       } else {
-        setSubscription({ status: "active", plan: "Quorra Dispatch", amount_cents: 19000, billing_interval: "month", current_period_end: new Date(Date.now() + 19 * 86400_000).toISOString(), cancel_at_period_end: false, comped: false });
-        setBillingReady(true);
+        applyBilling({ load: "ready", sub: { status: "active", plan: "Quorra Dispatch", amount_cents: 19000, billing_interval: "month", current_period_end: new Date(Date.now() + 19 * 86400_000).toISOString(), cancel_at_period_end: false, comped: false } });
       }
       // Load every list on its own so one missing table or column cannot blank the whole app,
       // and say exactly which one failed.
@@ -377,12 +449,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (mine !== refreshSeq.current) return;
       setError(errMsg(e, "Could not load data"));
       // The lookup failed (offline). Stop waiting so guarded screens are not stuck on a spinner.
-      // Leave billingReady false when the subscription never loaded, so a missing row is not treated as unpaid.
+      // A failed read is not an unpaid plan. Keep a row we already confirmed.
+      if (!billingSnap.current.confirmed) applyBilling({ load: "error" });
       setRoleReady(true);
     } finally {
       setLoading(false);
     }
-  }, [store, demoOff]);
+  }, [store, demoOff, email]);
+
+  refreshRef.current = refresh;
 
   useEffect(() => {
     void refresh();
@@ -392,7 +467,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const back = () => { if (document.visibilityState === "visible") void refresh(); };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", back);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+      if (billingRetryTimer.current != null) clearTimeout(billingRetryTimer.current);
+      billingRetryTimer.current = null;
+    };
   }, [refresh]);
 
   // Who is using the app. Real accounts: match the login email to a team member (no match = the account owner).
@@ -403,9 +484,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const fromEmail = (email ?? "").split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || "You";
   const role = (meMember?.role ?? (isStaff ? myRole ?? "Technician" : "Owner")) as Role;
   const me = { id: meMember?.id ?? null, name: meMember?.name ?? (authName || fromEmail), email: email ?? "", role, isOwner: role === "Owner" || (!isStaff && hasSupabase) };
-  const phase: BillingPhase = !hasSupabase ? "ok" : billingPhase(subscription);
+  const loadState = !hasSupabase ? "ready" as const : billingReady ? "ready" as const : billingError ? "error" as const : "loading" as const;
+  const view = billingView({ live: hasSupabase, load: loadState, sub: subscription });
+  const phase: BillingPhase = view.phase;
+  const paymentFailed = view.paymentFailed;
+  const pastDueNotice = view.pastDueNotice;
   if (hasSupabase) setStoreWritesBlocked(phase === "reviewer");
-  const locked = phase === "lapsed" || phase === "closed";
+  const locked = view.locked;
   const preview = demoMode ? demoPlanPreview() : null;
   const planId: PlanId = preview ?? serverPlan ?? resolvePlanId(subscription?.plan, { demo: demoMode, comped: Boolean(subscription?.comped), staff: platformStaff });
   const featureOverrides = business.feature_overrides;
@@ -470,6 +555,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       loading,
       roleReady,
       billingReady,
+      billingError,
+      paymentFailed,
+      pastDueNotice,
       error,
       business,
       customers,
@@ -496,7 +584,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, refresh, me.id, me.role, me.name, visibleJobs],
   );
 
   if (loginOff) {

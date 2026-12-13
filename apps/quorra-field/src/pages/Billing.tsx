@@ -11,6 +11,7 @@ import { money } from "../lib/money";
 import { Field, Sheet, Spinner, useToast } from "../components/ui";
 import PlanCards from "../components/PlanCards";
 import { PLANS, downgradeLoginMessage, planByName, type PlanId } from "../lib/plans";
+import { currentPlanLabel } from "../lib/billingAccess";
 import { checkoutTitle, emptyChargesNote, lockedPlanBanner, planPickerCta, planPickerHeading, subscriptionIsLive } from "../lib/trialAccess";
 import { isIosApp } from "../lib/iosPlan";
 import { iosAccountCopy, iosAccountState } from "../lib/platform";
@@ -23,7 +24,7 @@ const DEMO_CHARGES: Charge[] = [
 
 /** Plan, status and the buttons that hand off to Stripe for card, receipts, plan changes and cancelling. */
 export default function Billing() {
-  const { loading, subscription: sub, me, refresh, locked, business, activeLogins } = useData();
+  const { loading, subscription: sub, me, refresh, locked, business, activeLogins, billingReady, billingError, pastDueNotice } = useData();
   const { email } = useAuth();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
@@ -50,15 +51,15 @@ export default function Billing() {
   useEffect(() => {
     let st = params.get("start");
     if (!st) { try { st = sessionStorage.getItem("qd_start"); } catch { st = null; } }
-    if (!st || loading || !isOwner || hasPlan || isIosApp() || sub?.comped) return;
+    if (!st || loading || !billingReady || !isOwner || hasPlan || isIosApp() || sub?.comped) return;
     try { sessionStorage.removeItem("qd_start"); } catch { /* ignore */ }
     if (params.get("start")) setParams({}, { replace: true });
     const [pl, iv] = st.split(":");
     void openEmbedded("checkout", pl, iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params, loading, isOwner, hasPlan, sub?.comped]);
+  }, [params, loading, billingReady, isOwner, hasPlan, sub?.comped]);
   useEffect(() => {
-    if (openedPlan.current || loading || !isOwner || sub?.comped) return;
+    if (openedPlan.current || loading || !billingReady || !isOwner || sub?.comped) return;
     const plan = params.get("plan");
     if (plan !== "basic" && plan !== "essentials" && plan !== "enterprise") return;
     openedPlan.current = true;
@@ -66,7 +67,7 @@ export default function Billing() {
     if (hasPlan) setChangeOpen(true);
     else void openEmbedded("checkout", plan, "month");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params, loading, isOwner, hasPlan, sub?.comped]);
+  }, [params, loading, billingReady, isOwner, hasPlan, sub?.comped]);
   const [upcoming, setUpcoming] = useState<{ amount_cents: number; date: string } | null>(null);
   useEffect(() => {
     if (!isOwner || !hasPlan) return;
@@ -74,11 +75,23 @@ export default function Billing() {
     void supabase.functions.invoke("billing-history").then(({ data }) => { setCharges((data?.charges as Charge[]) ?? []); setUpcoming((data?.upcoming as { amount_cents: number; date: string } | null) ?? null); }).catch(() => setCharges([]));
   }, [isOwner, hasPlan, sub?.current_period_end]);
 
-  if (loading) return <Spinner />;
+  if (loading || !billingReady) {
+    return (
+      <div className="stack">
+        <div className="page-head"><div><h1 className="page-title">Billing</h1><p className="page-sub">Your Quorra Dispatch plan.</p></div></div>
+        {billingError ? (
+          <div className="notice" style={{ margin: 0 }}>
+            Could not load your plan.
+            <div style={{ marginTop: 8 }}><button className="btn sm" type="button" onClick={() => void refresh()}>Try again</button></div>
+          </div>
+        ) : <Spinner />}
+      </div>
+    );
+  }
   const status = sub?.status ?? "none";
   // Name from the saved plan; if that is generic, work it out from the price charged.
   const named = planByName(sub?.plan) ?? PLANS.find((p) => p.price_cents === sub?.amount_cents);
-  const planLabel = named ? named.name : sub?.plan ?? "No plan yet";
+  const planLabel = currentPlanLabel("ready", sub, named ? named.name : null) ?? "No plan yet";
   const active = subscriptionIsLive(sub);
   const picker = planPickerCta(sub);
   const lockNote = lockedPlanBanner(sub);
@@ -201,7 +214,7 @@ export default function Billing() {
                     <div className="row between"><span className="muted">{sub.cancel_at_period_end ? "Access until" : onTrial ? "Free trial ends, first charge" : "Next payment"}</span><b>{new Date(sub.current_period_end).getFullYear() > 1971 ? `${sub.cancel_at_period_end ? "" : `${money(upcoming?.amount_cents ?? sub.amount_cents ?? 0)} on `}${fmtDate(sub.current_period_end)}` : "-"}</b></div>
           </>
         )}
-        {status === "past_due" && <div className="notice">The last payment did not go through. Update your card to keep your access.</div>}
+        {pastDueNotice && <div className="notice">The last payment did not go through. Update your card to keep your access.</div>}
         {sub?.comped && <div className="small muted">This account is on a complimentary plan. No payment is needed.</div>}
       </div>
 
