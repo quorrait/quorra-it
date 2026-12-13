@@ -1,38 +1,71 @@
+import { consumeKickedFlag, createDeviceSessions, KICKED_MESSAGE, type DeviceSessionClient, type DeviceSessionStore } from "./deviceSession";
 import { supabase } from "./supabase";
 
-/** One device at a time: signing in elsewhere signs this device out. Needs database update 0020; without it nothing happens. */
-const SID = "qd-sid", KICKED = "qd-kicked";
-const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
-const set = (k: string, v: string | null) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* ignore */ } };
+export { KICKED_MESSAGE };
 
-export const wasKicked = () => { const v = get(KICKED) === "1"; if (v) set(KICKED, null); return v; };
+/** Up to five devices at a time. Needs database update 0076; until then sign-in still works and nothing is kicked. */
+const store: DeviceSessionStore = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* ignore */ } },
+};
+
+export const wasKicked = () => consumeKickedFlag(store);
+
+function ignoredSignOut(error: { code?: string; message?: string }): boolean {
+  return /session_not_found/i.test(`${error.code ?? ""} ${error.message ?? ""}`);
+}
+
+function client(): DeviceSessionClient {
+  return {
+    async userId() {
+      const { data } = await supabase!.auth.getUser();
+      return data.user?.id ?? null;
+    },
+    async claim(sessionId) {
+      const { error } = await supabase!.rpc("claim_device_session", { p_session_id: sessionId });
+      if (error) throw error;
+    },
+    async sessionActive(userId, sessionId) {
+      const { data, error } = await supabase!.from("user_sessions").select("session_id").eq("user_id", userId).eq("session_id", sessionId).maybeSingle();
+      if (error) throw error;
+      return data != null;
+    },
+    async release(userId, sessionId) {
+      const { error } = await supabase!.from("user_sessions").delete().eq("user_id", userId).eq("session_id", sessionId);
+      if (error) throw error;
+    },
+    async signOutLocal() {
+      const { error } = await supabase!.auth.signOut({ scope: "local" });
+      if (error && !ignoredSignOut(error)) throw error;
+    },
+  };
+}
+
+let device: ReturnType<typeof createDeviceSessions> | null = null;
+function sessions() {
+  if (!supabase) return null;
+  if (!device) device = createDeviceSessions({ client: client(), store });
+  return device;
+}
 
 export async function claimSession(): Promise<void> {
-  if (!supabase) return;
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) return;
-  const id = crypto.randomUUID();
-  set(SID, id);
-  await supabase.from("user_sessions").upsert({ user_id: data.user.id, session_id: id, updated_at: new Date().toISOString() });
+  await sessions()?.claimSession();
+}
+
+/** Drops this device's row, then signs out here only. Other devices stay signed in. */
+export async function signOutThisDevice(): Promise<void> {
+  await sessions()?.signOutThisDevice();
 }
 
 /** Checks every 20 seconds and when the app comes back to the front. Returns a stop function. */
-export function watchSession(onKicked: () => void): () => void {
-  if (!supabase) return () => undefined;
+export function watchSession(): () => void {
+  const active = sessions();
+  if (!active) return () => undefined;
   let stopped = false;
-  const check = async () => {
-    if (stopped || !supabase) return;
-    const mine = get(SID);
-    if (!mine) { await claimSession().catch(() => undefined); return; } // signed in before this feature existed
-    const { data: u } = await supabase.auth.getUser();
-    if (!u.user) return;
-    const { data, error } = await supabase.from("user_sessions").select("session_id").eq("user_id", u.user.id).maybeSingle();
-    if (error || !data) return;
-    if (data.session_id !== mine) { set(KICKED, "1"); set(SID, null); stopped = true; onKicked(); }
-  };
-  const t = setInterval(() => void check(), 20000);
-  const vis = () => { if (document.visibilityState === "visible") void check(); };
+  const check = () => { if (!stopped) void active.check().catch(() => undefined); };
+  const t = setInterval(check, 20000);
+  const vis = () => { if (document.visibilityState === "visible") check(); };
   document.addEventListener("visibilitychange", vis);
-  void check();
+  check();
   return () => { stopped = true; clearInterval(t); document.removeEventListener("visibilitychange", vis); };
 }

@@ -1,4 +1,4 @@
-import { wasKicked } from "../lib/session";
+import { KICKED_MESSAGE, wasKicked } from "../lib/session";
 import { errMsg } from "../lib/errors";
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
@@ -25,7 +25,7 @@ export default function Login() {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(() => (wasKicked() ? "You have been logged out because this account signed in on another device." : null));
+  const [info, setInfo] = useState<string | null>(() => (wasKicked() ? KICKED_MESSAGE : null));
   const [resendBusy, setResendBusy] = useState(false);
 
   useEffect(() => {
