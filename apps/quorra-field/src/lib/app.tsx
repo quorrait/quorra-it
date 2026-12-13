@@ -1,5 +1,5 @@
 import { qboPending } from "./qboSync";
-import { claimSession, watchSession } from "./session";
+import { claimSession, signOutThisDevice, watchSession } from "./session";
 import { disablePush, enablePush } from "./push";
 import { errMsg } from "./errors";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -61,7 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // "Remember me" off: the sign-in only lasts until the browser is closed.
       try {
         if (data.session && localStorage.getItem("qd_no_remember") && !sessionStorage.getItem("qd_alive")) {
-          await supabase!.auth.signOut({ scope: "local" });
+          await signOutThisDevice();
           localStorage.removeItem("qd_no_remember");
           setEmail(null); setReady(true); return;
         }
@@ -76,7 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === "PASSWORD_RECOVERY") setRecovery(true);
     });
     // Native only: register this phone once a session exists. The browser build never reaches enablePush.
-    const stop = watchSession(() => { void supabase!.auth.signOut({ scope: "local" }); });
+    const stop = watchSession();
     return () => { sub.subscription.unsubscribe(); stop(); };
   }, []);
 
@@ -146,7 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         await disablePush().catch(() => undefined);
-        await supabase.auth.signOut();
+        await signOutThisDevice();
       },
     }),
     [ready, email, authName, recovery],

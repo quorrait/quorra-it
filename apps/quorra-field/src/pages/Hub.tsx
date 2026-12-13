@@ -152,7 +152,7 @@ export default function Hub() {
         <div className="overlay" onClick={() => setLink(null)}>
           <div className="sheet stack" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head"><h2>Sign in as {link.name}</h2></div>
-            <p className="small muted" style={{ margin: 0 }}>This one-time link signs you in as the owner. Best: copy it and open it in a private window so your own login stays put. Opening it here replaces your login in this browser. If the owner is signed in on another device, they will be signed out. Every use is logged.</p>
+            <p className="small muted" style={{ margin: 0 }}>This one-time link signs you in as the owner. Best: copy it and open it in a private window so your own login stays put. Opening it here replaces your login in this browser. If that owner is already signed in on 5 devices, the one used least recently is signed out. Every use is logged.</p>
             <button className="btn primary block" onClick={() => { void navigator.clipboard?.writeText(link.url); toast("Link copied. Paste it in a private window."); }}>Copy link</button>
             <a className="btn block" href={link.url}>Open here instead</a>
             <button className="btn block" onClick={() => setLink(null)}>Close</button>
