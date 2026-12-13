@@ -78,7 +78,7 @@ export const GROUPS: { title: string; links: NavItem[] }[] = [
 ];
 
 export default function Layout() {
-  const { store, business, error, can, allows, me, viewAs, team, leads, locked, loading, roleReady, phase, subscription } = useData();
+  const { store, business, error, can, allows, me, viewAs, team, leads, locked, loading, roleReady, phase, subscription, paymentFailed, billingReady, billingError, refresh } = useData();
   const { signOut } = useAuth();
   const nav = useNavigate();
   const ask = useConfirm();
@@ -159,9 +159,10 @@ export default function Layout() {
         </header>
         <main className="main">
           <AnnouncementBanner />
-          {(phase === "grace" || phase === "reviewer") && isIOSNative() && <div className="error-banner">{IOS_ACCOUNT_ATTENTION}</div>}
-          {phase === "grace" && !isIOSNative() && <div className="error-banner">Payment failed. You have {graceDaysLeft(subscription?.past_due_since ?? null)} days of full access left, then 30 days to view and export, then the account is deleted. <Link to="/billing">Update billing</Link>.</div>}
-          {phase === "reviewer" && !isIOSNative() && <div className="error-banner">You can view and export your data until {reviewerEndsAt(subscription?.past_due_since ?? null).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}. Then the account and its data will be deleted. Pay to restore full access. <Link to="/billing">Update billing</Link>{isManager(me.role) && <> · <Link to="/export">Export</Link></>}.</div>}
+          {billingError && !billingReady && <div className="notice">Could not load your plan. <button className="btn sm" type="button" onClick={() => void refresh()}>Try again</button></div>}
+          {(paymentFailed || phase === "reviewer") && subscription?.status === "past_due" && isIOSNative() && <div className="error-banner">{IOS_ACCOUNT_ATTENTION}</div>}
+          {paymentFailed && subscription?.status === "past_due" && !isIOSNative() && <div className="error-banner">Payment failed. You have {graceDaysLeft(subscription?.past_due_since ?? null)} days of full access left, then 30 days to view and export, then the account is deleted. <Link to="/billing">Update billing</Link>.</div>}
+          {phase === "reviewer" && subscription?.status === "past_due" && !isIOSNative() && <div className="error-banner">You can view and export your data until {reviewerEndsAt(subscription?.past_due_since ?? null).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}. Then the account and its data will be deleted. Pay to restore full access. <Link to="/billing">Update billing</Link>{isManager(me.role) && <> · <Link to="/export">Export</Link></>}.</div>}
           {error && <div className="error-banner">{error}</div>}
           <Outlet />
           <FreeTimeNotice />
