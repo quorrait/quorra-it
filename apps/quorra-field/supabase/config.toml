@@ -55,3 +55,7 @@ verify_jwt = true
 verify_jwt = true
 [functions.send-customer-text]
 verify_jwt = true
+
+# Quo contact names. Signed in. Sync runs after a customer save; backfill is owner/manager.
+[functions.quo-sync-contact]
+verify_jwt = true

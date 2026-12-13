@@ -55,6 +55,7 @@ export interface Customer {
   notes: string;
   flag?: "" | "caution" | "blocked"; // caution = be careful, blocked = do not serve
   flag_note?: string; // what the problem was
+  quo_contact_id?: string | null; // Quo contact id, written by the server. Saves do not send it.
 }
 
 export interface Job {
