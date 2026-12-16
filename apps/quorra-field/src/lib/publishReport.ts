@@ -62,12 +62,19 @@ export async function publishVisitReport(input: {
     const owner = await supabase.from("business").select("owner_id").maybeSingle();
     const ownerId = typeof owner.data?.owner_id === "string" ? owner.data.owner_id : "";
     if (!ownerId) throw new Error("Could not find this business");
-    storagePath = `${ownerId.toLowerCase()}/${id}.pdf`;
-    const bytes = pdf.output("blob");
-    const up = await supabase.storage.from(BUCKET).upload(storagePath, bytes, { contentType: "application/pdf", upsert: true });
-    if (up.error) throw up.error;
+    const pdfPath = `${ownerId.toLowerCase()}/${id}.pdf`;
+    try {
+      const bytes = pdf.output("blob");
+      const up = await supabase.storage.from(BUCKET).upload(pdfPath, bytes, { contentType: "application/pdf", upsert: true });
+      if (up.error) throw up.error;
+      storagePath = pdfPath;
+    } catch {
+      // The score row still has to be saved. The PDF can be rebuilt from the snapshot.
+      storagePath = existing?.storage_path && existing.storage_path !== "inline" ? existing.storage_path : "";
+    }
     const row = {
       id,
+      owner_id: ownerId,
       job_id: input.job.id,
       customer_id: input.job.customer_id,
       checklist_id: input.checklist.id,

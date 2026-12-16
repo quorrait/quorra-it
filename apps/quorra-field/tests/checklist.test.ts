@@ -188,6 +188,11 @@ test("the plumbing example is a labeled starting template and is not seeded", ()
   assert.match(sql, /public = false/);
   assert.match(sql, /visit_closeout_enabled boolean not null default true/);
   assert.match(sql, /Only an owner or manager can reopen a checklist/);
+  const reportSql = readFileSync(new URL("../supabase/migrations/0082_checklist_reports.sql", import.meta.url), "utf8");
+  assert.match(reportSql, /save_checklist_report/);
+  assert.match(reportSql, /perform public.save_checklist_report\(c.id\)/);
+  assert.match(reportSql, /c.owner_id/);
+  assert.doesNotMatch(reportSql, /delete from public.job_reports/i);
 });
 
 test("checklist photos live in a private business folder", () => {

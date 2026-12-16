@@ -151,6 +151,24 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
           <Field label="Yearly price ($)"><input className="input" inputMode="decimal" value={f.yearly} onChange={set("yearly")} placeholder="159.00" /></Field>
         </div>
         <div className="small muted">Leave a price blank to offer only the other one. The card on file is charged automatically and the membership renews until the customer cancels.</div>
+        {f.monthly.trim() && (
+          <div className="card stack" style={{ margin: 0 }}>
+            <div className="bold">Commitment</div>
+            <div className="small muted">Optional for a monthly price. The customer agrees at checkout. This is copied onto the membership when they join, so changing it later does not change members who already joined.</div>
+            <Field label="Minimum months">
+              <input className="input" inputMode="numeric" value={f.minimum_months} onChange={set("minimum_months")} placeholder="None" />
+            </Field>
+            <Field label="Early-cancel fee">
+              <select className="select" value={f.early_cancel_mode} onChange={set("early_cancel_mode")}>
+                <option value="none">None. Online cancel stays blocked until the term ends</option>
+                <option value="flat">Flat amount, charged to the card on file</option>
+                <option value="remaining">Months left times the monthly price</option>
+              </select>
+            </Field>
+            {f.early_cancel_mode === "flat" && <Field label="Flat fee ($)"><input className="input" inputMode="decimal" value={f.early_cancel_flat} onChange={set("early_cancel_flat")} placeholder="49.00" /></Field>}
+            <div className="small muted">{f.minimum_months.trim() ? "With no fee, they cannot cancel online until the term ends. You can still cancel it. A partial month counts as one month. After the term it continues month to month." : "Leave the months blank for no commitment. Set the months to turn on the fee."}</div>
+          </div>
+        )}
         <label className="check-row"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Offer this plan to customers</label>
         <label className="check-row"><input type="checkbox" checked={f.visits} onChange={(e) => setF({ ...f, visits: e.target.checked })} /> Include scheduled visits</label>
         {f.visits && (
@@ -170,23 +188,6 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
           </select>
         </Field>
         <div className="small muted">When they become a member, one unscheduled job of this type is created each membership year. The service plan above still works on its own.</div>
-        <Field label="Monthly minimum term (optional)">
-          <input className="input" inputMode="numeric" value={f.minimum_months} onChange={set("minimum_months")} placeholder="12" />
-        </Field>
-        <div className="small muted">For a monthly price. The customer agrees at checkout. With no fee, they cannot cancel online until the term ends. You can still cancel it. After the term it continues month to month.</div>
-        {f.minimum_months.trim() && (
-          <>
-            <Field label="Early-cancel fee">
-              <select className="select" value={f.early_cancel_mode} onChange={set("early_cancel_mode")}>
-                <option value="none">None. Online cancel stays blocked until the term ends</option>
-                <option value="flat">Flat amount, charged to the card on file</option>
-                <option value="remaining">Months left times the monthly price</option>
-              </select>
-            </Field>
-            {f.early_cancel_mode === "flat" && <Field label="Flat fee ($)"><input className="input" inputMode="decimal" value={f.early_cancel_flat} onChange={set("early_cancel_flat")} placeholder="49.00" /></Field>}
-            <div className="small muted">This is copied onto the membership when they join. Changing it later does not change members who already joined. A partial month counts as one month.</div>
-          </>
-        )}
         <div className="bold small">Member pricing</div>
         <div className="small muted">A fixed price for one price book item, or a percent off a whole category. An item price wins when both match. Estimates and invoices pick it up for active members.</div>
         {drafts.map((d, i) => (
