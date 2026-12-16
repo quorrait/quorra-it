@@ -14,7 +14,7 @@ handler(async (req) => {
   const user = await requireUser(req);
   const b = await req.json().catch(() => null);
   if (!b) throw new HttpError(400, "Invalid request");
-  const kind = b.kind === "invoice" ? "invoice" : "quote";
+  const kind = b.kind === "invoice" ? "invoice" : b.kind === "report" ? "report" : "quote";
   const linkRaw = typeof b.link === "string" ? b.link : "";
   const link = linkRaw && (allowedAppUrl(linkRaw, appUrl()) || allowedApi(linkRaw)) ? linkRaw : "";
   if (linkRaw && !link) throw new HttpError(400, "That link is not allowed");
@@ -39,7 +39,7 @@ handler(async (req) => {
     ? b.offered_times.filter((x: unknown) => typeof x === "string").map((x: string) => clip(x, 80)).filter(Boolean).slice(0, 5)
     : [];
   const timeBlock = times.length ? `Pick a time:\n${times.map((t: string) => `• ${t}`).join("\n")}` : "";
-  const noun = kind === "invoice" ? "invoice" : "quote";
+  const noun = kind === "invoice" ? "invoice" : kind === "report" ? "report" : "quote";
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { count, error: capErr } = await db.from("message_log").select("id", { count: "exact", head: true }).eq("owner_id", owner).gte("created_at", since);
@@ -50,18 +50,25 @@ handler(async (req) => {
   const out: { email?: unknown; text?: unknown } = {};
   if (wantEmail) {
     const att = typeof b.pdf_base64 === "string" && b.pdf_base64.length > 100 && b.pdf_base64.length < 20_000_000 ? [{ filename: clip(b.filename, 80) || `${noun}.pdf`, content: b.pdf_base64 }] : undefined;
+    const report = kind === "report";
     const t = getTpl(biz?.email_templates, kind === "invoice" ? "invoice" : "quote");
     const vars = { customer: first, business: bizName, service: title, date: valid, time: "", address: "", phone: biz?.phone ?? "", total: amount };
+    const subject = report ? `${title} from ${bizName}` : fill(t.subject, vars);
+    const message = report
+      ? `Hi ${first},\n\n${bizName} sent your ${title}.${amount ? ` The score is ${amount}.` : ""}\n\nThe report is attached${link ? `, and it is also on your customer page:\n${link}` : "."}`
+      : `${fill(t.message, vars)}${savings ? `\nMember savings: ${savings}` : ""}${timeBlock ? `\n\n${timeBlock}` : ""}${link ? `\n\n${link}` : ""}`;
     out.email = await sendEmail({
       to, replyTo: biz?.email || undefined, fromName: bizName, attachments: att,
-      subject: fill(t.subject, vars),
-      text: `${fill(t.message, vars)}${savings ? `\nMember savings: ${savings}` : ""}${timeBlock ? `\n\n${timeBlock}` : ""}${link ? `\n\n${link}` : ""}\n\n${bizName}${biz?.phone ? `\n${biz.phone}` : ""}`,
+      subject,
+      text: `${message}\n\n${bizName}${biz?.phone ? `\n${biz.phone}` : ""}`,
       html: emailHtml({
-        brand: bizName, style: getStyle(biz?.email_templates), preheader: `${kind === "invoice" ? "Invoice" : "Quote"} for ${title}`,
-        heading: fill(t.heading, vars),
-        paragraphs: fill(t.message, vars).split(/\n{2,}/),
-        rows: [{ label: kind === "invoice" ? "Invoice for" : "Quote for", value: title }, ...(savings ? [{ label: "Member savings", value: savings, good: true }] : []), ...(amount ? [{ label: kind === "invoice" ? "Balance due" : "Total", value: amount }] : []), ...(valid ? [{ label: kind === "invoice" ? "Due" : "Valid until", value: valid }] : []), ...(times.length ? [{ label: "Pick a time", value: times.join("\n") }] : [])],
-        button: link ? { label: kind === "invoice" ? "View and pay invoice" : times.length ? "Pick a time" : "View and accept quote", url: link } : undefined,
+        brand: bizName, style: getStyle(biz?.email_templates), preheader: report ? title : `${kind === "invoice" ? "Invoice" : "Quote"} for ${title}`,
+        heading: report ? title : fill(t.heading, vars),
+        paragraphs: (report ? message : fill(t.message, vars)).split(/\n{2,}/),
+        rows: report
+          ? [{ label: "Report", value: title }, ...(amount ? [{ label: "Score", value: amount }] : [])]
+          : [{ label: kind === "invoice" ? "Invoice for" : "Quote for", value: title }, ...(savings ? [{ label: "Member savings", value: savings, good: true }] : []), ...(amount ? [{ label: kind === "invoice" ? "Balance due" : "Total", value: amount }] : []), ...(valid ? [{ label: kind === "invoice" ? "Due" : "Valid until", value: valid }] : []), ...(times.length ? [{ label: "Pick a time", value: times.join("\n") }] : [])],
+        button: link ? { label: report ? "View your report" : kind === "invoice" ? "View and pay invoice" : times.length ? "Pick a time" : "View and accept quote", url: link } : undefined,
         fine: `${att ? "A PDF copy is attached. " : ""}${biz?.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email."}`,
       }),
     });
@@ -70,7 +77,9 @@ handler(async (req) => {
     await assertFeature(owner, "integrations");
     // Quo API 2026-03-30 accepts text only, so a PDF is sent as the secure document link in text_body.
     const shown = clip(b.text_body, 1600);
-    const smsBody = shown || `Hi ${first}, ${bizName} sent your ${noun} for ${title}${amount ? ` (${amount})` : ""}${timeBlock ? `. ${timeBlock.replace(/\n/g, " ")}` : ""}: ${link}`;
+    const smsBody = shown || (kind === "report"
+      ? `Hi ${first}, ${bizName} sent your ${title}${amount ? ` (score ${amount})` : ""}${link ? `: ${link}` : "."}`
+      : `Hi ${first}, ${bizName} sent your ${noun} for ${title}${amount ? ` (${amount})` : ""}${timeBlock ? `. ${timeBlock.replace(/\n/g, " ")}` : ""}: ${link}`);
     // The person tapped From Quo. Do not fall back to the shared number.
     out.text = await sendSms({ to: phone, body: smsBody, ownerId: owner, route: "quo" });
   }

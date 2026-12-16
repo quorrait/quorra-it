@@ -27,6 +27,15 @@ handler(async (req) => {
   const brand = publicBrand(biz ?? {});
   const allowed = await featureOn(cust.owner_id, "memberships");
   const memberships = await portalMembershipPayload(db, cust.owner_id, cust.id, Boolean(biz?.stripe_connected), allowed);
+  const reportRows = await db.from("job_reports").select("id,title,score_percent,created_at,storage_path").eq("customer_id", cust.id).order("created_at", { ascending: false }).limit(20);
+  const reports = reportRows.error ? [] : await Promise.all((reportRows.data ?? []).map(async (r) => {
+    let url = "";
+    if (typeof r.storage_path === "string" && r.storage_path && !r.storage_path.startsWith("inline") && !r.storage_path.startsWith("data:")) {
+      const signed = await db.storage.from("job-reports").createSignedUrl(r.storage_path, 60 * 60);
+      url = signed.data?.signedUrl ?? "";
+    }
+    return { id: r.id, title: r.title, score_percent: r.score_percent, created_at: r.created_at, url };
+  }));
   return json({
     customer: cust.name,
     business: {
@@ -41,6 +50,7 @@ handler(async (req) => {
     membership: memberships.membership,
     plans: memberships.plans,
     can_join: memberships.can_join,
+    reports,
     invoices: (invs ?? []).map((i) => {
       const total = invoiceTotalCents(i.items as LineItem[], Number(i.tax_rate));
       const paid = paidBy.get(i.id) ?? 0;

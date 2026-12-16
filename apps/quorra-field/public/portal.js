@@ -61,8 +61,16 @@
     if (saved <= 0) return "";
     return '<div class="save" style="color:#137a3c"><span>Member savings</span><span>\u2212' + esc(money(saved)) + "</span></div>";
   }
-  function renewalText(name, cents, interval) {
+  function termNote(m) {
+    var when = m.minimum_term_ends_at ? fmt(m.minimum_term_ends_at) : "";
+    var n = Math.floor(Number(m.minimum_months) || 0);
+    var term = n > 0 ? "a " + n + "-month minimum term" : "a minimum term";
+    return "This membership has " + term + ". You can cancel online after " + (when || "that date") + ". Until then it renews each month.";
+  }
+  function renewalText(name, cents, interval, minimumMonths) {
     var every = interval === "year" ? "year" : "month";
+    var months = every === "month" ? Math.floor(Number(minimumMonths) || 0) : 0;
+    if (months > 0) return name + " renews automatically at " + money(cents) + " every month. You agree to a minimum term of " + months + " months. Your card is charged today and again each month. You can cancel online after that term ends. Until then the membership continues. After the term it continues month to month until you cancel.";
     return name + " renews automatically at " + money(cents) + " every " + every + " until you cancel. Your card is charged today and again at the start of each " + every + ". You can cancel online anytime from this page. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
   }
   function membershipHtml(d) {
@@ -96,7 +104,9 @@
       if (m.cancel_at_period_end) h += '<div class="msg info">Automatic renewal is off. You will not be charged again.</div>';
       h += '<div class="contact">';
       if (m.status === "active" || m.status === "past_due") h += '<button type="button" class="alt" data-card="1">Update card</button>';
-      if ((m.status === "active" || m.status === "past_due" || m.status === "incomplete") && !m.cancel_at_period_end) h += '<button type="button" class="danger" data-cancel="1">Cancel membership</button>';
+      var termOpen = m.minimum_term_ends_at && new Date(m.minimum_term_ends_at).getTime() > Date.now();
+      if (termOpen) h += '<div class="msg info">' + esc(termNote(m)) + "</div>";
+      if ((m.status === "active" || m.status === "past_due" || m.status === "incomplete") && !m.cancel_at_period_end && !termOpen) h += '<button type="button" class="danger" data-cancel="1">Cancel membership</button>';
       h += "</div>";
       h += '<div class="muted" style="margin-top:8px">Canceling is online and does not require a phone call. You keep the plan until the end of the period you already paid for, and you will not be charged again.</div>';
     }
@@ -109,8 +119,11 @@
           var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
           if (cents == null) return;
           var id = p.id + "-" + interval;
-          h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval)) + "</p>";
-          h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> I agree that this membership renews automatically until I cancel.</label>';
+          h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval, p.minimum_months)) + "</p>";
+          var agree = Math.floor(Number(p.minimum_months) || 0) > 0 && interval === "month"
+            ? "I agree to a " + Math.floor(Number(p.minimum_months)) + "-month minimum term. After that, this membership renews month to month until I cancel."
+            : "I agree that this membership renews automatically until I cancel.";
+          h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> ' + esc(agree) + "</label>";
           h += '<button type="button" data-join="' + esc(p.id) + '" data-interval="' + interval + '" data-need="' + esc(id) + '" disabled>Join · ' + esc(money(cents)) + (interval === "year" ? "/yr" : "/mo") + "</button>";
         });
         h += "</div>";
@@ -120,6 +133,18 @@
     }
     h += '<div id="mout"></div></div>';
     return h;
+  }
+  function reportsHtml(d) {
+    var rows = d.reports || [];
+    if (!rows.length) return "";
+    var h = '<div class="card"><h2>Reports</h2>';
+    rows.forEach(function (r) {
+      var score = r.score_percent == null ? "" : '<b>' + esc(r.score_percent) + "%</b>";
+      h += '<div class="row"><div><b>' + esc(r.title || "Visit report") + "</b>" + (score ? " " + score : "") + '<div class="muted">' + esc(fmt(r.created_at)) + "</div></div>";
+      if (r.url) h += '<div class="right"><a class="btn alt" href="' + esc(r.url) + '" target="_blank" rel="noopener">View PDF</a></div>';
+      h += "</div>";
+    });
+    return h + "</div>";
   }
   function render(d) {
     var b = d.business || {};
@@ -134,6 +159,7 @@
       (waiting ? '<div class="muted" style="margin-top:8px">' + waiting + (waiting === 1 ? " quote is" : " quotes are") + " waiting for your answer.</div>" : "") +
       '<div class="contact">' + (b.phone ? '<a class="btn alt" href="tel:' + esc(b.phone) + '">Call</a>' : "") + (b.email ? '<a class="btn alt" href="mailto:' + esc(b.email) + '">Email</a>' : "") + "</div></div>";
     h += membershipHtml(d);
+    h += reportsHtml(d);
     if (q.get("paid") && !q.get("membership")) h += '<div class="msg ok">Thank you. Your payment is being processed and will show here shortly.</div>';
     h += '<div id="out"></div>';
     if (d.invoices.length) h += '<div class="card"><h2>Invoices</h2>';

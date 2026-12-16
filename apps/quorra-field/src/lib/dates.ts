@@ -67,7 +67,7 @@ export const fmtDuration = (mins: number) => {
   const h = Math.floor(m / 60), r = m % 60;
   return h && r ? `${h} h ${r} min` : h ? `${h} h` : `${r} min`;
 };
-export const quotedMinutes = (j: { start_at: string; end_at: string }) => Math.round((new Date(j.end_at).getTime() - new Date(j.start_at).getTime()) / 60000);
+export const quotedMinutes = (j: { start_at: string | null; end_at: string | null }) => j.start_at && j.end_at ? Math.round((new Date(j.end_at).getTime() - new Date(j.start_at).getTime()) / 60000) : 0;
 /** Over / under text for actual vs quoted. */
 export const fmtVariance = (actual: number, quoted: number) => {
   const d = actual - quoted;

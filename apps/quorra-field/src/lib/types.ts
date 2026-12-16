@@ -1,4 +1,5 @@
 // Field names are snake_case so they map 1:1 to the Supabase tables.
+import type { ReportSnapshot } from "./healthReport";
 
 export type JobStatus = "scheduled" | "in_progress" | "completed" | "canceled";
 export type InvoiceStatus = "draft" | "sent" | "paid" | "void";
@@ -67,8 +68,9 @@ export interface Job {
   description: string;
   address: string;
   status: JobStatus;
-  start_at: string; // ISO
-  end_at: string; // ISO
+  start_at: string | null; // ISO. Null when the visit is not on the calendar yet.
+  end_at: string | null; // ISO
+  unscheduled?: boolean;
   assigned_to: string;
   started_at?: string | null; // when the tech pressed Start job
   actual_minutes?: number | null; // time it really took, entered at completion
@@ -212,6 +214,8 @@ export interface MembershipPlan {
   include_visits: boolean;
   visit_title: string;
   visit_interval_months: number | null;
+  visit_job_type_id?: string | null;
+  minimum_months?: number | null;
   visit_price_cents: number;
   stripe_product_id?: string | null;
   stripe_price_month_id?: string | null;
@@ -240,6 +244,7 @@ export interface Membership {
   cancel_at_period_end: boolean;
   canceled_at?: string | null;
   service_plan_id: string | null;
+  minimum_term_ends_at?: string | null;
 }
 
 /** A paid membership invoice, and how much of that charge has been refunded. */
@@ -316,6 +321,22 @@ export interface ChecklistTemplate {
   job_type_id: string;
   name: string;
   required: boolean;
+  report_title?: string;
+}
+
+export interface JobReport {
+  id: string;
+  job_id: string;
+  customer_id: string;
+  checklist_id: string;
+  template_id: string | null;
+  title: string;
+  score_percent: number | null;
+  pass_count: number;
+  answered_count: number;
+  snapshot: ReportSnapshot;
+  storage_path: string;
+  created_at?: string;
 }
 
 export interface ChecklistTemplateItem {
@@ -397,6 +418,7 @@ export interface Collections {
   job_checklists: JobChecklist;
   job_checklist_items: JobChecklistItem;
   job_checklist_photos: JobChecklistPhoto;
+  job_reports: JobReport;
 }
 export type CollectionName = keyof Collections;
 

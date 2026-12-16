@@ -2,8 +2,8 @@
  * Quo API 2026-03-30 POST /messages takes text only. MMS and file attachments are not accepted.
  * A PDF text therefore sends the customer's existing secure document link (quote view or invoice portal).
  */
-export function quoPdfText(o: { kind: "quote" | "invoice"; title?: string; amount?: string; link: string }): string {
-  const noun = o.kind === "invoice" ? "invoice" : "quote";
+export function quoPdfText(o: { kind: "quote" | "invoice" | "report"; title?: string; amount?: string; link: string }): string {
+  const noun = o.kind === "invoice" ? "invoice" : o.kind === "report" ? "report" : "quote";
   const title = (o.title ?? "").trim();
   const amount = (o.amount ?? "").trim();
   const what = [title ? `for ${title}` : "", amount ? `(${amount})` : ""].filter(Boolean).join(" ");

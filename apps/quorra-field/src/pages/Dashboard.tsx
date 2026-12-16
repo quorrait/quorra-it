@@ -47,11 +47,11 @@ export default function Dashboard() {
 
   // Jobs that haven't finished yet, soonest first. The first one is "Next job".
   const upcoming = jobs
-    .filter((j) => (j.status === "scheduled" || j.status === "in_progress") && new Date(j.end_at).getTime() >= Date.now())
-    .sort((a, b) => a.start_at.localeCompare(b.start_at));
+    .filter((j) => !j.unscheduled && j.start_at && j.end_at && (j.status === "scheduled" || j.status === "in_progress") && new Date(j.end_at).getTime() >= Date.now())
+    .sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
   const nextJob = upcoming[0];
   const pickedJobs = picked
-    ? jobs.filter((j) => sameDay(new Date(j.start_at), picked) && j.status !== "canceled").sort((a, b) => a.start_at.localeCompare(b.start_at))
+    ? jobs.filter((j) => j.start_at && sameDay(new Date(j.start_at), picked) && j.status !== "canceled").sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""))
     : null;
   const panelJobs = (pickedJobs ?? upcoming.slice(nextJob ? 1 : 0)).slice(0, 8);
 
@@ -60,7 +60,7 @@ export default function Dashboard() {
   const overdue = open.filter((i) => isOverdue(i, payments));
   const overdueAmt = overdue.reduce((s, i) => s + balanceDue(i, payments), 0);
 
-  const completed = jobs.filter((j) => j.status === "completed").sort((a, b) => b.end_at.localeCompare(a.end_at)).slice(0, 5);
+  const completed = jobs.filter((j) => j.status === "completed").sort((a, b) => (b.end_at ?? "").localeCompare(a.end_at ?? "")).slice(0, 5);
   const invById = new Map(invoices.map((i) => [i.id, i]));
   const recent = [...payments].sort((a, b) => b.paid_at.localeCompare(a.paid_at)).slice(0, 5);
 
@@ -119,7 +119,7 @@ export default function Dashboard() {
           {!picked && nextJob && (
             <div className="card next-job" onClick={() => nav(`/jobs/${nextJob.id}`)}>
               <div className="lbl">{nextJob.status === "in_progress" ? "In progress now" : "Next job"} {memberBadgeText(nextJob.customer_id, memberships, membershipPlans) && <MemberMark customerId={nextJob.customer_id} />}</div>
-              <div className="when">{dayWord(new Date(nextJob.start_at))} · {fmtTime(nextJob.start_at)}</div>
+              <div className="when">{nextJob.start_at ? `${dayWord(new Date(nextJob.start_at))} · ${fmtTime(nextJob.start_at)}` : "Not scheduled"}</div>
               <div className="what">{nextJob.title}</div>
               <div className="where copy">{customerById(nextJob.customer_id)?.name} · {nextJob.address}</div>
             </div>
@@ -138,7 +138,7 @@ export default function Dashboard() {
             {panelJobs.length === 0 && <div className="empty">{picked ? "No jobs this day" : "Nothing else scheduled"}</div>}
             <div className="list">
               {panelJobs.map((j) => {
-                const d = new Date(j.start_at);
+                const d = new Date(j.start_at ?? "");
                 const member = memberBadgeText(j.customer_id, memberships, membershipPlans);
                 return (
                   <div key={j.id} className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
@@ -148,7 +148,7 @@ export default function Dashboard() {
                     </div>
                     <div className="grow">
                       <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
-                      <div className="small muted">{dayWord(d)} · {fmtTime(j.start_at)} · {customerById(j.customer_id)?.name}</div>
+                      <div className="small muted">{dayWord(d)} · {j.start_at ? fmtTime(j.start_at) : ""} · {customerById(j.customer_id)?.name}</div>
                     </div>
                     {picked && <JobBadge status={j.status} />}
                   </div>
@@ -170,7 +170,7 @@ export default function Dashboard() {
         {completed.length === 0 && <div className="empty">No completed jobs yet</div>}
         <div className="list">
           {completed.map((j) => {
-            const d = new Date(j.end_at);
+            const d = new Date(j.end_at ?? j.start_at ?? "");
             const billed = invoices.some((i) => i.job_id === j.id && i.status !== "void");
             return (
               <div key={j.id} className="list-item" onClick={() => nav(`/jobs/${j.id}`)}>
@@ -241,7 +241,7 @@ export default function Dashboard() {
         </>
       )}
 
-      {adding && <JobForm defaultStart={adding} onClose={() => setAdding(null)} onSaved={(j) => setPicked(startOfDay(new Date(j.start_at)))} />}
+      {adding && <JobForm defaultStart={adding} onClose={() => setAdding(null)} onSaved={(j) => j.start_at && setPicked(startOfDay(new Date(j.start_at)))} />}
       {syncOpen && <Sheet title="Sync to your phone calendar" onClose={() => setSyncOpen(false)}><CalendarSync /></Sheet>}
     </div>
   );

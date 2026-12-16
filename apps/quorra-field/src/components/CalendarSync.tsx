@@ -50,7 +50,7 @@ export default function CalendarSync({ memberId }: { memberId?: string }) {
 
   if (!hasSupabase || !link) {
     const since = Date.now() - 30 * 86400_000;
-    const mine = (member ? jobs.filter((j) => j.assigned_to === member.name) : jobs).filter((j) => new Date(j.start_at).getTime() >= since);
+    const mine = (member ? jobs.filter((j) => j.assigned_to === member.name) : jobs).filter((j) => j.start_at && new Date(j.start_at).getTime() >= since);
     return (
       <div className="stack">
         {how}

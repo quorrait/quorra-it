@@ -50,7 +50,7 @@ async function callMembership(body: object): Promise<{ url?: string; status?: st
 }
 
 function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: MembershipPriceRule[]; onClose(): void }) {
-  const { store, priceItems, memberships, refresh } = useData();
+  const { store, priceItems, memberships, jobTypes, refresh } = useData();
   const toast = useToast();
   const ask = useConfirm();
   const [f, setF] = useState({
@@ -62,6 +62,8 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
     active: plan?.active !== false,
     visits: plan?.include_visits ?? false,
     visit_title: plan?.visit_title ?? "",
+    visit_job_type_id: plan?.visit_job_type_id ?? "",
+    minimum_months: plan?.minimum_months ? String(plan.minimum_months) : "",
     interval: String(plan?.visit_interval_months ?? 12),
     visit_price: centsToStr(plan?.visit_price_cents ?? 0),
   });
@@ -87,6 +89,9 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
     if (monthly == null && yearly == null) return toast("Add a monthly price, a yearly price, or both");
     if ((monthly != null && monthly < 50) || (yearly != null && yearly < 50)) return toast("The smallest charge is $0.50");
     if (f.visits && !f.visit_title.trim()) return toast("Name the included visit");
+    const minimum = f.minimum_months.trim() ? Math.floor(Number(f.minimum_months)) : null;
+    if (minimum != null && (!Number.isFinite(minimum) || minimum < 1 || minimum > 36)) return toast("Minimum term is 1 to 36 months");
+    if (minimum != null && monthly == null) return toast("A minimum term is for a monthly price");
     const cleaned: { kind: "item" | "category"; price_item_id: string | null; category: PriceCategory | null; member_price_cents: number | null; percent_off: number | null }[] = [];
     for (const d of drafts) {
       if (d.kind === "item") {
@@ -114,6 +119,8 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
         visit_title: f.visit_title.trim(),
         visit_interval_months: f.visits ? Number(f.interval) : null,
         visit_price_cents: strToCents(f.visit_price),
+        visit_job_type_id: f.visit_job_type_id || null,
+        minimum_months: minimum,
       });
       const previous = rules.filter((r) => r.plan_id === saved.id);
       for (const old of previous) await store.deleteRow("membership_price_rules", old.id);
@@ -147,6 +154,17 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
             <div className="small muted">A service plan is created for the customer when they join. $0 means the visit is included.</div>
           </>
         )}
+        <Field label="Yearly visit job type">
+          <select className="select" value={f.visit_job_type_id} onChange={set("visit_job_type_id")}>
+            <option value="">No automatic visit</option>
+            {jobTypes.filter((t) => t.active !== false).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+        <div className="small muted">When they become a member, one unscheduled job of this type is created each membership year. The service plan above still works on its own.</div>
+        <Field label="Monthly minimum term (optional)">
+          <input className="input" inputMode="numeric" value={f.minimum_months} onChange={set("minimum_months")} placeholder="12" />
+        </Field>
+        <div className="small muted">For a monthly price. The customer agrees at checkout. They cannot cancel online until the term ends. You can still cancel it. After the term it continues month to month.</div>
         <div className="bold small">Member pricing</div>
         <div className="small muted">A fixed price for one price book item, or a percent off a whole category. An item price wins when both match. Estimates and invoices pick it up for active members.</div>
         {drafts.map((d, i) => (

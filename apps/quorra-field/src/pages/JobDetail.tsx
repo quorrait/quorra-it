@@ -19,12 +19,13 @@ import { reviewBody, reviewRequest } from "../lib/review";
 import { CLOSEOUT_BLOCK_MESSAGE, closeoutEnabled, closeoutRequired } from "../lib/checklist";
 import ChecklistGate, { useChecklistBlock } from "../components/ChecklistGate";
 import MemberMark from "../components/MemberMark";
+import ReportList from "../components/ReportList";
 import { smsHref, TextRouteSheet } from "../components/CustomerText";
 import { quoTextingOn } from "../lib/integrationCard";
 
 export default function JobDetail() {
   const { id } = useParams();
-  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, jobChecklists } = useData();
+  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, jobChecklists, jobReports } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -118,7 +119,7 @@ export default function JobDetail() {
         <div>
           <Link to="/jobs" className="small muted bold">← Jobs</Link>
           <h1 className="page-title" style={{ fontSize: 24 }}>{job.title}</h1>
-          <p className="page-sub">{typeName ? `${typeName} · ` : ""}{fmtDate(job.start_at)} · {fmtTime(job.start_at)} – {fmtTime(job.end_at)}</p>
+          <p className="page-sub">{typeName ? `${typeName} · ` : ""}{job.unscheduled || !job.start_at ? "Not scheduled yet" : `${fmtDate(job.start_at)} · ${fmtTime(job.start_at)} – ${fmtTime(job.end_at ?? job.start_at)}`}</p>
           <MemberMark customerId={job.customer_id} />
         </div>
         <JobBadge status={job.status} />
@@ -212,6 +213,8 @@ export default function JobDetail() {
         {job.description && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{job.description}</p>}
       </div>
 
+      <ReportList reports={jobReports.filter((r) => r.job_id === job.id)} customer={customer} />
+
       {can("invoices") && <div className="card flush">
         <div className="row between" style={{ padding: "16px 16px 8px" }}>
           <div className="card-title" style={{ margin: 0 }}>Invoices</div>
@@ -230,13 +233,13 @@ export default function JobDetail() {
       </div>}
 
       <div className="row wrap">
-        {(job.status === "scheduled") && <button className="btn grow primary" onClick={() => { const loc = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }; setResched({ start: loc(job.start_at), end: loc(job.end_at), tell: true }); }}>Reschedule</button>}
+        {(job.status === "scheduled") && <button className="btn grow primary" onClick={() => { const loc = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }; const start = job.start_at ? loc(job.start_at) : loc(new Date().toISOString()); const end = job.end_at ? loc(job.end_at) : loc(new Date(Date.now() + 2 * 3600_000).toISOString()); setResched({ start, end, tell: Boolean(job.start_at) }); }}>{job.unscheduled || !job.start_at ? "Schedule" : "Reschedule"}</button>}
         <button className="btn grow" onClick={() => setEditing(true)}>Edit job</button>
         <button className="btn grow" onClick={() => downloadIcs(`${job.title}.ics`, buildIcs(job.title, jobEvents([job], customerById)))}>Add to calendar</button>
         {can("estimates") && (jobEstimate
           ? <Link className="btn grow" to={`/estimates/${jobEstimate.id}`}>View estimate</Link>
           : <button className="btn grow" onClick={() => setEstimating(true)}>New estimate</button>)}
-        {can("templates") && <button className="btn grow" onClick={async () => { await store.saveRow("doc_templates", { kind: "job", name: job.title, trade: "", title: job.title, notes: job.description, items: [], hours: Math.max(0.5, (new Date(job.end_at).getTime() - new Date(job.start_at).getTime()) / 3600_000) }); await refresh(); toast("Saved as a job template"); }}>Save as template</button>}
+        {can("templates") && <button className="btn grow" onClick={async () => { const hours = job.start_at && job.end_at ? Math.max(0.5, (new Date(job.end_at).getTime() - new Date(job.start_at).getTime()) / 3600_000) : 2; await store.saveRow("doc_templates", { kind: "job", name: job.title, trade: "", title: job.title, notes: job.description, items: [], hours }); await refresh(); toast("Saved as a job template"); }}>Save as template</button>}
         {job.status !== "canceled" && job.status !== "completed" && (
           <button className="btn danger grow" onClick={async () => { if (await ask({ title: "Cancel this job?", message: "The job will be marked as canceled.", confirmLabel: "Cancel job", cancelLabel: "Keep job", danger: true })) void setStatus("canceled"); }}>Cancel job</button>
         )}
@@ -262,8 +265,9 @@ export default function JobDetail() {
                 if (supabase) {
                   const { data, error } = await supabase.functions.invoke("job-reschedule", { body: { job_id: job.id, start: s0.toISOString(), end: e0.toISOString(), notify_customer: resched.tell } });
                   if (error) throw error;
+                  if (job.unscheduled || !job.start_at) await store.saveJob({ ...job, start_at: s0.toISOString(), end_at: e0.toISOString(), unscheduled: false });
                   toast((data as { texted?: boolean })?.texted ? "Rescheduled. Customer texted." : "Rescheduled");
-                } else { await store.saveJob({ ...job, start_at: s0.toISOString(), end_at: e0.toISOString() }); toast("Rescheduled"); }
+                } else { await store.saveJob({ ...job, start_at: s0.toISOString(), end_at: e0.toISOString(), unscheduled: false }); toast("Rescheduled"); }
                 await refresh(); setResched(null);
               } catch (err) { toast(errMsg(err, "Could not reschedule")); } finally { setReBusy(false); }
             }}>{reBusy ? "Saving..." : "Save new time"}</button>

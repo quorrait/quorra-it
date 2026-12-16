@@ -24,8 +24,8 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   const { store, customers, team, estimates, refresh, jobTypes, docTemplates, checklistReady } = useData();
   const toast = useToast();
 
-  const start0 = job ? new Date(job.start_at) : defaultStart ?? (() => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return d; })();
-  const hrs0 = job ? Math.max(0.5, (new Date(job.end_at).getTime() - new Date(job.start_at).getTime()) / 3600_000) : 2;
+  const start0 = job?.start_at ? new Date(job.start_at) : defaultStart ?? (() => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return d; })();
+  const hrs0 = job?.start_at && job.end_at ? Math.max(0.5, (new Date(job.end_at).getTime() - new Date(job.start_at).getTime()) / 3600_000) : 2;
 
   const [customerId, setCustomerId] = useState(job?.customer_id ?? defaultCustomer ?? NEW);
   const [newName, setNewName] = useState("");
@@ -108,6 +108,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         end_at: endIso,
         assigned_to: assigned.trim(),
         ...(checklistReady ? { job_type_id: jobTypeId || null } : {}),
+        ...(job?.unscheduled ? { unscheduled: false } : {}),
       });
       if (checklistReady && saved.job_type_id) await ensureChecklist(store, saved.id).catch(() => undefined);
       if (!job && !fromLead) {

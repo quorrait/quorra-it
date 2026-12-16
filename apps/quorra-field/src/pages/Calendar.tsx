@@ -22,12 +22,13 @@ export default function Calendar() {
   const byDay = useMemo(() => {
     const m = new Map<number, Job[]>();
     for (const j of jobs) {
+      if (j.unscheduled || !j.start_at) continue;
       const k = startOfDay(new Date(j.start_at)).getTime();
       const arr = m.get(k) ?? [];
       arr.push(j);
       m.set(k, arr);
     }
-    for (const arr of m.values()) arr.sort((a, b) => a.start_at.localeCompare(b.start_at));
+    for (const arr of m.values()) arr.sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
     return m;
   }, [jobs]);
   const on = (d: Date) => byDay.get(startOfDay(d).getTime()) ?? [];
@@ -49,7 +50,7 @@ export default function Calendar() {
     const member = memberBadgeText(j.customer_id, memberships, membershipPlans);
     return (
       <div className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
-        <div className="job-time num">{fmtTime(j.start_at)}<small>{j.assigned_to || "Unassigned"}</small></div>
+        <div className="job-time num">{j.start_at ? fmtTime(j.start_at) : "Open"}<small>{j.assigned_to || "Unassigned"}</small></div>
         <div className="grow">
           <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
           <div className="small muted">{customerById(j.customer_id)?.name}</div>
@@ -117,7 +118,7 @@ export default function Calendar() {
         </div>
       )}
 
-      {adding && <JobForm defaultStart={adding} onClose={() => setAdding(null)} onSaved={(j) => setSelected(startOfDay(new Date(j.start_at)))} />}
+      {adding && <JobForm defaultStart={adding} onClose={() => setAdding(null)} onSaved={(j) => j.start_at && setSelected(startOfDay(new Date(j.start_at)))} />}
       {syncing && <Sheet title="Sync to your phone calendar" onClose={() => setSyncing(false)}><CalendarSync /></Sheet>}
     </div>
   );
