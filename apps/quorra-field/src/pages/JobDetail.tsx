@@ -16,12 +16,15 @@ import { jobEvents } from "../lib/jobEvents";
 import { amountPaid } from "../lib/money";
 import type { JobStatus } from "../lib/types";
 import { reviewBody, reviewRequest } from "../lib/review";
+import { CLOSEOUT_BLOCK_MESSAGE, closeoutEnabled, closeoutRequired } from "../lib/checklist";
+import ChecklistGate, { useChecklistBlock } from "../components/ChecklistGate";
+import MemberMark from "../components/MemberMark";
 import { smsHref, TextRouteSheet } from "../components/CustomerText";
 import { quoTextingOn } from "../lib/integrationCard";
 
 export default function JobDetail() {
   const { id } = useParams();
-  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows } = useData();
+  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, jobChecklists } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -33,11 +36,14 @@ export default function JobDetail() {
   const [reBusy, setReBusy] = useState(false);
   const [hrs, setHrs] = useState("");
   const [mins, setMins] = useState("");
+  const [cardLeft, setCardLeft] = useState<boolean | null>(null);
+  const [planOffered, setPlanOffered] = useState<boolean | null>(null);
   const [textAsk, setTextAsk] = useState<{ phone: string; body: string; title: string } | null>(null);
   const [streetHref, setStreetHref] = useState("");
+  const job = jobs.find((j) => j.id === id);
+  const block = useChecklistBlock(job?.id);
 
   if (loading) return <Spinner />;
-  const job = jobs.find((j) => j.id === id);
   if (!job) return <div className="empty">Job not found. <Link to="/jobs" style={{ color: "var(--brand)" }}>Back to jobs</Link></div>;
 
   const customer = customerById(job.customer_id);
@@ -45,6 +51,8 @@ export default function JobDetail() {
   const jobInvoices = invoices.filter((i) => i.job_id === job.id && i.status !== "void");
   const jobEstimate = estimates.filter((e) => e.job_id === job.id).sort((a, b) => b.number - a.number)[0];
   const maps = `https://maps.google.com/?q=${encodeURIComponent(job.address)}`;
+  const typeName = jobTypes.find((t) => t.id === job.job_type_id)?.name;
+  const askCloseout = checklistReady && closeoutEnabled(business);
 
   const quoted = quotedMinutes(job);
   function openTiming() {
@@ -53,13 +61,26 @@ export default function JobDetail() {
     setHrs(String(Math.floor(since / 60))); setMins(String(since % 60));
     setTiming(true);
   }
-  async function saveTime(complete: boolean) {
+  async function saveTime(complete: boolean, answers?: { card: boolean | null; offered: boolean | null }) {
     const total = (parseInt(hrs || "0", 10) || 0) * 60 + (parseInt(mins || "0", 10) || 0);
     if (total <= 0) return toast("Enter the time it took");
-    await store.saveJob({ ...job!, status: complete ? "completed" : job!.status, actual_minutes: total });
-    await refresh();
-    setTiming(false);
-    toast(complete ? "Job completed" : "Time updated");
+    const card = answers ? answers.card : cardLeft;
+    const offered = answers ? answers.offered : planOffered;
+    if (complete && block) return toast(block);
+    if (complete && askCloseout && closeoutRequired(business) && (card == null || offered == null)) return toast(CLOSEOUT_BLOCK_MESSAGE);
+    try {
+      await store.saveJob({
+        ...job!,
+        status: complete ? "completed" : job!.status,
+        actual_minutes: total,
+        ...(complete && askCloseout ? { report_card_left: card, care_plan_offered: offered } : {}),
+      });
+      await refresh();
+      setTiming(false);
+      toast(complete ? "Job completed" : "Time updated");
+    } catch (e) {
+      toast(errMsg(e, "Could not save"));
+    }
   }
 
   function where(): Promise<{ lat: number; lng: number } | null> {
@@ -97,7 +118,8 @@ export default function JobDetail() {
         <div>
           <Link to="/jobs" className="small muted bold">← Jobs</Link>
           <h1 className="page-title" style={{ fontSize: 24 }}>{job.title}</h1>
-          <p className="page-sub">{fmtDate(job.start_at)} · {fmtTime(job.start_at)} – {fmtTime(job.end_at)}</p>
+          <p className="page-sub">{typeName ? `${typeName} · ` : ""}{fmtDate(job.start_at)} · {fmtTime(job.start_at)} – {fmtTime(job.end_at)}</p>
+          <MemberMark customerId={job.customer_id} />
         </div>
         <JobBadge status={job.status} />
       </div>
@@ -121,8 +143,12 @@ export default function JobDetail() {
       {job.status === "scheduled" && (
         <button className="btn dark block" style={{ minHeight: 54 }} onClick={() => setStatus("in_progress")}>Start job</button>
       )}
-      {job.status === "in_progress" && (
+      {job.status === "in_progress" && !block && (
         <button className="btn good block" style={{ minHeight: 54 }} onClick={openTiming}>{Icon.check} Mark complete</button>
+      )}
+      {block && <ChecklistGate jobId={job.id} />}
+      {checklistReady && (job.job_type_id || jobChecklists.some((c) => c.job_id === job.id)) && (
+        <Link className="btn dark block" style={{ minHeight: 54 }} to={`/jobs/${job.id}/checklist`}>Visit checklist</Link>
       )}
 
       {(job.status === "completed" || job.status === "in_progress") && (
@@ -175,6 +201,13 @@ export default function JobDetail() {
           <a className="btn" href={maps} target="_blank" rel="noopener">{Icon.pin} Navigate</a>
           <a className="btn" href={streetHref || streetViewUrl(job.address ?? "", null)} target="_blank" rel="noopener">Street View</a>
         </div>
+        {job.status === "completed" && askCloseout && job.report_card_left == null && job.care_plan_offered == null && <div className="small muted">Report Card left and Care Plan offered were not recorded.</div>}
+        {(job.report_card_left != null || job.care_plan_offered != null) && (
+          <div className="small">
+            <div>Report Card left? <b>{job.report_card_left ? "Yes" : "No"}</b></div>
+            <div>Care Plan offered? <b>{job.care_plan_offered ? "Yes" : "No"}</b></div>
+          </div>
+        )}
         {job.assigned_to && <div className="small muted">Assigned to <b>{job.assigned_to}</b></div>}
         {job.description && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{job.description}</p>}
       </div>
@@ -182,9 +215,9 @@ export default function JobDetail() {
       {can("invoices") && <div className="card flush">
         <div className="row between" style={{ padding: "16px 16px 8px" }}>
           <div className="card-title" style={{ margin: 0 }}>Invoices</div>
-          <button className="btn sm primary" onClick={() => setInvoicing(true)}>{Icon.plus} Invoice</button>
+          <button className="btn sm primary" disabled={Boolean(block)} onClick={() => { if (block) return toast(block); setInvoicing(true); }}>{Icon.plus} Invoice</button>
         </div>
-        {jobInvoices.length === 0 && <div className="empty">No invoice yet.{job.status === "completed" ? " This job is complete and ready to invoice." : ""}</div>}
+        {jobInvoices.length === 0 && <div className="empty">No invoice yet.{job.status === "completed" && !block ? " This job is complete and ready to invoice." : ""}</div>}
         <div className="list">
           {jobInvoices.map((i) => (
             <div key={i.id} className="list-item" onClick={() => nav(`/invoices/${i.id}`)}>
@@ -250,7 +283,23 @@ export default function JobDetail() {
                 </select>
               </Field>
             </div>
+            {job.status !== "completed" && askCloseout && (
+              <div className="stack">
+                <div className="bold">Report Card left?</div>
+                <div className="seg" style={{ display: "flex" }}>
+                  <button type="button" className={cardLeft === true ? "on" : ""} onClick={() => setCardLeft(true)}>Yes</button>
+                  <button type="button" className={cardLeft === false ? "on" : ""} onClick={() => setCardLeft(false)}>No</button>
+                </div>
+                <div className="bold">Care Plan offered?</div>
+                <div className="seg" style={{ display: "flex" }}>
+                  <button type="button" className={planOffered === true ? "on" : ""} onClick={() => setPlanOffered(true)}>Yes</button>
+                  <button type="button" className={planOffered === false ? "on" : ""} onClick={() => setPlanOffered(false)}>No</button>
+                </div>
+                {closeoutRequired(business) && <div className="small muted">Both answers are required for this business.</div>}
+              </div>
+            )}
             <button className="btn good block" onClick={() => void saveTime(job.status !== "completed")}>{job.status === "completed" ? "Save time" : "Complete job"}</button>
+            {job.status !== "completed" && askCloseout && !closeoutRequired(business) && <button className="btn block" onClick={() => void saveTime(true, { card: null, offered: null })}>Complete without answering</button>}
           </div>
         </Sheet>
       )}

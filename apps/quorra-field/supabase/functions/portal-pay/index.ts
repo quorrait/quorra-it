@@ -1,5 +1,6 @@
 // Public: starts a card payment for one of the customer's invoices, identified by their portal token. Deploy with --no-verify-jwt.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { assertChecklistClear } from "../_shared/checklistGate.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "../_shared/connectBranding.ts";
 import { admin, appUrl, env, handler, HttpError, invoiceTotalCents, json } from "../_shared/util.ts";
 import { checkoutPaidUrl, portalPayReturn } from "../_shared/safeUrl.ts";
@@ -13,6 +14,7 @@ handler(async (req) => {
   const { data: inv } = await db.from("invoices").select("*").eq("id", invoice_id).eq("customer_id", cust.id).maybeSingle();
   if (!inv) throw new HttpError(404, "Invoice not found");
   if (inv.status !== "sent") throw new HttpError(400, "This invoice is not open for payment");
+  await assertChecklistClear(db, inv.job_id);
   const { data: biz } = await db.from("business").select("name,stripe_account_id,stripe_connected,doc_settings,email_templates,lead_form").eq("owner_id", cust.owner_id).maybeSingle();
   if (!biz?.stripe_account_id || !biz.stripe_connected) throw new HttpError(400, "Online payment is not available. Please contact the business.");
   const { data: pays } = await db.from("payments").select("amount_cents").eq("invoice_id", inv.id);

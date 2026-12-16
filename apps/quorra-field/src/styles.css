@@ -636,3 +636,18 @@ div:focus, section:focus, li:focus, h1:focus, h2:focus, main:focus { outline: no
 /* No stray text cursor on plain text; fields keep theirs */
 body { caret-color: transparent; }
 input, textarea, select, [contenteditable] { caret-color: auto; }
+
+/* Visit checklist on a phone */
+.checklist-page .check-item { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--line); }
+.check-section { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 800; margin-top: 8px; }
+.choice-stack { display: grid; gap: 8px; }
+.choice-stack button { min-height: 52px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font-weight: 700; font-size: 16px; color: var(--ink); }
+.choice-stack button.on { background: var(--brand, #ea580c); color: #fff; border-color: transparent; }
+.choice-stack button.warn.on { background: #b45309; }
+.choice-stack button:disabled { opacity: 0.7; }
+.num-input { font-size: 28px; font-weight: 800; min-height: 64px; }
+.progress-line { height: 8px; background: #eceff3; border-radius: 99px; overflow: hidden; }
+.progress-line span { display: block; height: 100%; background: var(--good); }
+.check-photo { display: grid; gap: 6px; width: 120px; }
+.check-photo img { width: 120px; height: 90px; object-fit: cover; border-radius: 10px; background: #eceff3; }
+.list-item.member-job, .lead.member-job { box-shadow: inset 3px 0 0 var(--good); }

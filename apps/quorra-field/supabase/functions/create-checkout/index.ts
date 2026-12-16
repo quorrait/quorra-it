@@ -1,5 +1,6 @@
 // Creates a Stripe Checkout page for an invoice's remaining balance, charged on the contractor's own Stripe account.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { assertChecklistClear } from "../_shared/checklistGate.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "../_shared/connectBranding.ts";
 import { admin, appUrl, assertBilling, env, handler, HttpError, invoiceTotalCents, json, requireUser, accountOwner } from "../_shared/util.ts";
 
@@ -14,6 +15,7 @@ handler(async (req) => {
   const { data: inv } = await db.from("invoices").select("*").eq("id", invoice_id).eq("owner_id", ownerId).maybeSingle();
   if (!inv) throw new HttpError(404, "Invoice not found");
   if (inv.status !== "sent") throw new HttpError(400, "Mark the invoice as sent before taking payment");
+  await assertChecklistClear(db, inv.job_id);
 
   const { data: biz } = await db.from("business").select("name, stripe_account_id, stripe_connected, doc_settings, email_templates, lead_form").eq("owner_id", ownerId).maybeSingle();
   if (!biz?.stripe_account_id || !biz.stripe_connected) throw new HttpError(400, "Connect Stripe in Settings first");

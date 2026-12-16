@@ -6,11 +6,13 @@ import { useData } from "../lib/app";
 import { fmtDayShort, fmtTime, sameDay } from "../lib/dates";
 import { Icon, JobBadge, Spinner } from "../components/ui";
 import JobForm from "../components/JobForm";
+import MemberMark from "../components/MemberMark";
+import { memberBadgeText } from "../lib/memberPriority";
 
 type Filter = "today" | "upcoming" | "active" | "done" | "all";
 
 export default function Jobs() {
-  const { loading, jobs, leads, customerById } = useData();
+  const { loading, jobs, leads, customerById, jobTypes, memberships, membershipPlans } = useData();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<Filter>("upcoming");
@@ -61,16 +63,20 @@ export default function Jobs() {
       <div className="card flush">
         {shown.length === 0 && <div className="empty">No jobs match this filter</div>}
         <div className="list">
-          {shown.slice(0, 80).map((j) => (
-            <div key={j.id} className="list-item" onClick={() => nav(`/jobs/${j.id}`)}>
+          {shown.slice(0, 80).map((j) => {
+            const member = memberBadgeText(j.customer_id, memberships, membershipPlans);
+            const typeName = jobTypes.find((t) => t.id === j.job_type_id)?.name;
+            return (
+            <div key={j.id} className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
               <div className="job-time num" style={{ width: 78 }}>{fmtDayShort(new Date(j.start_at)).replace(/^\w+, /, "")}<small>{fmtTime(j.start_at)}</small></div>
               <div className="grow">
-                <div className="title">{j.title}</div>
-                <div className="small muted">{customerById(j.customer_id)?.name} · {j.address}</div>
+                <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
+                <div className="small muted">{customerById(j.customer_id)?.name}{typeName ? ` · ${typeName}` : ""} · {j.address}</div>
               </div>
               {(() => { const ld = leads.find((l) => l.job_id === j.id); return ld && ["new", "contacted", "send_quote", "quote_sent"].includes(ld.stage) && j.status === "scheduled" ? <span className="badge gray">Open lead</span> : <JobBadge status={j.status} />; })()}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

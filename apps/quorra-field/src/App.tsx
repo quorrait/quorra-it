@@ -14,6 +14,7 @@ import Dashboard from "./pages/Dashboard";
 import Calendar from "./pages/Calendar";
 import Jobs from "./pages/Jobs";
 import JobDetail from "./pages/JobDetail";
+import JobChecklist from "./pages/JobChecklist";
 import Invoices from "./pages/Invoices";
 import InvoiceDetail from "./pages/InvoiceDetail";
 import Customers from "./pages/Customers";
@@ -149,6 +150,7 @@ function Gate() {
           <Route path="calendar" element={<Guard path="/calendar"><Calendar /></Guard>} />
           <Route path="jobs" element={<Guard path="/jobs"><Jobs /></Guard>} />
           <Route path="jobs/:id" element={<Guard anyOf={["jobs", "calendar"]}><JobDetail /></Guard>} />
+          <Route path="jobs/:id/checklist" element={<Guard anyOf={["jobs", "calendar"]}><JobChecklist /></Guard>} />
           <Route path="invoices" element={<Guard path="/invoices"><Invoices /></Guard>} />
           <Route path="invoices/:id" element={<Guard path="/invoices"><InvoiceDetail /></Guard>} />
           <Route path="customers" element={<Guard path="/customers"><Customers /></Guard>} />

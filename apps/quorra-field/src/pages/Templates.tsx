@@ -8,6 +8,7 @@ import { Field, Icon, Sheet, Spinner, useToast, useConfirm } from "../components
 import { LineItemsEditor, type Row, rowsToItems, toRow } from "../components/LineItems";
 import { TIER_IDS, TIER_LABEL, TIER_SUMMARY } from "../lib/tiers";
 import type { DocTemplate, TemplateKind, TierId, TierTemplate } from "../lib/types";
+import JobTypesCard from "../components/JobTypesCard";
 
 const total = (t: DocTemplate) => t.items.reduce((s, i) => s + lineTotal(i), 0);
 
@@ -147,6 +148,8 @@ export default function Templates() {
       <div className="page-head"><div><h1 className="page-title">Templates</h1><p className="page-sub">Reusable estimates, invoices, jobs, and Good / Better / Best options. Pick one when you create a new estimate, invoice or job.</p></div></div>
       <Section title="Estimate & invoice templates" kind="estimate" list={est} />
       <Section title="Job templates" kind="job" list={jobs} />
+      <p className="small muted" style={{ margin: 0 }}>A job template still fills the title, notes, and time. Name it the same as a job type, or link it from the job type, and the new job picks it up. Good/Better/Best templates are unchanged and still match the estimate title.</p>
+      <JobTypesCard />
 
       <div className="card flush">
         <div className="row between" style={{ padding: "14px 16px 6px" }}>

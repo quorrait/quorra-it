@@ -1,6 +1,7 @@
 // Card-present PaymentIntent for Tap to Pay, on the contractor's connected account.
 // Signed-in user only (Verify JWT ON). stripe-webhook records payment_intent.succeeded the same way as Checkout.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
+import { assertChecklistClear } from "../_shared/checklistGate.ts";
 import { admin, assertBilling, env, handler, HttpError, invoiceTotalCents, json, requireUser, accountOwner } from "../_shared/util.ts";
 
 handler(async (req) => {
@@ -14,6 +15,7 @@ handler(async (req) => {
   const { data: inv } = await db.from("invoices").select("*").eq("id", invoice_id).eq("owner_id", ownerId).maybeSingle();
   if (!inv) throw new HttpError(404, "Invoice not found");
   if (inv.status !== "sent") throw new HttpError(400, "Mark the invoice as sent before taking payment");
+  await assertChecklistClear(db, inv.job_id);
   const { data: biz } = await db.from("business").select("name, stripe_account_id, stripe_connected").eq("owner_id", ownerId).maybeSingle();
   if (!biz?.stripe_account_id || !biz.stripe_connected) throw new HttpError(400, "Connect Stripe in Settings first");
   const { data: pays } = await db.from("payments").select("amount_cents").eq("invoice_id", inv.id);

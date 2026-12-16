@@ -39,6 +39,8 @@ export interface Business {
   notify_phone?: string;
   hours?: BusinessHours; // open hours for customer scheduling
   feature_overrides?: string[]; // server-set extra feature keys; the plan and seat count stay as they are
+  visit_closeout_enabled?: boolean; // ask Report Card left and Care Plan offered when a job is completed. Default on.
+  visit_closeout_required?: boolean; // both answers required before the job can be completed
 }
 export interface Vendor { name: string; phone?: string; email?: string }
 export interface PayPeriod { type?: "weekly" | "biweekly" | "semimonthly" | "monthly" | "custom"; anchor?: string; from?: string; to?: string } // anchor: a date a period starts on (weekly/biweekly)
@@ -72,6 +74,9 @@ export interface Job {
   actual_minutes?: number | null; // time it really took, entered at completion
   en_route_at?: string | null; en_route_lat?: number | null; en_route_lng?: number | null; // "On my way" check-in
   arrived_at?: string | null; arrived_lat?: number | null; arrived_lng?: number | null; // "Arrived" check-in
+  job_type_id?: string | null; // optional contractor-defined type. Missing on older jobs.
+  report_card_left?: boolean | null;
+  care_plan_offered?: boolean | null;
 }
 
 export interface LineItem {
@@ -296,6 +301,71 @@ export interface TierTemplate {
   tiers: Tier[];
 }
 
+export type ChecklistItemKind = "choice" | "number";
+
+export interface JobType {
+  id: string;
+  name: string;
+  active: boolean;
+  sort_order: number;
+  doc_template_id: string | null;
+}
+
+export interface ChecklistTemplate {
+  id: string;
+  job_type_id: string;
+  name: string;
+  required: boolean;
+}
+
+export interface ChecklistTemplateItem {
+  id: string;
+  template_id: string;
+  label: string;
+  section: string;
+  sort_order: number;
+  kind: ChecklistItemKind;
+  unit: string;
+  attention_above: number | string | null;
+  guidance_above: number | string | null;
+  guidance_text: string;
+}
+
+export interface JobChecklist {
+  id: string;
+  job_id: string;
+  template_id: string | null;
+  required: boolean;
+  item_count: number;
+  status: "open" | "submitted";
+  submitted_at: string | null;
+  submitted_by?: string | null;
+  submitted_name: string;
+}
+
+export interface JobChecklistItem {
+  id: string;
+  checklist_id: string;
+  template_item_id?: string | null;
+  label: string;
+  section: string;
+  sort_order: number;
+  kind: ChecklistItemKind;
+  unit: string;
+  attention_above: number | string | null;
+  guidance_above: number | string | null;
+  guidance_text: string;
+  result: string | null;
+  number_value: number | string | null;
+  note: string;
+}
+
+export interface JobChecklistPhoto {
+  id: string;
+  item_id: string;
+  storage_path: string;
+}
+
 export interface DocTemplate {
   id: string;
   kind: TemplateKind; // estimate templates also work for invoices
@@ -321,6 +391,12 @@ export interface Collections {
   team_members: TeamMember;
   time_entries: TimeEntry;
   purchase_orders: PurchaseOrder;
+  job_types: JobType;
+  checklist_templates: ChecklistTemplate;
+  checklist_template_items: ChecklistTemplateItem;
+  job_checklists: JobChecklist;
+  job_checklist_items: JobChecklistItem;
+  job_checklist_photos: JobChecklistPhoto;
 }
 export type CollectionName = keyof Collections;
 

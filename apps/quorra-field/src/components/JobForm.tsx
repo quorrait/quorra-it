@@ -7,6 +7,7 @@ import { useData } from "../lib/app";
 import type { Job } from "../lib/types";
 import TemplatePicker from "./TemplatePicker";
 import { addDays, fromLocalInput, snapTime, timeOptions, toInputDate, toLocalInput } from "../lib/dates";
+import { ensureChecklist } from "../lib/checklistStore";
 
 const NEW = "__new__";
 
@@ -20,7 +21,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   onClose(): void;
   onSaved?(j: Job): void;
 }) {
-  const { store, customers, team, estimates, refresh } = useData();
+  const { store, customers, team, estimates, refresh, jobTypes, docTemplates, checklistReady } = useData();
   const toast = useToast();
 
   const start0 = job ? new Date(job.start_at) : defaultStart ?? (() => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return d; })();
@@ -31,6 +32,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [title, setTitle] = useState(job?.title ?? defaultTitle ?? "");
+  const [jobTypeId, setJobTypeId] = useState(job?.job_type_id ?? "");
   const [description, setDescription] = useState(job?.description ?? "");
   const [address, setAddress] = useState(job?.address ?? customers.find((c) => c.id === defaultCustomer)?.address ?? "");
   const init = toLocalInput(start0.toISOString());
@@ -52,6 +54,20 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   }
   const [assigned, setAssigned] = useState(job?.assigned_to ?? "");
   const [busy, setBusy] = useState(false);
+
+  function pickType(id: string) {
+    const prev = jobTypes.find((t) => t.id === jobTypeId);
+    const type = jobTypes.find((t) => t.id === id);
+    setJobTypeId(id);
+    if (!type) return;
+    const linked = type.doc_template_id ? docTemplates.find((t) => t.id === type.doc_template_id && t.kind === "job") : undefined;
+    const named = docTemplates.find((t) => t.kind === "job" && t.name.trim().toLowerCase() === type.name.trim().toLowerCase());
+    const tpl = linked ?? named;
+    const nextTitle = (tpl?.title || type.name).trim();
+    if (!title.trim() || (prev && (title.trim() === prev.name || title.trim() === (docTemplates.find((t) => t.id === prev.doc_template_id)?.title || prev.name)))) setTitle(nextTitle);
+    if (!description.trim() && tpl?.notes) setDescription(tpl.notes);
+    if (!job && tpl?.hours) setHours(String(tpl.hours));
+  }
 
   function pickCustomer(id: string) {
     setCustomerId(id);
@@ -91,7 +107,9 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         start_at: startIso,
         end_at: endIso,
         assigned_to: assigned.trim(),
+        ...(checklistReady ? { job_type_id: jobTypeId || null } : {}),
       });
+      if (checklistReady && saved.job_type_id) await ensureChecklist(store, saved.id).catch(() => undefined);
       if (!job && !fromLead) {
         // A new job starts as an open lead and moves down the line. If the customer already has a quote, it picks up from there.
         const c = customers.find((x) => x.id === cid) ?? { name: newName.trim(), phone: newPhone.trim(), email: newEmail.trim(), address };
@@ -104,8 +122,9 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
       }
       await refresh();
       toast(job ? "Job updated" : "Job scheduled");
-      onSaved?.(saved);
+      // Close first so a parent that clears ?new=1 does not replace the navigation to the new job.
       onClose();
+      onSaved?.(saved);
     } catch (e) {
       toast(errMsg(e, "Could not save"));
     } finally {
@@ -116,7 +135,15 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   return (
     <Sheet title={job ? "Edit job" : "New job"} onClose={onClose}>
       <div className="stack">
-        {!job && <TemplatePicker kind="job" onPick={(t) => { setTitle(t.title || t.name); setDescription(t.notes); setHours(String(t.hours)); }} />}
+        {!job && <TemplatePicker kind="job" onPick={(t) => { setTitle(t.title || t.name); setDescription(t.notes); setHours(String(t.hours)); const match = jobTypes.find((type) => type.active !== false && type.name.trim().toLowerCase() === (t.name || t.title || "").trim().toLowerCase()); if (match) setJobTypeId(match.id); }} />}
+        {checklistReady && (
+          <Field label="Job type">
+            <select className="select" value={jobTypeId} onChange={(e) => pickType(e.target.value)}>
+              <option value="">No type</option>
+              {jobTypes.filter((t) => t.active !== false || t.id === jobTypeId).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name)).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </Field>
+        )}
         <FlagBanner c={customers.find((x) => x.id === customerId)} />
         <Field label="Customer">
           <select className="select" value={customerId} onChange={(e) => pickCustomer(e.target.value)}>

@@ -5,6 +5,7 @@ import type {
 import { type Store, uid } from "./store";
 import { addDays, startOfDay } from "./dates";
 import { invoiceTotals, amountPaid } from "./money";
+import { checklistBlockMessage, closeoutRequired } from "./checklist";
 
 const KEY = "quorra-field-demo-v6";
 
@@ -399,14 +400,30 @@ export function createDemoStore(): Store {
       return wait([...db.payments]);
     },
     async recordPayment(p) {
+      const inv = db.invoices.find((x) => x.id === p.invoice_id);
+      if (inv?.job_id) {
+        const lists = db.rows.job_checklists ?? [];
+        const checklist = lists.find((c) => c.job_id === inv.job_id) ?? null;
+        const job = db.jobs.find((j) => j.id === inv.job_id) ?? null;
+        const templates = db.rows.checklist_templates ?? [];
+        const template = job?.job_type_id ? templates.find((t) => t.job_type_id === job.job_type_id) ?? null : null;
+        const templateItems = db.rows.checklist_template_items ?? [];
+        const blocked = checklistBlockMessage({
+          job: job ? { status: job.status, job_type_id: job.job_type_id } : null,
+          checklist,
+          template,
+          templateItemCount: template ? templateItems.filter((i) => i.template_id === template.id).length : 0,
+        });
+        if (blocked) throw new Error(blocked);
+      }
       const pay: Payment = { id: uid(), paid_at: new Date().toISOString(), ...p };
       db.payments.push(pay);
-      const inv = db.invoices.find((x) => x.id === p.invoice_id);
       if (inv && amountPaid(inv.id, db.payments) >= invoiceTotals(inv).total) {
         inv.status = "paid";
         const job = db.jobs.find((j) => j.id === inv.job_id);
-        if (job && job.status !== "canceled") job.status = "completed";
-        for (const l of (db.rows.leads ?? []) as { job_id: string | null; stage: string }[]) if (inv.job_id && l.job_id === inv.job_id && l.stage === "work_order") l.stage = "completed";
+        const holdForCloseout = Boolean(job && closeoutRequired(db.business) && (job.report_card_left == null || job.care_plan_offered == null));
+        if (job && job.status !== "canceled" && !holdForCloseout) job.status = "completed";
+        if (!holdForCloseout) for (const l of (db.rows.leads ?? []) as { job_id: string | null; stage: string }[]) if (inv.job_id && l.job_id === inv.job_id && l.stage === "work_order") l.stage = "completed";
       }
       save();
       return wait(pay);

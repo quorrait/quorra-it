@@ -26,6 +26,8 @@ import UpgradePrompt from "../components/UpgradePrompt";
 import { SaveAllProvider, useRegisterSave } from "../lib/saveAll";
 
 import ActivityLog from "../components/ActivityLog";
+import JobTypesCard from "../components/JobTypesCard";
+import { closeoutEnabled } from "../lib/checklist";
 
 export function More() {
   const { email, signOut } = useAuth();
@@ -182,6 +184,7 @@ function SettingsInner() {
         ))}
       </div>
 
+      {tab === "business" && <JobTypesCard />}
       {tab === "business" && <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>Business</div>
         <Field label="Logo (shows on invoices, estimates, and the pages customers open)">
@@ -228,7 +231,7 @@ function SettingsInner() {
       </div>}
 
 
-      {tab === "schedule" && <>{allows("booking_rules") ? <HoursCard /> : <UpgradePrompt feature="booking_rules" title="Open hours and booking rules" />}<NotifyCard /></>}
+      {tab === "schedule" && <>{allows("booking_rules") ? <HoursCard /> : <UpgradePrompt feature="booking_rules" title="Open hours and booking rules" />}<VisitCloseoutCard /><NotifyCard /></>}
       {tab === "emails" && <EmailTemplatesCard />}
       {tab === "documents" && <>{allows("custom_layout") ? <InvoiceLayoutCard /> : <UpgradePrompt feature="custom_layout" title="Invoice layout" />}<InvoiceNumberCard />{allows("purchase_orders") ? <VendorsCard /> : <UpgradePrompt feature="purchase_orders" title="Vendors" />}{allows("custom_layout") ? <LeadFormCard /> : <UpgradePrompt feature="custom_layout" title="Lead form design" />}</>}
 
@@ -250,6 +253,30 @@ function SettingsInner() {
         </div>
       </div>}
       {delOpen && <DeleteCompanySheet onClose={() => setDelOpen(false)} />}
+    </div>
+  );
+}
+
+function VisitCloseoutCard() {
+  const { business, store, refresh, checklistReady } = useData();
+  const toast = useToast();
+  const enabled = closeoutEnabled(business);
+  const required = business.visit_closeout_required === true;
+  async function save(patch: { visit_closeout_enabled?: boolean; visit_closeout_required?: boolean }) {
+    try {
+      await store.saveBusiness(patch);
+      await refresh();
+    } catch (e) {
+      toast(errMsg(e, "Could not save. Apply the latest database update first."));
+    }
+  }
+  return (
+    <div className="card stack">
+      <div className="card-title" style={{ margin: 0 }}>End of every job</div>
+      <p className="small muted" style={{ margin: 0 }}>When a job is completed, ask whether a report card was left and whether a care plan was offered. This is on until you turn it off.</p>
+      <label className="check-row"><input type="checkbox" checked={enabled} disabled={!checklistReady} onChange={(e) => void save({ visit_closeout_enabled: e.target.checked, visit_closeout_required: e.target.checked ? required : false })} /> Ask “Report Card left?” and “Care Plan offered?”</label>
+      <label className="check-row"><input type="checkbox" checked={enabled && required} disabled={!checklistReady || !enabled} onChange={(e) => void save({ visit_closeout_required: e.target.checked })} /> Require an answer before the job can be completed</label>
+      {!checklistReady && <div className="small muted">The questions are saved after the latest database update is applied.</div>}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { CardPaySheet, ManualPaySheet, TakePaymentSheet } from "../components/Pa
 import UpgradePrompt from "../components/UpgradePrompt";
 import { MemberPriceNote, MemberSavingsLine } from "../components/MemberSavings";
 import { activeMember, documentHasMemberPrice, memberSavingsAmount, memberSavingsCents } from "../lib/membership";
+import ChecklistGate, { useChecklistBlock } from "../components/ChecklistGate";
 
 export default function InvoiceDetail() {
   const { id } = useParams();
@@ -42,8 +43,9 @@ export default function InvoiceDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (loading) return <Spinner />;
   const inv = invoices.find((i) => i.id === id);
+  const block = useChecklistBlock(inv?.job_id);
+  if (loading) return <Spinner />;
   if (!inv) return <div className="empty">Invoice not found. <Link to="/invoices" style={{ color: "var(--brand)" }}>Back to invoices</Link></div>;
 
   const customer = customerById(inv.customer_id);
@@ -106,7 +108,13 @@ export default function InvoiceDetail() {
         </div>
       </div>
 
-      {canCollect && (
+      {canCollect && block && inv.job_id && (
+        <div className="card stack">
+          <div className="card-title" style={{ margin: 0 }}>Take payment · {money(balance)}</div>
+          <ChecklistGate jobId={inv.job_id} />
+        </div>
+      )}
+      {canCollect && !block && (
         <div className="card">
           <div className="card-title">Take payment · {money(balance)}</div>
           <button className="btn primary block" style={{ minHeight: 56 }} onClick={() => setTakeOpen(true)}>{Icon.card} Take payment</button>
