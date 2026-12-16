@@ -5,6 +5,7 @@ import { emailHtml } from "../src/lib/emailHtml.ts";
 import { memberSavingsRowHtml, withMemberSavingsLine } from "../src/lib/customHtml.ts";
 import { invoiceTotals, taxCents } from "../src/lib/money.ts";
 import { cancelWhenLabel, memberSavingsAmount, memberSavingsCents, memberWasCents, membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, percentOffCents, priceRow, renewalTerms, statusLabel, type MemberRule, type PriceRow } from "../src/lib/membership.ts";
+import { earlyCancelQuote, monthsLeftUntil } from "../supabase/functions/_shared/membershipVisit.ts";
 
 function wordsHit(query: string, parts: (string | undefined)[]): boolean {
   const hay = parts.filter((p) => p).join(" ").toLowerCase();
@@ -159,4 +160,29 @@ test("signup terms name the price, the renewal, and online cancel", () => {
   assert.match(text, /Care Plan renews automatically at \$159\.00 every year/);
   assert.match(text, /cancel online anytime/);
   assert.match(text, /will not be charged again/);
+});
+
+test("an early-cancel fee is quoted from the membership snapshot and named before signup", () => {
+  const ends = "2027-06-16T00:00:00.000Z";
+  const now = new Date("2026-12-16T00:00:00.000Z");
+  assert.equal(monthsLeftUntil(ends, now), 6);
+  assert.deepEqual(earlyCancelQuote({ mode: "none", minimumTermEndsAt: ends, monthlyPriceCents: 1500, now }), { state: "blocked", cents: 0 });
+  assert.deepEqual(earlyCancelQuote({ mode: "flat", flatCents: 4900, minimumTermEndsAt: ends, monthlyPriceCents: 1500, now }), { state: "fee", cents: 4900 });
+  assert.deepEqual(earlyCancelQuote({ mode: "remaining", minimumTermEndsAt: ends, monthlyPriceCents: 1500, now }), { state: "fee", cents: 9000 });
+  assert.deepEqual(earlyCancelQuote({ mode: "remaining", minimumTermEndsAt: "2026-01-01T00:00:00.000Z", monthlyPriceCents: 1500, now }), { state: "open", cents: 0 });
+  const flat = renewalTerms({ planName: "Care Plan", priceCents: 1500, interval: "month", minimumMonths: 12, earlyCancelMode: "flat", earlyCancelFlatCents: 4900 });
+  assert.match(flat, /\$49\.00 early-cancellation fee/);
+  assert.match(flat, /month to month/);
+  const left = renewalTerms({ planName: "Care Plan", priceCents: 1500, interval: "month", minimumMonths: 12, earlyCancelMode: "remaining" });
+  assert.match(left, /each month left in the term/);
+  const locked = renewalTerms({ planName: "Care Plan", priceCents: 1500, interval: "month", minimumMonths: 12, earlyCancelMode: "none" });
+  assert.match(locked, /after that term ends/);
+  const sql = readFileSync(new URL("../supabase/migrations/0081_early_cancel_fee.sql", import.meta.url), "utf8");
+  assert.match(sql, /early_cancel_mode text not null default 'none'/);
+  assert.match(sql, /kind in \('renewal', 'early_cancel'\)/);
+  const charge = readFileSync(new URL("../supabase/functions/_shared/membership.ts", import.meta.url), "utf8");
+  const fee = charge.slice(charge.indexOf("export async function chargeEarlyCancelFee"), charge.indexOf("async function sendEarlyCancelReceipt"));
+  assert.match(fee, /off_session: true/);
+  assert.match(fee, /confirm: true/);
+  assert.doesNotMatch(fee, /application_fee/);
 });

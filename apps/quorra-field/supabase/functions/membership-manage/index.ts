@@ -2,7 +2,7 @@
 // The account owner can also refund the latest paid invoice, or end a membership that is already set to cancel.
 // Checkout and refunds run on the contractor's connected account. No application fee. Leave Verify JWT ON.
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
-import { cancelCustomerMembership, refundCustomerMembership, startMembershipCheckout, type MemberInterval } from "../_shared/membership.ts";
+import { cancelCustomerMembership, chargeEarlyCancelFee, refundCustomerMembership, startMembershipCheckout, type MemberInterval } from "../_shared/membership.ts";
 import { assertFeature } from "../_shared/plan.ts";
 import { portalPayReturn } from "../_shared/safeUrl.ts";
 import { accountOwner, admin, appUrl, assertBilling, billingOwner, env, handler, HttpError, json, requireUser } from "../_shared/util.ts";
@@ -39,6 +39,7 @@ handler(async (req) => {
   if (action === "cancel") {
     const id = typeof body.membership_id === "string" ? body.membership_id : "";
     if (!id) throw new HttpError(400, "Missing membership");
+    if (body.charge_fee === true) await chargeEarlyCancelFee(stripe, db, owner, id, user.email || "Staff");
     return json(await cancelCustomerMembership(stripe, db, owner, id));
   }
 

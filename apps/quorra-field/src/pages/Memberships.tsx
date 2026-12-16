@@ -6,6 +6,7 @@ import { money } from "../lib/money";
 import { fmtDate } from "../lib/dates";
 import { errMsg } from "../lib/errors";
 import { membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, renewalTerms, statusLabel, type MembershipListFilter } from "../lib/membership";
+import { earlyCancelQuote } from "../../supabase/functions/_shared/membershipVisit";
 import { managePlanUrl } from "../lib/publicLinks";
 import { quoTextingOn } from "../lib/integrationCard";
 import { centsToStr, strToCents } from "../components/LineItems";
@@ -65,6 +66,8 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
     visit_title: plan?.visit_title ?? "",
     visit_job_type_id: plan?.visit_job_type_id ?? "",
     minimum_months: plan?.minimum_months ? String(plan.minimum_months) : "",
+    early_cancel_mode: plan?.early_cancel_mode === "flat" || plan?.early_cancel_mode === "remaining" ? plan.early_cancel_mode : "none",
+    early_cancel_flat: plan?.early_cancel_flat_cents ? centsToStr(plan.early_cancel_flat_cents) : "",
     interval: String(plan?.visit_interval_months ?? 12),
     visit_price: centsToStr(plan?.visit_price_cents ?? 0),
   });
@@ -93,6 +96,9 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
     const minimum = f.minimum_months.trim() ? Math.floor(Number(f.minimum_months)) : null;
     if (minimum != null && (!Number.isFinite(minimum) || minimum < 1 || minimum > 36)) return toast("Minimum term is 1 to 36 months");
     if (minimum != null && monthly == null) return toast("A minimum term is for a monthly price");
+    const feeMode: "none" | "flat" | "remaining" = minimum != null && (f.early_cancel_mode === "flat" || f.early_cancel_mode === "remaining") ? f.early_cancel_mode : "none";
+    const feeFlat = feeMode === "flat" ? strToCents(f.early_cancel_flat) : null;
+    if (feeMode === "flat" && (feeFlat == null || feeFlat < 50)) return toast("The early-cancel fee is at least $0.50");
     const cleaned: { kind: "item" | "category"; price_item_id: string | null; category: PriceCategory | null; member_price_cents: number | null; percent_off: number | null }[] = [];
     for (const d of drafts) {
       if (d.kind === "item") {
@@ -122,6 +128,8 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
         visit_price_cents: strToCents(f.visit_price),
         visit_job_type_id: f.visit_job_type_id || null,
         minimum_months: minimum,
+        early_cancel_mode: feeMode,
+        early_cancel_flat_cents: feeMode === "flat" ? feeFlat : null,
       });
       const previous = rules.filter((r) => r.plan_id === saved.id);
       for (const old of previous) await store.deleteRow("membership_price_rules", old.id);
@@ -165,7 +173,20 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
         <Field label="Monthly minimum term (optional)">
           <input className="input" inputMode="numeric" value={f.minimum_months} onChange={set("minimum_months")} placeholder="12" />
         </Field>
-        <div className="small muted">For a monthly price. The customer agrees at checkout. They cannot cancel online until the term ends. You can still cancel it. After the term it continues month to month.</div>
+        <div className="small muted">For a monthly price. The customer agrees at checkout. With no fee, they cannot cancel online until the term ends. You can still cancel it. After the term it continues month to month.</div>
+        {f.minimum_months.trim() && (
+          <>
+            <Field label="Early-cancel fee">
+              <select className="select" value={f.early_cancel_mode} onChange={set("early_cancel_mode")}>
+                <option value="none">None. Online cancel stays blocked until the term ends</option>
+                <option value="flat">Flat amount, charged to the card on file</option>
+                <option value="remaining">Months left times the monthly price</option>
+              </select>
+            </Field>
+            {f.early_cancel_mode === "flat" && <Field label="Flat fee ($)"><input className="input" inputMode="decimal" value={f.early_cancel_flat} onChange={set("early_cancel_flat")} placeholder="49.00" /></Field>}
+            <div className="small muted">This is copied onto the membership when they join. Changing it later does not change members who already joined. A partial month counts as one month.</div>
+          </>
+        )}
         <div className="bold small">Member pricing</div>
         <div className="small muted">A fixed price for one price book item, or a percent off a whole category. An item price wins when both match. Estimates and invoices pick it up for active members.</div>
         {drafts.map((d, i) => (
@@ -331,7 +352,7 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
             {plan.yearly_price_cents != null && <button type="button" className={`chip${interval === "year" ? " on" : ""}`} onClick={() => setInterval("year")}>{money(plan.yearly_price_cents)} / year</button>}
           </div>
         )}
-        {cents != null && plan && <div className="notice">{renewalTerms({ planName: plan.name, priceCents: cents, interval })}</div>}
+        {cents != null && plan && <div className="notice">{renewalTerms({ planName: plan.name, priceCents: cents, interval, minimumMonths: interval === "month" ? plan.minimum_months : null, earlyCancelMode: plan.early_cancel_mode, earlyCancelFlatCents: plan.early_cancel_flat_cents })}</div>}
         {theirs.length > 0 && (
           <Field label="Attach an existing service plan">
             <select className="select" value={servicePlanId} onChange={(e) => setServicePlanId(e.target.value)}>
@@ -453,6 +474,8 @@ export default function Memberships() {
   const [enroll, setEnroll] = useState<string | null>(params.get("customer"));
   const [refundFor, setRefundFor] = useState<Membership | null>(null);
   const [cardsFor, setCardsFor] = useState<Membership | null>(null);
+  const [feeFor, setFeeFor] = useState<Membership | null>(null);
+  const [chargeFee, setChargeFee] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<MembershipListFilter>("open");
   const live = hasSupabase && store.mode === "supabase";
@@ -482,18 +505,35 @@ export default function Memberships() {
   const active = memberships.filter((m) => m.status === "active");
   const recurring = active.reduce((s, m) => s + (m.interval === "year" ? m.price_cents : m.price_cents * 12), 0);
 
+  async function finishCancel(m: Membership, charge: boolean) {
+    try {
+      if (live) await callMembership({ action: "cancel", membership_id: m.id, charge_fee: charge });
+      else await store.saveRow("memberships", { ...m, status: "canceled", cancel_at_period_end: false });
+      await refresh();
+      setFeeFor(null);
+      if (!live && charge) toast("The sample does not charge a card. The membership is marked canceled with no fee.");
+      else toast(charge ? "Early-cancel fee charged. Membership will cancel." : m.status === "active" ? `Membership will cancel on ${m.current_period_end ? fmtDate(m.current_period_end) : "the renewal date"}` : "Membership canceled");
+    } catch (e) { toast(errMsg(e, "Could not cancel the membership.")); }
+  }
+
   async function cancel(m: Membership) {
+    const quote = earlyCancelQuote({
+      mode: m.early_cancel_mode,
+      flatCents: m.early_cancel_flat_cents,
+      monthlyPriceCents: m.price_cents,
+      minimumTermEndsAt: m.minimum_term_ends_at,
+    });
+    if (quote.state === "fee") {
+      setChargeFee(false);
+      setFeeFor(m);
+      return;
+    }
     const when = m.current_period_end ? fmtDate(m.current_period_end) : "the end of the paid period";
     const message = m.status === "active"
       ? `This stops automatic renewal. ${customerById(m.customer_id)?.name ?? "They"} keep member pricing until ${when}, and the card is not charged again.`
       : "This cancels the membership now. A failed renewal will not be retried.";
     if (!(await ask({ title: "Cancel this membership?", message, confirmLabel: "Cancel membership", danger: true }))) return;
-    try {
-      if (live) await callMembership({ action: "cancel", membership_id: m.id });
-      else await store.saveRow("memberships", { ...m, status: "canceled", cancel_at_period_end: false });
-      await refresh();
-      toast(m.status === "active" ? `Membership will cancel on ${m.current_period_end ? fmtDate(m.current_period_end) : "the renewal date"}` : "Membership canceled");
-    } catch (e) { toast(errMsg(e, "Could not cancel the membership.")); }
+    await finishCancel(m, false);
   }
 
   async function endNow(m: Membership) {
@@ -592,7 +632,7 @@ export default function Memberships() {
                   {pays.length > 0 && (
                     <div className="small" style={{ marginTop: 6 }}>
                       {pays.slice(0, 3).map((p) => (
-                        <div key={p.id} className="muted">{fmtDate(p.paid_at)} · {money(p.amount_cents)}{p.refunded_cents >= p.amount_cents ? " · Refunded" : p.refunded_cents > 0 ? ` · Refunded ${money(p.refunded_cents)}` : ""}</div>
+                        <div key={p.id} className="muted">{fmtDate(p.paid_at)} · {p.kind === "early_cancel" ? "Early-cancel fee · " : ""}{money(p.amount_cents)}{p.refunded_cents >= p.amount_cents ? " · Refunded" : p.refunded_cents > 0 ? ` · Refunded ${money(p.refunded_cents)}` : ""}</div>
                       ))}
                       {pays.length > 3 && <div className="muted">{pays.length - 3} earlier payment{pays.length - 3 === 1 ? "" : "s"}</div>}
                     </div>
@@ -625,6 +665,19 @@ export default function Memberships() {
       {edit && <PlanForm plan={edit === "new" ? undefined : edit} rules={membershipRules} onClose={() => setEdit(null)} />}
       {enroll != null && <EnrollForm customerId={enroll} onClose={() => setEnroll(null)} />}
       {refundFor && <RefundForm membership={refundFor} payments={paymentsFor(refundFor.id, membershipPayments)} onClose={() => setRefundFor(null)} />}
+      {feeFor && (
+        <Sheet title="Cancel this membership?" onClose={() => setFeeFor(null)}>
+          <div className="stack">
+            <p className="small">Cancel stays free. Check the box only if you also want to charge the early-cancel fee they agreed to.</p>
+            <label className="check-row">
+              <input type="checkbox" checked={chargeFee} onChange={(e) => setChargeFee(e.target.checked)} />
+              Charge the early-cancel fee ({money(earlyCancelQuote({ mode: feeFor.early_cancel_mode, flatCents: feeFor.early_cancel_flat_cents, monthlyPriceCents: feeFor.price_cents, minimumTermEndsAt: feeFor.minimum_term_ends_at }).cents)})
+            </label>
+            <div className="small muted">The fee is charged to the card on file on your Stripe account. The membership is canceled only after that charge succeeds. End now stays free.</div>
+            <button className="btn danger block" type="button" onClick={() => void finishCancel(feeFor, chargeFee)}>{chargeFee ? "Charge fee and cancel" : "Cancel with no fee"}</button>
+          </div>
+        </Sheet>
+      )}
       {cardsFor && (
         <Sheet title="Report Cards" onClose={() => setCardsFor(null)}>
           <div className="stack">

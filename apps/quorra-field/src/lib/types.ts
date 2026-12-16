@@ -216,6 +216,8 @@ export interface MembershipPlan {
   visit_interval_months: number | null;
   visit_job_type_id?: string | null;
   minimum_months?: number | null;
+  early_cancel_mode?: "none" | "flat" | "remaining";
+  early_cancel_flat_cents?: number | null;
   visit_price_cents: number;
   stripe_product_id?: string | null;
   stripe_price_month_id?: string | null;
@@ -245,6 +247,8 @@ export interface Membership {
   canceled_at?: string | null;
   service_plan_id: string | null;
   minimum_term_ends_at?: string | null;
+  early_cancel_mode?: "none" | "flat" | "remaining";
+  early_cancel_flat_cents?: number | null;
 }
 
 /** A paid membership invoice, and how much of that charge has been refunded. */
@@ -255,6 +259,7 @@ export interface MembershipPayment {
   amount_cents: number;
   refunded_cents: number;
   paid_at: string;
+  kind?: "renewal" | "early_cancel";
 }
 
 export type Role = "Owner" | "Manager" | "Technician" | "Office" | "Sales";

@@ -1,5 +1,6 @@
 import type { LineItem, PriceCategory } from "./types";
 import { lineTotal, money } from "./money";
+import { earlyCancelTermsSentence } from "../../supabase/functions/_shared/membershipVisit";
 
 export type MemberInterval = "month" | "year";
 export type MembershipStatus = "incomplete" | "active" | "past_due" | "canceled";
@@ -41,12 +42,13 @@ export function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-export function renewalTerms(input: { planName: string; priceCents: number; interval: MemberInterval; minimumMonths?: number | null }): string {
+export function renewalTerms(input: { planName: string; priceCents: number; interval: MemberInterval; minimumMonths?: number | null; earlyCancelMode?: string | null; earlyCancelFlatCents?: number | null }): string {
   const price = dollars(input.priceCents);
   const every = input.interval === "year" ? "year" : "month";
   const months = input.interval === "month" ? Math.floor(Number(input.minimumMonths) || 0) : 0;
   if (months > 0) {
-    return `${input.planName} renews automatically at ${price} every month. You agree to a minimum term of ${months} months. Your card is charged today and again each month. You can cancel online after that term ends. Until then the membership continues. After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
+    const leave = earlyCancelTermsSentence(input.earlyCancelMode, input.earlyCancelFlatCents);
+    return `${input.planName} renews automatically at ${price} every month. You agree to a minimum term of ${months} months. Your card is charged today and again each month. ${leave} After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
   }
   return `${input.planName} renews automatically at ${price} every ${every} until you cancel. Your card is charged today and again at the start of each ${every}. You can cancel online anytime from your customer portal. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
 }
