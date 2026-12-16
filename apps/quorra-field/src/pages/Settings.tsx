@@ -273,9 +273,9 @@ function VisitCloseoutCard() {
   return (
     <div className="card stack">
       <div className="card-title" style={{ margin: 0 }}>End of every job</div>
-      <p className="small muted" style={{ margin: 0 }}>When a job is completed, ask whether a report card was left and whether a care plan was offered. This is on until you turn it off.</p>
-      <label className="check-row"><input type="checkbox" checked={enabled} disabled={!checklistReady} onChange={(e) => void save({ visit_closeout_enabled: e.target.checked, visit_closeout_required: e.target.checked ? required : false })} /> Ask “Report Card left?” and “Care Plan offered?”</label>
-      <label className="check-row"><input type="checkbox" checked={enabled && required} disabled={!checklistReady || !enabled} onChange={(e) => void save({ visit_closeout_required: e.target.checked })} /> Require an answer before the job can be completed</label>
+      <p className="small muted" style={{ margin: 0 }}>When a job is completed, Report Card left is asked only if that job’s checklist builds a Report Card. Care Plan offered is asked only when the customer is not an active member. If neither applies, the job completes without these questions.</p>
+      <label className="check-row"><input type="checkbox" checked={enabled} disabled={!checklistReady} onChange={(e) => void save({ visit_closeout_enabled: e.target.checked, visit_closeout_required: e.target.checked ? required : false })} /> Ask the end-of-job questions</label>
+      <label className="check-row"><input type="checkbox" checked={enabled && required} disabled={!checklistReady || !enabled} onChange={(e) => void save({ visit_closeout_required: e.target.checked })} /> Require an answer to each question that applies</label>
       {!checklistReady && <div className="small muted">The questions are saved after the latest database update is applied.</div>}
     </div>
   );

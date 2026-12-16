@@ -5,7 +5,7 @@ import type {
 import { type Store, uid } from "./store";
 import { addDays, startOfDay } from "./dates";
 import { invoiceTotals, amountPaid } from "./money";
-import { checklistBlockMessage, closeoutRequired } from "./checklist";
+import { checklistBlockMessage, closeoutBlockMessage, closeoutQuestions, jobBuildsReport } from "./checklist";
 
 const KEY = "quorra-field-demo-v6";
 
@@ -335,6 +335,26 @@ function upsert<T extends { id: string }>(list: T[], item: New<T>): T {
   return full;
 }
 
+function demoCloseoutBlock(db: DB, job: Job): string | null {
+  const lists = (db.rows.job_checklists ?? []) as { job_id: string; item_count: number }[];
+  const checklist = lists.find((c) => c.job_id === job.id) ?? null;
+  const templates = (db.rows.checklist_templates ?? []) as { id: string; job_type_id: string }[];
+  const template = job.job_type_id ? templates.find((t) => t.job_type_id === job.job_type_id) ?? null : null;
+  const templateItems = (db.rows.checklist_template_items ?? []) as { template_id: string }[];
+  const reports = (db.rows.job_reports ?? []) as { job_id: string }[];
+  const members = (db.rows.memberships ?? []) as { customer_id: string; status: string }[];
+  const ask = closeoutQuestions({
+    business: db.business,
+    buildsReport: jobBuildsReport({
+      checklist,
+      templateItemCount: template ? templateItems.filter((i) => i.template_id === template.id).length : 0,
+      hasReport: reports.some((r) => r.job_id === job.id),
+    }),
+    activeMember: members.some((m) => m.customer_id === job.customer_id && m.status === "active"),
+  });
+  return closeoutBlockMessage(db.business, job, ask);
+}
+
 export function createDemoStore(): Store {
   let db = load();
   const save = () => persist(db);
@@ -422,7 +442,7 @@ export function createDemoStore(): Store {
       if (inv && amountPaid(inv.id, db.payments) >= invoiceTotals(inv).total) {
         inv.status = "paid";
         const job = db.jobs.find((j) => j.id === inv.job_id);
-        const holdForCloseout = Boolean(job && closeoutRequired(db.business) && (job.report_card_left == null || job.care_plan_offered == null));
+        const holdForCloseout = Boolean(job && demoCloseoutBlock(db, job));
         if (job && job.status !== "canceled" && !holdForCloseout) job.status = "completed";
         if (!holdForCloseout) for (const l of (db.rows.leads ?? []) as { job_id: string | null; stage: string }[]) if (inv.job_id && l.job_id === inv.job_id && l.stage === "work_order") l.stage = "completed";
       }

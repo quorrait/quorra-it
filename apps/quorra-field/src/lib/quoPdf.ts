@@ -3,7 +3,7 @@
  * A PDF text therefore sends the customer's existing secure document link (quote view or invoice portal).
  */
 export function quoPdfText(o: { kind: "quote" | "invoice" | "report"; title?: string; amount?: string; link: string }): string {
-  const noun = o.kind === "invoice" ? "invoice" : o.kind === "report" ? "report" : "quote";
+  const noun = o.kind === "invoice" ? "invoice" : o.kind === "report" ? "Report Card" : "quote";
   const title = (o.title ?? "").trim();
   const amount = (o.amount ?? "").trim();
   const what = [title ? `for ${title}` : "", amount ? `(${amount})` : ""].filter(Boolean).join(" ");

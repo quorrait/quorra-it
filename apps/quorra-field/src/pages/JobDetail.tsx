@@ -16,7 +16,8 @@ import { jobEvents } from "../lib/jobEvents";
 import { amountPaid } from "../lib/money";
 import type { JobStatus } from "../lib/types";
 import { reviewBody, reviewRequest } from "../lib/review";
-import { CLOSEOUT_BLOCK_MESSAGE, closeoutEnabled, closeoutRequired } from "../lib/checklist";
+import { closeoutBlockMessage, closeoutQuestions, closeoutRequired, jobBuildsReport } from "../lib/checklist";
+import { activeMember } from "../lib/membership";
 import ChecklistGate, { useChecklistBlock } from "../components/ChecklistGate";
 import MemberMark from "../components/MemberMark";
 import ReportList from "../components/ReportList";
@@ -25,7 +26,7 @@ import { quoTextingOn } from "../lib/integrationCard";
 
 export default function JobDetail() {
   const { id } = useParams();
-  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, jobChecklists, jobReports } = useData();
+  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, checklistTemplates, checklistTemplateItems, jobChecklists, jobReports, memberships } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -53,7 +54,19 @@ export default function JobDetail() {
   const jobEstimate = estimates.filter((e) => e.job_id === job.id).sort((a, b) => b.number - a.number)[0];
   const maps = `https://maps.google.com/?q=${encodeURIComponent(job.address)}`;
   const typeName = jobTypes.find((t) => t.id === job.job_type_id)?.name;
-  const askCloseout = checklistReady && closeoutEnabled(business);
+  const jobChecklist = jobChecklists.find((c) => c.job_id === job.id) ?? null;
+  const checklistTemplate = job.job_type_id ? checklistTemplates.find((t) => t.job_type_id === job.job_type_id) ?? null : null;
+  const jobReportCards = jobReports.filter((r) => r.job_id === job.id);
+  const closeoutAsk = checklistReady ? closeoutQuestions({
+    business,
+    buildsReport: jobBuildsReport({
+      checklist: jobChecklist,
+      templateItemCount: checklistTemplate ? checklistTemplateItems.filter((item) => item.template_id === checklistTemplate.id).length : 0,
+      hasReport: jobReportCards.length > 0,
+    }),
+    activeMember: Boolean(activeMember(job.customer_id, memberships)),
+  }) : { reportCard: false, carePlan: false };
+  const askCloseout = closeoutAsk.reportCard || closeoutAsk.carePlan;
 
   const quoted = quotedMinutes(job);
   function openTiming() {
@@ -68,13 +81,19 @@ export default function JobDetail() {
     const card = answers ? answers.card : cardLeft;
     const offered = answers ? answers.offered : planOffered;
     if (complete && block) return toast(block);
-    if (complete && askCloseout && closeoutRequired(business) && (card == null || offered == null)) return toast(CLOSEOUT_BLOCK_MESSAGE);
+    const closeoutAnswers = {
+      report_card_left: closeoutAsk.reportCard ? card : job!.report_card_left,
+      care_plan_offered: closeoutAsk.carePlan ? offered : job!.care_plan_offered,
+    };
+    const closeout = complete ? closeoutBlockMessage(business, closeoutAnswers, closeoutAsk) : null;
+    if (closeout) return toast(closeout);
     try {
       await store.saveJob({
         ...job!,
         status: complete ? "completed" : job!.status,
         actual_minutes: total,
-        ...(complete && askCloseout ? { report_card_left: card, care_plan_offered: offered } : {}),
+        ...(complete && closeoutAsk.reportCard ? { report_card_left: card } : {}),
+        ...(complete && closeoutAsk.carePlan ? { care_plan_offered: offered } : {}),
       });
       await refresh();
       setTiming(false);
@@ -148,9 +167,18 @@ export default function JobDetail() {
         <button className="btn good block" style={{ minHeight: 54 }} onClick={openTiming}>{Icon.check} Mark complete</button>
       )}
       {block && <ChecklistGate jobId={job.id} />}
-      {checklistReady && (job.job_type_id || jobChecklists.some((c) => c.job_id === job.id)) && (
+      {checklistReady && (job.job_type_id || jobChecklist) && (
         <Link className="btn dark block" style={{ minHeight: 54 }} to={`/jobs/${job.id}/checklist`}>Visit checklist</Link>
       )}
+      {(jobReportCards.length > 0 || jobChecklist?.status === "submitted") && (
+        <button className="btn dark block" style={{ minHeight: 54 }} type="button" onClick={() => document.getElementById("report-card")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Report Card</button>
+      )}
+      <ReportList
+        reports={jobReportCards}
+        customer={customer}
+        title="Report Card"
+        empty={jobChecklist?.status === "submitted" ? "The checklist is submitted. The Report Card is not saved yet." : undefined}
+      />
 
       {(job.status === "completed" || job.status === "in_progress") && (
         <div className="card stack">
@@ -164,7 +192,7 @@ export default function JobDetail() {
           </div>
           {job.actual_minutes != null && <div className="small muted">{fmtVariance(job.actual_minutes, quoted)}</div>}
           {job.status === "completed" && customerById(job.customer_id) && (
-            <div className="row wrap">
+            <div className="job-actions">
               <button className="btn" onClick={() => { const c = customerById(job.customer_id)!; const body = reviewBody(business, c); if (!body) return toast("Add your Google review link in Settings first"); if (quoOn) setTextAsk({ phone: c.phone, body, title: "Ask for a review?" }); else location.href = reviewRequest(business, c, "text") ?? ""; }}>Ask for a review (text)</button>
               <button className="btn" onClick={() => { const c = customerById(job.customer_id)!; const href = reviewRequest(business, c, "email"); if (!href) return toast("Add your Google review link in Settings first"); location.href = href; }}>Ask for a review (email)</button>
             </div>
@@ -202,18 +230,17 @@ export default function JobDetail() {
           <a className="btn" href={maps} target="_blank" rel="noopener">{Icon.pin} Navigate</a>
           <a className="btn" href={streetHref || streetViewUrl(job.address ?? "", null)} target="_blank" rel="noopener">Street View</a>
         </div>
-        {job.status === "completed" && askCloseout && job.report_card_left == null && job.care_plan_offered == null && <div className="small muted">Report Card left and Care Plan offered were not recorded.</div>}
+        {job.status === "completed" && closeoutAsk.reportCard && job.report_card_left == null && <div className="small muted">Report Card left was not recorded.</div>}
+        {job.status === "completed" && closeoutAsk.carePlan && job.care_plan_offered == null && <div className="small muted">Care Plan offered was not recorded.</div>}
         {(job.report_card_left != null || job.care_plan_offered != null) && (
           <div className="small">
-            <div>Report Card left? <b>{job.report_card_left ? "Yes" : "No"}</b></div>
-            <div>Care Plan offered? <b>{job.care_plan_offered ? "Yes" : "No"}</b></div>
+            {job.report_card_left != null && <div>Report Card left? <b>{job.report_card_left ? "Yes" : "No"}</b></div>}
+            {job.care_plan_offered != null && <div>Care Plan offered? <b>{job.care_plan_offered ? "Yes" : "No"}</b></div>}
           </div>
         )}
         {job.assigned_to && <div className="small muted">Assigned to <b>{job.assigned_to}</b></div>}
         {job.description && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{job.description}</p>}
       </div>
-
-      <ReportList reports={jobReports.filter((r) => r.job_id === job.id)} customer={customer} />
 
       {can("invoices") && <div className="card flush">
         <div className="row between" style={{ padding: "16px 16px 8px" }}>
@@ -232,7 +259,7 @@ export default function JobDetail() {
         </div>
       </div>}
 
-      <div className="row wrap">
+      <div className="job-actions">
         {(job.status === "scheduled") && <button className="btn grow primary" onClick={() => { const loc = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }; const start = job.start_at ? loc(job.start_at) : loc(new Date().toISOString()); const end = job.end_at ? loc(job.end_at) : loc(new Date(Date.now() + 2 * 3600_000).toISOString()); setResched({ start, end, tell: Boolean(job.start_at) }); }}>{job.unscheduled || !job.start_at ? "Schedule" : "Reschedule"}</button>}
         <button className="btn grow" onClick={() => setEditing(true)}>Edit job</button>
         <button className="btn grow" onClick={() => downloadIcs(`${job.title}.ics`, buildIcs(job.title, jobEvents([job], customerById)))}>Add to calendar</button>
@@ -289,17 +316,25 @@ export default function JobDetail() {
             </div>
             {job.status !== "completed" && askCloseout && (
               <div className="stack">
-                <div className="bold">Report Card left?</div>
-                <div className="seg" style={{ display: "flex" }}>
-                  <button type="button" className={cardLeft === true ? "on" : ""} onClick={() => setCardLeft(true)}>Yes</button>
-                  <button type="button" className={cardLeft === false ? "on" : ""} onClick={() => setCardLeft(false)}>No</button>
-                </div>
-                <div className="bold">Care Plan offered?</div>
-                <div className="seg" style={{ display: "flex" }}>
-                  <button type="button" className={planOffered === true ? "on" : ""} onClick={() => setPlanOffered(true)}>Yes</button>
-                  <button type="button" className={planOffered === false ? "on" : ""} onClick={() => setPlanOffered(false)}>No</button>
-                </div>
-                {closeoutRequired(business) && <div className="small muted">Both answers are required for this business.</div>}
+                {closeoutAsk.reportCard && (
+                  <>
+                    <div className="bold">Report Card left?</div>
+                    <div className="seg" style={{ display: "flex" }}>
+                      <button type="button" className={cardLeft === true ? "on" : ""} onClick={() => setCardLeft(true)}>Yes</button>
+                      <button type="button" className={cardLeft === false ? "on" : ""} onClick={() => setCardLeft(false)}>No</button>
+                    </div>
+                  </>
+                )}
+                {closeoutAsk.carePlan && (
+                  <>
+                    <div className="bold">Care Plan offered?</div>
+                    <div className="seg" style={{ display: "flex" }}>
+                      <button type="button" className={planOffered === true ? "on" : ""} onClick={() => setPlanOffered(true)}>Yes</button>
+                      <button type="button" className={planOffered === false ? "on" : ""} onClick={() => setPlanOffered(false)}>No</button>
+                    </div>
+                  </>
+                )}
+                {closeoutRequired(business) && <div className="small muted">{closeoutAsk.reportCard && closeoutAsk.carePlan ? "Both answers are required for this business." : "An answer is required for this business."}</div>}
               </div>
             )}
             <button className="btn good block" onClick={() => void saveTime(job.status !== "completed")}>{job.status === "completed" ? "Save time" : "Complete job"}</button>

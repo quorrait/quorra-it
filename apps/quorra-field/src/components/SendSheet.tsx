@@ -29,7 +29,7 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
   const [mode, setMode] = useState<Mode | null>(null);
   const [busy, setBusy] = useState<"" | "email" | "quo">("");
   const [problem, setProblem] = useState<string | null>(null);
-  const noun = kind === "invoice" ? "invoice" : kind === "report" ? "report" : "quote";
+  const noun = kind === "invoice" ? "invoice" : kind === "report" ? "Report Card" : "quote";
   const enc = encodeURIComponent;
   const slots = canOffer ? draftsToSlots(drafts, tz) : [];
   const labels = offerLabels(slots, tz);
@@ -150,7 +150,7 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
   }
 
   const modes: { id: Mode; label: string; hint: string }[] = [
-    { id: "portal", label: "Customer portal", hint: kind === "report" ? "A link to their page, where this report is listed" : kind === "quote" ? (labels.length ? "A link where they pick one of the times you offered" : "A link where they accept it and pick a time") : "A link where they view it and pay by card" },
+    { id: "portal", label: "Customer portal", hint: kind === "report" ? "A link to their page, where this Report Card is listed" : kind === "quote" ? (labels.length ? "A link where they pick one of the times you offered" : "A link where they accept it and pick a time") : "A link where they view it and pay by card" },
     { id: "plain", label: "Plain text", hint: "The details written out in a simple message" },
     { id: "pdf", label: "PDF", hint: "A PDF copy of the document" },
   ];

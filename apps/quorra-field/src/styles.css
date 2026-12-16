@@ -120,6 +120,7 @@ h1, h2, h3, p { margin: 0; }
 .row { display: flex; align-items: center; gap: 10px; }
 .row.between { justify-content: space-between; }
 .row.wrap { flex-wrap: wrap; }
+.row.wrap > .btn { flex: 1 1 140px; min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .grow { flex: 1; min-width: 0; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
@@ -641,12 +642,27 @@ input, textarea, select, [contenteditable] { caret-color: auto; }
 .checklist-page .check-item { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--line); }
 .check-section { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 800; margin-top: 8px; }
 .choice-stack { display: grid; gap: 8px; }
-.choice-stack button { min-height: 52px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font-weight: 700; font-size: 16px; color: var(--ink); }
+.choice-stack button { min-height: 52px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font-weight: 700; font-size: 16px; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
 .choice-stack button.on { background: var(--brand, #ea580c); color: #fff; border-color: transparent; }
 .choice-stack button.warn.on { background: #b45309; }
 .choice-stack button:disabled { opacity: 0.7; }
 .num-input { font-size: 28px; font-weight: 800; min-height: 64px; }
 .progress-line { height: 8px; background: #eceff3; border-radius: 99px; overflow: hidden; }
+.job-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.job-actions > .btn { width: 100%; min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: center; padding: 10px 14px; }
+@media (max-width: 720px) {
+  .job-actions { grid-template-columns: 1fr 1fr; }
+  .house-actions { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 520px) { .house-actions { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .job-actions { grid-template-columns: 1fr; } }
+.report-card .report-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.report-card .report-head .bold { min-width: 0; overflow-wrap: anywhere; }
+.report-card .report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.report-card .report-actions > .btn { flex: 1 1 120px; min-width: 0; white-space: normal; }
+@media (max-width: 720px) { .report-card .report-head { flex-direction: column; } }
+.check-item, .checklist-page { min-width: 0; }
+.checklist-page .page-title, .checklist-page .page-sub { overflow-wrap: anywhere; }
 .progress-line span { display: block; height: 100%; background: var(--good); }
 .check-photo { display: grid; gap: 6px; width: 120px; }
 .check-photo img { width: 120px; height: 90px; object-fit: cover; border-radius: 10px; background: #eceff3; }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Spinner, useToast } from "../components/ui";
 import { useData } from "../lib/app";
 import { CHOICE_RESULTS, asNumber, checklistProgress, checklistProgressLabel, guidanceMessage, itemDone, itemGaps, resultAfterNumber, type ChoiceResult } from "../lib/checklist";
@@ -25,6 +25,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 export default function JobChecklist() {
   const { id } = useParams();
+  const nav = useNavigate();
   const { loading, jobs, jobTypes, checklistTemplates, business, customerById, store, refresh, me, checklistReady } = useData();
   const toast = useToast();
   const [items, setItems] = useState<JobChecklistItem[]>([]);
@@ -187,20 +188,22 @@ export default function JobChecklist() {
       const row = checklist;
       if (row) {
         const tpl = checklistTemplates.find((t) => t.id === row.template_id);
-        const typeNameNow = jobTypes.find((t) => t.id === job?.job_type_id)?.name ?? tpl?.name ?? "Visit report";
+        const typeNameNow = jobTypes.find((t) => t.id === job?.job_type_id)?.name ?? tpl?.name ?? "Report Card";
         try {
           await publishVisitReport({
             store, business, job: job!, customer: customerById(job!.customer_id), checklist: { ...row, status: "submitted" },
             templateName: tpl?.name || typeNameNow, templateTitle: tpl?.report_title, items: latest.current, photos, photoData: preview,
           });
         } catch (e) {
-          toast(errMsg(e, "Checklist submitted. The report could not be saved."));
+          await refresh();
+          toast(errMsg(e, "Checklist submitted. The Report Card could not be saved."));
+          nav(`/jobs/${job!.id}`);
+          return;
         }
       }
       await refresh();
-      setStatus("submitted");
-      setSubmitted(`${me.name || "You"} · just now`);
       toast("Checklist submitted");
+      nav(`/jobs/${job!.id}`);
     } catch (e) {
       toast(errMsg(e, "Could not submit"));
     }

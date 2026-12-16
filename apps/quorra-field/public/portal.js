@@ -137,11 +137,11 @@
   function reportsHtml(d) {
     var rows = d.reports || [];
     if (!rows.length) return "";
-    var h = '<div class="card"><h2>Reports</h2>';
+    var h = '<div class="card"><h2>Report Cards</h2>';
     rows.forEach(function (r) {
       var score = r.score_percent == null ? "" : '<b>' + esc(r.score_percent) + "%</b>";
-      h += '<div class="row"><div><b>' + esc(r.title || "Visit report") + "</b>" + (score ? " " + score : "") + '<div class="muted">' + esc(fmt(r.created_at)) + "</div></div>";
-      if (r.url) h += '<div class="right"><a class="btn alt" href="' + esc(r.url) + '" target="_blank" rel="noopener">View PDF</a></div>';
+      h += '<div class="row report"><div><b>' + esc(r.title || "Report Card") + "</b>" + (score ? " " + score : "") + '<div class="muted">' + esc(fmt(r.created_at)) + "</div></div>";
+      if (r.url) h += '<div class="right"><a class="btn alt" href="' + esc(r.url) + '" target="_blank" rel="noopener">Open Report Card</a></div>';
       h += "</div>";
     });
     return h + "</div>";

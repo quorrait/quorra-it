@@ -63,6 +63,7 @@ test("the Care Plan starter report has the whole-home title", () => {
   assert.equal(CARE_PLAN_YEARLY_EXAMPLE.reportTitle, CARE_PLAN_REPORT_TITLE);
   assert.equal(reportTitle(CARE_PLAN_YEARLY_EXAMPLE.reportTitle, CARE_PLAN_YEARLY_EXAMPLE.name), CARE_PLAN_REPORT_TITLE);
   assert.equal(reportTitle("", "Water heater"), "Water heater");
+  assert.equal(reportTitle("", ""), "Report Card");
   const sql = readFileSync(new URL("../supabase/migrations/0079_health_reports_and_visits.sql", import.meta.url), "utf8");
   assert.match(sql, /create table public.job_reports/);
   assert.match(sql, /unique \(membership_id, year_start\)/);
