@@ -193,6 +193,13 @@ test("the plumbing example is a labeled starting template and is not seeded", ()
   assert.match(reportSql, /perform public.save_checklist_report\(c.id\)/);
   assert.match(reportSql, /c.owner_id/);
   assert.doesNotMatch(reportSql, /delete from public.job_reports/i);
+  const locked = readFileSync(new URL("../supabase/migrations/0083_save_checklist_report_owner_check.sql", import.meta.url), "utf8");
+  assert.match(locked, /set search_path = public/);
+  assert.match(locked, /c\.owner_id is distinct from public\.account_id\(\)/);
+  assert.match(locked, /auth\.role\(\) is distinct from 'service_role'/);
+  assert.match(locked, /revoke all on function public\.save_checklist_report\(uuid\) from public, anon, authenticated/);
+  assert.match(locked, /grant execute on function public\.save_checklist_report\(uuid\) to service_role/);
+  assert.doesNotMatch(locked, /grant execute on function public\.save_checklist_report\(uuid\) to authenticated/);
 });
 
 test("checklist photos live in a private business folder", () => {
