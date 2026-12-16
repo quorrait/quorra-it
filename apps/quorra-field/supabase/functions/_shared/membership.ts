@@ -12,7 +12,7 @@ import { checkoutBrandFromAccount, createBrandedCheckout } from "./connectBrandi
 import { endsMembershipNow, invoicePaymentRefs, refundRequestCents, RefundAmountError } from "./membershipMoney.ts";
 import { customerManageUrl, managePlanAgainSentence } from "./managePlan.ts";
 import { PUBLIC_SITE_URL } from "./publicUrl.ts";
-import { membershipYearStart, minimumTermEndsAt, minimumTermMessage, minimumTermStillOpen } from "./membershipVisit.ts";
+import { earlyCancelQuote, earlyCancelTermsSentence, membershipYearStart, minimumTermEndsAt, minimumTermMessage, minimumTermStillOpen, type EarlyCancelQuote } from "./membershipVisit.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
@@ -22,12 +22,13 @@ export type MemberInterval = "month" | "year";
 type Db = SupabaseClient;
 type Row = Record<string, unknown>;
 
-export function renewalTerms(planName: string, priceCents: number, interval: MemberInterval, minimumMonths?: number | null): string {
+export function renewalTerms(planName: string, priceCents: number, interval: MemberInterval, minimumMonths?: number | null, early?: { mode?: unknown; flatCents?: number | null }): string {
   const price = `$${(priceCents / 100).toFixed(2)}`;
   const every = interval === "year" ? "year" : "month";
   const months = interval === "month" ? Math.floor(Number(minimumMonths) || 0) : 0;
   if (months > 0) {
-    return `${planName} renews automatically at ${price} every month. You agree to a minimum term of ${months} months. Your card is charged today and again each month. You can cancel online after that term ends. Until then the membership continues. After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
+    const leave = earlyCancelTermsSentence(early?.mode, early?.flatCents);
+    return `${planName} renews automatically at ${price} every month. You agree to a minimum term of ${months} months. Your card is charged today and again each month. ${leave} After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
   }
   return `${planName} renews automatically at ${price} every ${every} until you cancel. Your card is charged today and again at the start of each ${every}. You can cancel online anytime from your customer portal. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
 }
@@ -263,13 +264,16 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
   const priced = await withStripe(() => ensurePrice(stripe, db, account, plan, input.interval));
   const minMonths = input.interval === "month" ? Math.floor(Number(plan.minimum_months) || 0) : 0;
   const termEnds = minMonths > 0 ? minimumTermEndsAt(now, minMonths) : null;
+  const earlyMode = minMonths > 0 ? (plan.early_cancel_mode === "flat" || plan.early_cancel_mode === "remaining" ? plan.early_cancel_mode : "none") : "none";
+  const earlyFlat = earlyMode === "flat" ? Math.floor(Number(plan.early_cancel_flat_cents) || 0) : null;
+  const early = { mode: earlyMode, flatCents: earlyFlat };
   const meta = {
     kind: "membership",
     owner_id: input.ownerId,
     customer_id: input.customerId,
     plan_id: input.planId,
     membership_id: String(membership.id),
-    ...(minMonths > 0 && termEnds ? { minimum_months: String(minMonths), minimum_term_ends_at: termEnds } : {}),
+    ...(minMonths > 0 && termEnds ? { minimum_months: String(minMonths), minimum_term_ends_at: termEnds, early_cancel_mode: earlyMode } : {}),
   };
   const back = input.returnUrl;
   const success = checkoutPaidUrl(`${back}${back.includes("?") ? "&" : "?"}membership=1`);
@@ -283,7 +287,7 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
       line_items: [{ price: priced.priceId, quantity: 1 }],
       metadata: meta,
       subscription_data: { metadata: meta, description: `${plan.name} membership` },
-      custom_text: { submit: { message: renewalTerms(String(plan.name), cents, input.interval, minMonths).slice(0, 1200) } },
+      custom_text: { submit: { message: renewalTerms(String(plan.name), cents, input.interval, minMonths, early).slice(0, 1200) } },
       success_url: success,
       cancel_url: back,
       ...(extra.branding_settings ? { branding_settings: extra.branding_settings } : {}),
@@ -300,13 +304,13 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
     stripe_customer_id: stripeCustomerId,
     stripe_checkout_session_id: session.id,
     price_cents: cents,
-    ...(termEnds ? { minimum_term_ends_at: termEnds } : {}),
+    ...(termEnds ? { minimum_term_ends_at: termEnds, early_cancel_mode: earlyMode, early_cancel_flat_cents: earlyFlat && earlyFlat > 0 ? earlyFlat : null } : { early_cancel_mode: "none", early_cancel_flat_cents: null }),
   }).eq("id", membership.id);
   if (saveErr) throw saveErr;
 
   if (input.sendEmail && String(customer.email ?? "").trim()) {
     const brand = String(biz.name || "Your contractor");
-    const terms = renewalTerms(String(plan.name), cents, input.interval, minMonths);
+    const terms = renewalTerms(String(plan.name), cents, input.interval, minMonths, early);
     try {
       await sendEmail({
         to: String(customer.email),
@@ -422,7 +426,7 @@ export async function cancelCustomerMembership(
   db: Db,
   ownerId: string,
   membershipId: string,
-  opts?: { immediate?: boolean; requireScheduled?: boolean; atPeriodEnd?: boolean },
+  opts?: { immediate?: boolean; requireScheduled?: boolean; atPeriodEnd?: boolean; skipMinimumTerm?: boolean },
 ): Promise<{ status: string; cancel_at_period_end: boolean; current_period_end: string | null }> {
   const biz = await businessFor(db, ownerId);
   const account = String(biz.stripe_account_id ?? "");
@@ -436,7 +440,8 @@ export async function cancelCustomerMembership(
     throw new HttpError(400, "This membership is still set to renew. Cancel it first, or refund the full payment and cancel.");
   }
   // Customer self-cancel only. Staff cancel and End now do not pass atPeriodEnd.
-  if (opts?.atPeriodEnd === true) {
+  // skipMinimumTerm is set only after an early-cancel fee has already been charged.
+  if (opts?.atPeriodEnd === true && opts.skipMinimumTerm !== true) {
     const ends = typeof membership.minimum_term_ends_at === "string" ? membership.minimum_term_ends_at : null;
     if (minimumTermStillOpen(ends)) {
       const { data: termPlan } = await db.from("membership_plans").select("minimum_months").eq("id", membership.plan_id).maybeSingle();
@@ -507,6 +512,7 @@ interface SavedPayment {
   stripe_payment_intent_id: string | null;
   stripe_refund_id: string | null;
   paid_at: string;
+  kind?: "renewal" | "early_cancel";
 }
 
 function missingRelation(e: unknown): boolean {
@@ -551,11 +557,164 @@ async function upsertMembershipPayment(db: Db, row: SavedPayment, attempt = 0): 
     if (error) throw error;
     return;
   }
-  const { error } = await db.from("membership_payments").insert({ ...patch, owner_id: row.owner_id, membership_id: row.membership_id, customer_id: row.customer_id });
+  const { error } = await db.from("membership_payments").insert({ ...patch, owner_id: row.owner_id, membership_id: row.membership_id, customer_id: row.customer_id, kind: row.kind ?? "renewal" });
   if (error) {
     if ((error as { code?: string }).code === "23505" && attempt < 1) return upsertMembershipPayment(db, row, attempt + 1);
     throw error;
   }
+}
+
+const CARD_UPDATE_MESSAGE = "The card on file could not be charged. Update the card on this page, then try again. The membership was not canceled.";
+
+function quoteForMembership(membership: Row, now = new Date()): EarlyCancelQuote {
+  return earlyCancelQuote({
+    mode: membership.early_cancel_mode,
+    flatCents: typeof membership.early_cancel_flat_cents === "number" ? membership.early_cancel_flat_cents : null,
+    monthlyPriceCents: typeof membership.price_cents === "number" ? membership.price_cents : null,
+    minimumTermEndsAt: typeof membership.minimum_term_ends_at === "string" ? membership.minimum_term_ends_at : null,
+    now,
+  });
+}
+
+async function paymentMethodOnFile(stripe: Stripe, account: string, customerId: string, subscriptionId: string): Promise<string | null> {
+  if (subscriptionId) {
+    const sub = await stripe.subscriptions.retrieve(subscriptionId, { stripeAccount: account });
+    const onSub = typeof sub.default_payment_method === "string" ? sub.default_payment_method : sub.default_payment_method?.id;
+    if (onSub) return onSub;
+  }
+  const customer = await stripe.customers.retrieve(customerId, { stripeAccount: account });
+  if (!customer.deleted) {
+    const def = customer.invoice_settings?.default_payment_method;
+    const onCustomer = typeof def === "string" ? def : def?.id;
+    if (onCustomer) return onCustomer;
+  }
+  const methods = await stripe.paymentMethods.list({ customer: customerId, type: "card", limit: 1 }, { stripeAccount: account });
+  return methods.data[0]?.id ?? null;
+}
+
+/**
+ * Off-session charge on the contractor's connected account. No application fee.
+ * The subscription is canceled only after this returns.
+ */
+export async function chargeEarlyCancelFee(
+  stripe: Stripe,
+  db: Db,
+  ownerId: string,
+  membershipId: string,
+  actorName: string,
+): Promise<{ cents: number }> {
+  const biz = await businessFor(db, ownerId);
+  const account = requireConnected(biz);
+  const { data: membership, error } = await db.from("memberships").select("*").eq("id", membershipId).eq("owner_id", ownerId).maybeSingle();
+  if (error) throw error;
+  if (!membership) throw new HttpError(404, "Membership not found");
+  const quote = quoteForMembership(membership as Row);
+  if (quote.state !== "fee") throw new HttpError(400, "This membership has no early-cancellation fee.");
+  const customerId = String(membership.stripe_customer_id ?? "");
+  const subId = String(membership.stripe_subscription_id ?? "");
+  if (!customerId) throw new HttpError(400, CARD_UPDATE_MESSAGE);
+
+  const already = await db.from("membership_payments").select("id,amount_cents,refunded_cents,paid_at").eq("membership_id", membershipId).eq("kind", "early_cancel").order("paid_at", { ascending: false }).limit(1).maybeSingle();
+  if (!already.error && already.data && already.data.refunded_cents < already.data.amount_cents && already.data.amount_cents === quote.cents) {
+    const paidAt = new Date(String(already.data.paid_at)).getTime();
+    if (Number.isFinite(paidAt) && Date.now() - paidAt < 24 * 60 * 60 * 1000) return { cents: quote.cents };
+  }
+
+  const method = await withStripe(() => paymentMethodOnFile(stripe, account, customerId, subId));
+  if (!method) throw new HttpError(402, CARD_UPDATE_MESSAGE);
+  let intent: Stripe.PaymentIntent;
+  try {
+    intent = await withStripe(() => stripe.paymentIntents.create({
+      amount: quote.cents,
+      currency: "usd",
+      customer: customerId,
+      payment_method: method,
+      off_session: true,
+      confirm: true,
+      description: "Early-cancellation fee",
+      metadata: { kind: "membership_early_cancel", membership_id: membershipId, owner_id: ownerId },
+    }, {
+      stripeAccount: account,
+      idempotencyKey: `ecancel-${membershipId}-${method}-${quote.cents}`,
+    }));
+  } catch (e) {
+    console.error("early-cancel fee", e);
+    throw new HttpError(402, CARD_UPDATE_MESSAGE);
+  }
+  if (intent.status !== "succeeded") throw new HttpError(402, CARD_UPDATE_MESSAGE);
+  const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id ?? null;
+  try {
+    await upsertMembershipPayment(db, {
+      owner_id: ownerId,
+      membership_id: membershipId,
+      customer_id: String(membership.customer_id),
+      amount_cents: quote.cents,
+      refunded_cents: 0,
+      stripe_invoice_id: null,
+      stripe_charge_id: chargeId,
+      stripe_payment_intent_id: intent.id,
+      stripe_refund_id: null,
+      paid_at: new Date().toISOString(),
+      kind: "early_cancel",
+    });
+  } catch (e) {
+    console.error("early-cancel fee record", e);
+    throw new HttpError(500, "The card was charged, but Dispatch could not save the fee. Do not cancel again. Refresh and check the payment list.");
+  }
+  const { data: customer } = await db.from("customers").select("name,email,portal_token").eq("id", membership.customer_id).maybeSingle();
+  const who = String(customer?.name ?? "A member");
+  try {
+    await db.from("activity_log").insert({
+      owner_id: ownerId,
+      actor_name: actorName || "Customer",
+      kind: "change",
+      action: "charge",
+      entity: "memberships",
+      detail: `Early-cancel fee ${dollars(quote.cents)} for ${who}`.slice(0, 300),
+    });
+  } catch (e) {
+    console.error("early-cancel fee log", e);
+  }
+  try {
+    await notifyAccount(db, ownerId, {
+      title: "Early-cancellation fee charged",
+      body: `${who} was charged ${dollars(quote.cents)} to cancel during the minimum term.`,
+      link: "/memberships",
+    });
+  } catch (e) {
+    console.error("early-cancel fee notice", e);
+  }
+  try {
+    await sendEarlyCancelReceipt(db, membership as Row, biz, customer as Row | null, quote.cents);
+  } catch (e) {
+    console.error("early-cancel fee email", e);
+  }
+  return { cents: quote.cents };
+}
+
+async function sendEarlyCancelReceipt(db: Db, membership: Row, biz: Row, customer: Row | null, amountCents: number) {
+  const to = String(customer?.email ?? "").trim();
+  if (!to) return;
+  const brand = String(biz.name || "Your contractor");
+  const first = String(customer?.name ?? "").split(" ")[0] || "there";
+  const amt = dollars(amountCents);
+  const { data: plan } = await db.from("membership_plans").select("name").eq("id", membership.plan_id).maybeSingle();
+  const planName = String(plan?.name ?? "Membership");
+  await sendEmail({
+    to,
+    replyTo: String(biz.email || "") || undefined,
+    fromName: brand,
+    subject: `Receipt for your ${planName} early-cancellation fee`,
+    text: `Hi ${first}, we charged ${amt} to the card on file as the early-cancellation fee for ${planName}.\n\n${brand}`,
+    html: emailHtml({
+      brand,
+      style: getStyle(biz.email_templates),
+      heading: "Early-cancellation fee",
+      paragraphs: [`Hi ${first}, we charged the card on file for the early-cancellation fee on ${planName}.`],
+      rows: [{ label: "Amount paid", value: amt }, { label: "Plan", value: planName }, { label: "Date", value: longDate(new Date().toISOString()) }],
+      fine: biz.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email.",
+    }),
+  });
 }
 
 /**
@@ -564,6 +723,81 @@ async function upsertMembershipPayment(db: Db, row: SavedPayment, attempt = 0): 
  * Pass amountCents for a partial refund. Omit it for the full amount still left.
  * A full refund plus cancel deletes the subscription now. A partial refund stops renewal at period end.
  */
+async function refundRecordedCharge(
+  stripe: Stripe,
+  db: Db,
+  ownerId: string,
+  membership: Row,
+  account: string,
+  row: { amount_cents: number; refunded_cents: number; stripe_charge_id: string | null; stripe_payment_intent_id: string | null; paid_at: string },
+  input: { amountCents: number | null; cancel: boolean },
+): Promise<MembershipRefundResult> {
+  let chargeId = row.stripe_charge_id;
+  let paymentIntentId = row.stripe_payment_intent_id;
+  if (!chargeId && paymentIntentId) {
+    const pi = await withStripe(() => stripe.paymentIntents.retrieve(paymentIntentId as string, { stripeAccount: account }));
+    chargeId = typeof pi.latest_charge === "string" ? pi.latest_charge : pi.latest_charge?.id ?? null;
+    paymentIntentId = pi.id;
+  }
+  if (!chargeId && !paymentIntentId) throw new HttpError(400, "This fee has no card charge to refund.");
+  const charge = chargeId ? await withStripe(() => stripe.charges.retrieve(chargeId as string, { stripeAccount: account })) : null;
+  if (charge && charge.status !== "succeeded") throw new HttpError(400, "That charge has not settled, so it cannot be refunded yet.");
+  const chargeCents = charge?.amount ?? row.amount_cents;
+  const already = charge?.amount_refunded ?? row.refunded_cents;
+  let decided: { cents: number; full: boolean };
+  try {
+    decided = refundRequestCents({ chargeCents, alreadyRefundedCents: already, requestedCents: input.amountCents });
+  } catch (e) {
+    if (e instanceof RefundAmountError) throw new HttpError(400, e.message);
+    throw e;
+  }
+  const refund = await withStripe(() => stripe.refunds.create({
+    ...(charge ? { charge: charge.id } : { payment_intent: paymentIntentId as string }),
+    amount: decided.cents,
+    reason: "requested_by_customer",
+    metadata: { kind: "membership_early_cancel", membership_id: String(membership.id), owner_id: ownerId },
+  }, {
+    stripeAccount: account,
+    idempotencyKey: `mref-${membership.id}-${charge?.id || paymentIntentId}-${already}-${decided.cents}`,
+  }));
+  if (refund.status === "failed") throw new HttpError(400, "Stripe could not refund that charge. Check the balance on your Stripe account.");
+  const refundedCents = Math.min(chargeCents, already + (refund.amount ?? decided.cents));
+  await upsertMembershipPayment(db, {
+    owner_id: ownerId,
+    membership_id: String(membership.id),
+    customer_id: String(membership.customer_id),
+    amount_cents: chargeCents,
+    refunded_cents: refundedCents,
+    stripe_invoice_id: null,
+    stripe_charge_id: charge?.id ?? chargeId,
+    stripe_payment_intent_id: paymentIntentId,
+    stripe_refund_id: refund.id,
+    paid_at: row.paid_at,
+    kind: "early_cancel",
+  });
+  let cancelResult: { status: string; cancel_at_period_end: boolean; current_period_end: string | null } | null = null;
+  let cancelError: string | null = null;
+  if (input.cancel) {
+    try {
+      const immediate = endsMembershipNow({ status: String(membership.status), cancel: true, fullRefund: decided.full });
+      cancelResult = await cancelCustomerMembership(stripe, db, ownerId, String(membership.id), { immediate });
+    } catch (e) {
+      console.error("membership refund cancel", e);
+      cancelError = e instanceof HttpError ? e.message : "The refund went through, but the membership could not be canceled.";
+    }
+  }
+  return {
+    amount_cents: chargeCents,
+    refunded_cents: refundedCents,
+    refund_cents: refund.amount ?? decided.cents,
+    fully_refunded: refundedCents >= chargeCents,
+    status: cancelResult?.status ?? String(membership.status),
+    cancel_at_period_end: cancelResult ? cancelResult.cancel_at_period_end : membership.cancel_at_period_end === true,
+    current_period_end: cancelResult?.current_period_end ?? ((membership.current_period_end as string | null) ?? null),
+    cancel_error: cancelError,
+  };
+}
+
 export async function refundCustomerMembership(
   stripe: Stripe,
   db: Db,
@@ -577,6 +811,13 @@ export async function refundCustomerMembership(
   const { data: membership, error } = await db.from("memberships").select("*").eq("id", membershipId).eq("owner_id", ownerId).maybeSingle();
   if (error) throw error;
   if (!membership) throw new HttpError(404, "Membership not found");
+  const latestFee = await db.from("membership_payments").select("id,amount_cents,refunded_cents,stripe_charge_id,stripe_payment_intent_id,kind,paid_at").eq("membership_id", membershipId).eq("kind", "early_cancel").order("paid_at", { ascending: false }).limit(1).maybeSingle();
+  if (!latestFee.error && latestFee.data && latestFee.data.kind === "early_cancel" && latestFee.data.refunded_cents < latestFee.data.amount_cents && (latestFee.data.stripe_charge_id || latestFee.data.stripe_payment_intent_id)) {
+    const newerRenewal = await db.from("membership_payments").select("paid_at").eq("membership_id", membershipId).eq("kind", "renewal").gt("paid_at", latestFee.data.paid_at).limit(1).maybeSingle();
+    if (!newerRenewal.data) {
+      return refundRecordedCharge(stripe, db, ownerId, membership as Row, account, latestFee.data, input);
+    }
+  }
   const subId = String(membership.stripe_subscription_id ?? "");
   if (!subId) throw new HttpError(400, "This membership has no Stripe subscription yet, so there is no charge to refund.");
 
@@ -681,7 +922,7 @@ async function findMembership(db: Db, sub: Stripe.Subscription, checkoutSessionI
   return null;
 }
 
-async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceCents: number, interval: MemberInterval, periodEnd: string | null, minimumMonths?: number | null) {
+async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceCents: number, interval: MemberInterval, periodEnd: string | null, minimumMonths?: number | null, early?: { mode?: unknown; flatCents?: number | null }) {
   const to = String(customer.email ?? "").trim();
   if (!to) return;
   const brand = String(biz.name || "Your contractor");
@@ -690,7 +931,7 @@ async function sendAck(db: Db, biz: Row, customer: Row, planName: string, priceC
   const portal = token ? `${appUrl()}/portal.html?t=${encodeURIComponent(token)}` : "";
   const manage = customerManageUrl(PUBLIC_SITE_URL, appUrl(), { lead_key: biz.lead_key as string | null, portal_slug: biz.portal_slug as string | null });
   const again = managePlanAgainSentence(manage);
-  const terms = renewalTerms(planName, priceCents, interval, minimumMonths);
+  const terms = renewalTerms(planName, priceCents, interval, minimumMonths, early);
   const renews = periodEnd ? `Your next renewal date is ${longDate(periodEnd)}.` : "";
   await sendEmail({
     to,
@@ -847,7 +1088,10 @@ async function applySubscription(
     if (claimed.error) throw claimed.error;
     if (claimed.data && claimed.data.length) {
       try {
-        await sendAck(db, biz as Row, customer as Row, planName, priceCents, interval, periodEnd, Number(plan?.minimum_months) || null);
+        await sendAck(db, biz as Row, customer as Row, planName, priceCents, interval, periodEnd, Number(plan?.minimum_months) || null, {
+          mode: membership.early_cancel_mode,
+          flatCents: typeof membership.early_cancel_flat_cents === "number" ? membership.early_cancel_flat_cents : null,
+        });
       } catch (e) {
         await db.from("memberships").update({ ack_sent_at: null }).eq("id", membership.id);
         throw e;
@@ -979,6 +1223,18 @@ async function recordRefundedMembershipCharge(stripe: Stripe, db: Db, account: s
   const id = typeof chargeObj.id === "string" ? chargeObj.id : "";
   if (!id) return;
   const charge = await stripe.charges.retrieve(id, { stripeAccount: account });
+  const direct = await db.from("membership_payments").select("id,owner_id,membership_id,customer_id,amount_cents").eq("stripe_charge_id", id).maybeSingle();
+  if (!direct.error && direct.data && !subscriptionIdOf(charge.invoice)) {
+    const amount = charge.amount;
+    const refunded = Math.min(amount, charge.amount_refunded ?? 0);
+    await db.from("membership_payments").update({ refunded_cents: refunded }).eq("id", direct.data.id);
+    await notifyAccount(db, direct.data.owner_id, {
+      title: "Early-cancellation fee refunded",
+      body: `${dollars(refunded)} of the early-cancellation fee was refunded.`,
+      link: "/memberships",
+    });
+    return;
+  }
   const invoiceId = subscriptionIdOf(charge.invoice);
   if (!invoiceId) return;
   const inv = await stripe.invoices.retrieve(invoiceId, { stripeAccount: account });
@@ -1098,7 +1354,7 @@ export async function handleConnectMembership(stripe: Stripe, db: Db, event: { t
 }
 
 export async function portalMembershipPayload(db: Db, ownerId: string, customerId: string, stripeConnected: boolean, featureOn: boolean) {
-  const { data: rows, error } = await db.from("memberships").select("id,plan_id,status,interval,price_cents,current_period_end,cancel_at_period_end,created_at,minimum_term_ends_at").eq("customer_id", customerId).order("created_at", { ascending: false });
+  const { data: rows, error } = await db.from("memberships").select("id,plan_id,status,interval,price_cents,current_period_end,cancel_at_period_end,created_at,minimum_term_ends_at,early_cancel_mode,early_cancel_flat_cents").eq("customer_id", customerId).order("created_at", { ascending: false });
   if (error) {
     console.error("membership portal", error);
     return { membership: null, plans: [] as Row[], can_join: false };
@@ -1108,6 +1364,12 @@ export async function portalMembershipPayload(db: Db, ownerId: string, customerI
   let membership: Row | null = null;
   if (open) {
     const { data: plan } = await db.from("membership_plans").select("name,perks,description,minimum_months").eq("id", open.plan_id).maybeSingle();
+    const quote = earlyCancelQuote({
+      mode: open.early_cancel_mode,
+      flatCents: typeof open.early_cancel_flat_cents === "number" ? open.early_cancel_flat_cents : null,
+      monthlyPriceCents: typeof open.price_cents === "number" ? open.price_cents : null,
+      minimumTermEndsAt: typeof open.minimum_term_ends_at === "string" ? open.minimum_term_ends_at : null,
+    });
     membership = {
       id: open.id,
       plan_name: plan?.name ?? "Membership",
@@ -1120,10 +1382,12 @@ export async function portalMembershipPayload(db: Db, ownerId: string, customerI
       cancel_at_period_end: open.cancel_at_period_end,
       minimum_term_ends_at: open.minimum_term_ends_at ?? null,
       minimum_months: plan?.minimum_months ?? null,
+      early_cancel_blocked: quote.state === "blocked",
+      early_cancel_fee_cents: quote.state === "fee" ? quote.cents : null,
     };
   }
   if (!featureOn) return { membership, plans: [] as Row[], can_join: false };
-  const { data: plans, error: planErr } = await db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents,minimum_months").eq("owner_id", ownerId).eq("active", true).order("name");
+  const { data: plans, error: planErr } = await db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents,minimum_months,early_cancel_mode,early_cancel_flat_cents").eq("owner_id", ownerId).eq("active", true).order("name");
   if (planErr) {
     console.error("membership plans", planErr);
     return { membership, plans: [], can_join: false };

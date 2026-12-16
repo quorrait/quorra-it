@@ -67,10 +67,15 @@
     var term = n > 0 ? "a " + n + "-month minimum term" : "a minimum term";
     return "This membership has " + term + ". You can cancel online after " + (when || "that date") + ". Until then it renews each month.";
   }
-  function renewalText(name, cents, interval, minimumMonths) {
+  function renewalText(name, cents, interval, minimumMonths, mode, flatCents) {
     var every = interval === "year" ? "year" : "month";
     var months = every === "month" ? Math.floor(Number(minimumMonths) || 0) : 0;
-    if (months > 0) return name + " renews automatically at " + money(cents) + " every month. You agree to a minimum term of " + months + " months. Your card is charged today and again each month. You can cancel online after that term ends. Until then the membership continues. After the term it continues month to month until you cancel.";
+    if (months > 0) {
+      var leave = "You can cancel online after that term ends. Until then the membership continues.";
+      if (mode === "flat" && Math.floor(Number(flatCents) || 0) > 0) leave = "You can cancel online during the term by paying a " + money(flatCents) + " early-cancellation fee.";
+      if (mode === "remaining") leave = "You can cancel online during the term by paying the monthly price for each month left in the term.";
+      return name + " renews automatically at " + money(cents) + " every month. You agree to a minimum term of " + months + " months. Your card is charged today and again each month. " + leave + " After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+    }
     return name + " renews automatically at " + money(cents) + " every " + every + " until you cancel. Your card is charged today and again at the start of each " + every + ". You can cancel online anytime from this page. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
   }
   function membershipHtml(d) {
@@ -105,8 +110,11 @@
       h += '<div class="contact">';
       if (m.status === "active" || m.status === "past_due") h += '<button type="button" class="alt" data-card="1">Update card</button>';
       var termOpen = m.minimum_term_ends_at && new Date(m.minimum_term_ends_at).getTime() > Date.now();
-      if (termOpen) h += '<div class="msg info">' + esc(termNote(m)) + "</div>";
-      if ((m.status === "active" || m.status === "past_due" || m.status === "incomplete") && !m.cancel_at_period_end && !termOpen) h += '<button type="button" class="danger" data-cancel="1">Cancel membership</button>';
+      var feeCents = Math.floor(Number(m.early_cancel_fee_cents) || 0);
+      var feeOpen = termOpen && feeCents > 0 && !m.early_cancel_blocked;
+      if (termOpen && m.early_cancel_blocked) h += '<div class="msg info">' + esc(termNote(m)) + "</div>";
+      if (feeOpen) h += '<div class="msg info">Canceling during the term charges ' + esc(money(feeCents)) + " to the card on file. The membership is canceled only after that charge succeeds.</div>";
+      if ((m.status === "active" || m.status === "past_due" || m.status === "incomplete") && !m.cancel_at_period_end && (!termOpen || feeOpen)) h += '<button type="button" class="danger" data-cancel="1" data-fee="' + feeCents + '">Cancel membership</button>';
       h += "</div>";
       h += '<div class="muted" style="margin-top:8px">Canceling is online and does not require a phone call. You keep the plan until the end of the period you already paid for, and you will not be charged again.</div>';
     }
@@ -119,10 +127,16 @@
           var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
           if (cents == null) return;
           var id = p.id + "-" + interval;
-          h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval, p.minimum_months)) + "</p>";
-          var agree = Math.floor(Number(p.minimum_months) || 0) > 0 && interval === "month"
-            ? "I agree to a " + Math.floor(Number(p.minimum_months)) + "-month minimum term. After that, this membership renews month to month until I cancel."
-            : "I agree that this membership renews automatically until I cancel.";
+          h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval, p.minimum_months, p.early_cancel_mode, p.early_cancel_flat_cents)) + "</p>";
+          var termMonths = Math.floor(Number(p.minimum_months) || 0);
+          var agree = "I agree that this membership renews automatically until I cancel.";
+          if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "flat" && Math.floor(Number(p.early_cancel_flat_cents) || 0) > 0) {
+            agree = "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged a " + money(p.early_cancel_flat_cents) + " early-cancellation fee. After the term, this membership renews month to month until I cancel.";
+          } else if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "remaining") {
+            agree = "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged the monthly price for each month left. After the term, this membership renews month to month until I cancel.";
+          } else if (termMonths > 0 && interval === "month") {
+            agree = "I agree to a " + termMonths + "-month minimum term. After that, this membership renews month to month until I cancel.";
+          }
           h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> ' + esc(agree) + "</label>";
           h += '<button type="button" data-join="' + esc(p.id) + '" data-interval="' + interval + '" data-need="' + esc(id) + '" disabled>Join · ' + esc(money(cents)) + (interval === "year" ? "/yr" : "/mo") + "</button>";
         });
@@ -229,13 +243,18 @@
       var box = document.getElementById("mout");
       if (!box) return;
       var member = d.membership || {};
+      var feeDue = Math.floor(Number(cancelBtn.getAttribute("data-fee")) || 0);
       var ending = member.status === "incomplete"
         ? "This stops the signup. You will not be charged."
-        : "You keep member pricing until the end of the period you already paid for. You will not be charged again. This does not require a phone call.";
+        : feeDue > 0
+          ? "Canceling now charges " + money(feeDue) + " to the card on file. You keep member pricing until the end of the period you already paid for. The membership is canceled only after that charge succeeds. If the card is declined, use Update card and try again."
+          : "You keep member pricing until the end of the period you already paid for. You will not be charged again. This does not require a phone call.";
       box.innerHTML = '<div class="terms"><b>Cancel automatic renewal?</b><p>' + esc(ending) + '</p><button type="button" id="cancel-yes" class="danger">Confirm cancel</button></div>';
       document.getElementById("cancel-yes").onclick = function () {
         this.disabled = true;
-        fetch(api + "/membership-portal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t, action: "cancel", return_to: here }) })
+        var payload = { t: t, action: "cancel", return_to: here };
+        if (feeDue > 0) payload.confirm_fee_cents = feeDue;
+        fetch(api + "/membership-portal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
           .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Could not cancel"); location.href = here + (here.indexOf("?") >= 0 ? "&" : "?") + "canceled=1"; }); })
           .catch(function (e) { mout("err", e.message); });
       };

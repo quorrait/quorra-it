@@ -47,6 +47,69 @@ export function minimumTermMessage(endsAt: string, months?: number | null): stri
   return `This membership has ${term}. You can cancel online after ${when}. Until then it renews each month.`;
 }
 
+export type EarlyCancelMode = "none" | "flat" | "remaining";
+
+export function earlyCancelMode(value: unknown): EarlyCancelMode {
+  return value === "flat" || value === "remaining" ? value : "none";
+}
+
+/**
+ * Months still left in a minimum term. A partial month counts as one month.
+ * Used only while the term is still open.
+ */
+export function monthsLeftUntil(endsAt: string, now = new Date()): number {
+  const end = new Date(endsAt);
+  if (Number.isNaN(end.getTime()) || end.getTime() <= now.getTime()) return 0;
+  let months = (end.getUTCFullYear() - now.getUTCFullYear()) * 12 + (end.getUTCMonth() - now.getUTCMonth());
+  const laterDay = end.getUTCDate() > now.getUTCDate();
+  const sameDayLater = end.getUTCDate() === now.getUTCDate()
+    && (end.getUTCHours() * 3600 + end.getUTCMinutes() * 60 + end.getUTCSeconds()) > (now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds());
+  if (laterDay || sameDayLater) months += 1;
+  return Math.max(1, months);
+}
+
+export interface EarlyCancelQuote {
+  /** open: cancel with no fee. fee: charge cents, then cancel. blocked: keep today's lock until the term ends. */
+  state: "open" | "fee" | "blocked";
+  cents: number;
+}
+
+/** The fee copied onto the membership at checkout. Later plan edits do not change this. */
+export function earlyCancelQuote(input: {
+  mode?: unknown;
+  flatCents?: number | null;
+  monthlyPriceCents?: number | null;
+  minimumTermEndsAt?: string | null;
+  now?: Date;
+}): EarlyCancelQuote {
+  const now = input.now ?? new Date();
+  if (!minimumTermStillOpen(input.minimumTermEndsAt, now)) return { state: "open", cents: 0 };
+  const mode = earlyCancelMode(input.mode);
+  if (mode === "flat") {
+    const flat = Math.floor(Number(input.flatCents) || 0);
+    return flat > 0 ? { state: "fee", cents: flat } : { state: "blocked", cents: 0 };
+  }
+  if (mode === "remaining") {
+    const months = monthsLeftUntil(String(input.minimumTermEndsAt), now);
+    const price = Math.floor(Number(input.monthlyPriceCents) || 0);
+    const cents = months * price;
+    return cents > 0 ? { state: "fee", cents } : { state: "blocked", cents: 0 };
+  }
+  return { state: "blocked", cents: 0 };
+}
+
+/** Sentence added to the renewal terms when a minimum term has an early-cancel fee. */
+export function earlyCancelTermsSentence(mode: unknown, flatCents?: number | null): string {
+  if (earlyCancelMode(mode) === "flat") {
+    const flat = Math.floor(Number(flatCents) || 0);
+    if (flat > 0) return `You can cancel online during the term by paying a $${(flat / 100).toFixed(2)} early-cancellation fee.`;
+  }
+  if (earlyCancelMode(mode) === "remaining") {
+    return "You can cancel online during the term by paying the monthly price for each month left in the term.";
+  }
+  return "You can cancel online after that term ends. Until then the membership continues.";
+}
+
 function utcDate(year: number, month: number, day: number): Date {
   const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return new Date(Date.UTC(year, month, Math.min(day, last)));
