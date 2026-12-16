@@ -56,7 +56,7 @@ export default function JobDetail() {
   const typeName = jobTypes.find((t) => t.id === job.job_type_id)?.name;
   const jobChecklist = jobChecklists.find((c) => c.job_id === job.id) ?? null;
   const checklistTemplate = job.job_type_id ? checklistTemplates.find((t) => t.job_type_id === job.job_type_id) ?? null : null;
-  const jobReportCards = jobReports.filter((r) => r.job_id === job.id);
+  const jobReportCards = jobReports.filter((r) => r.job_id === job.id || (jobChecklist && r.checklist_id === jobChecklist.id));
   const closeoutAsk = checklistReady ? closeoutQuestions({
     business,
     buildsReport: jobBuildsReport({
@@ -173,6 +173,7 @@ export default function JobDetail() {
       {(jobReportCards.length > 0 || jobChecklist?.status === "submitted") && (
         <button className="btn dark block" style={{ minHeight: 54 }} type="button" onClick={() => document.getElementById("report-card")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Report Card</button>
       )}
+      {jobReportCards.length > 0 && jobChecklist?.status === "open" && <div className="small muted">The checklist was reopened. This is the last Report Card until it is submitted again.</div>}
       <ReportList
         reports={jobReportCards}
         customer={customer}

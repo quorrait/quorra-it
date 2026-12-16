@@ -160,7 +160,7 @@ h1, h2, h3, p { margin: 0; }
 .btn[disabled] { opacity: .55; cursor: default; }
 .btn svg { width: 18px; height: 18px; }
 
-.badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .badge.good { background: var(--good-soft); color: var(--good); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
@@ -364,7 +364,11 @@ h1, h2, h3, p { margin: 0; }
 .pipe-col.over { outline: 2px dashed var(--brand); }
 .pipe-head { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 4px; }
 .pipe-head b { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
-.lead { background: #fff; border-radius: 12px; padding: 12px; border: 1px solid var(--line); cursor: pointer; }
+.lead { background: #fff; border-radius: 12px; padding: 12px; border: 1px solid var(--line); cursor: pointer; min-width: 0; overflow: hidden; }
+.card-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+.list-item { flex-wrap: wrap; }
+.list-item .title, .list-item .right { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+.list-item .right { justify-content: flex-end; }
 .lead[draggable="true"] { cursor: grab; }
 @media (pointer: coarse) { .lead { touch-action: pan-y; } }
 .lead:hover { border-color: var(--brand); }

@@ -209,7 +209,7 @@ export default function Leads() {
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", l.id)}
                     onDragEnd={(e) => { e.currentTarget.draggable = window.matchMedia("(pointer: fine)").matches; e.currentTarget.style.touchAction = ""; }}
                     onClick={() => setEdit(l)}>
-                    <div className="row between"><div className="bold">{l.name} <MemberMark customerId={l.customer_id} /></div>{l.source === "Website form" && <span className="badge blue">Web</span>}{isMember(l) && (l.stage === "quote_sent" || Boolean(estimates.find((e) => e.id === l.estimate_id)?.schedule_note)) && <span className="badge good">Member request</span>}</div>
+                    <div className="card-badges"><span className="bold">{l.name}</span><MemberMark customerId={l.customer_id} />{l.source === "Website form" && <span className="badge blue">Web</span>}{isMember(l) && (l.stage === "quote_sent" || Boolean(estimates.find((e) => e.id === l.estimate_id)?.schedule_note)) && <span className="badge good">Member request</span>}</div>
                     <div className="small muted">{l.service || "No details"}</div>
                     <div className="row between" style={{ marginTop: 6 }}><span className="small muted">{fmtDate(l.created_at)}</span><span className="bold num">{l.value_cents ? moneyShort(l.value_cents) : ""}</span></div>
                     <div className="row wrap" style={{ marginTop: 8 }}>{actions(l)}</div>

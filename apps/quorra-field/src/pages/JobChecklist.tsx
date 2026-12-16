@@ -189,17 +189,19 @@ export default function JobChecklist() {
       if (row) {
         const tpl = checklistTemplates.find((t) => t.id === row.template_id);
         const typeNameNow = jobTypes.find((t) => t.id === job?.job_type_id)?.name ?? tpl?.name ?? "Report Card";
+        let pdfNote = "";
         try {
           await publishVisitReport({
             store, business, job: job!, customer: customerById(job!.customer_id), checklist: { ...row, status: "submitted" },
             templateName: tpl?.name || typeNameNow, templateTitle: tpl?.report_title, items: latest.current, photos, photoData: preview,
           });
         } catch (e) {
-          await refresh();
-          toast(errMsg(e, "Checklist submitted. The Report Card could not be saved."));
-          nav(`/jobs/${job!.id}`);
-          return;
+          pdfNote = ` ${errMsg(e, "The PDF could not be attached.")}`;
         }
+        await refresh();
+        toast(`Checklist submitted.${pdfNote}`);
+        nav(`/jobs/${job!.id}`);
+        return;
       }
       await refresh();
       toast("Checklist submitted");
