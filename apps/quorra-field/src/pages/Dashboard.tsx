@@ -8,6 +8,8 @@ import { BarChart, JobBadge, Sheet, Spinner } from "../components/ui";
 import CalendarSync from "../components/CalendarSync";
 import MonthGrid from "../components/MonthGrid";
 import JobForm from "../components/JobForm";
+import MemberMark from "../components/MemberMark";
+import { memberBadgeText } from "../lib/memberPriority";
 
 const dayWord = (d: Date) => {
   const t = startOfDay(new Date());
@@ -26,7 +28,7 @@ function delta(now: number, prev: number, label: string) {
 }
 
 export default function Dashboard() {
-  const { loading, business, jobs, invoices, payments, customerById, can } = useData();
+  const { loading, business, jobs, invoices, payments, customerById, can, memberships, membershipPlans } = useData();
   const money_ = can("money");
   const nav = useNavigate();
   const [range, setRange] = useState<"day" | "week" | "month">("day");
@@ -116,7 +118,7 @@ export default function Dashboard() {
         <div className="stack">
           {!picked && nextJob && (
             <div className="card next-job" onClick={() => nav(`/jobs/${nextJob.id}`)}>
-              <div className="lbl">{nextJob.status === "in_progress" ? "In progress now" : "Next job"}</div>
+              <div className="lbl">{nextJob.status === "in_progress" ? "In progress now" : "Next job"} {memberBadgeText(nextJob.customer_id, memberships, membershipPlans) && <MemberMark customerId={nextJob.customer_id} />}</div>
               <div className="when">{dayWord(new Date(nextJob.start_at))} · {fmtTime(nextJob.start_at)}</div>
               <div className="what">{nextJob.title}</div>
               <div className="where copy">{customerById(nextJob.customer_id)?.name} · {nextJob.address}</div>
@@ -137,14 +139,15 @@ export default function Dashboard() {
             <div className="list">
               {panelJobs.map((j) => {
                 const d = new Date(j.start_at);
+                const member = memberBadgeText(j.customer_id, memberships, membershipPlans);
                 return (
-                  <div key={j.id} className="list-item" onClick={() => nav(`/jobs/${j.id}`)}>
+                  <div key={j.id} className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
                     <div className={`date-chip${sameDay(d, new Date()) ? " today" : ""}`}>
                       <small>{d.toLocaleDateString("en-US", { month: "short" })}</small>
                       <b>{d.getDate()}</b>
                     </div>
                     <div className="grow">
-                      <div className="title">{j.title}</div>
+                      <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
                       <div className="small muted">{dayWord(d)} · {fmtTime(j.start_at)} · {customerById(j.customer_id)?.name}</div>
                     </div>
                     {picked && <JobBadge status={j.status} />}

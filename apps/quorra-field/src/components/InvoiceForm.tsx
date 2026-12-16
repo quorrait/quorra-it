@@ -13,6 +13,7 @@ import { defaultTaxRate } from "../lib/stateTax";
 import PriceGuide from "./PriceGuide";
 import { LineItemsEditor, type Row, rowsToItems, toRow } from "./LineItems";
 import { invoiceEstimates } from "../lib/invoiceSource";
+import { useChecklistBlock } from "./ChecklistGate";
 
 export default function InvoiceForm({ invoice, jobId, customerId, estimateId, onClose, onSaved }: {
   invoice?: Invoice;
@@ -23,6 +24,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
   onSaved?(i: Invoice): void;
 }) {
   const { store, customers, jobs, invoices, estimates, business, refresh } = useData();
+  const block = useChecklistBlock(invoice?.job_id ?? jobId);
   const toast = useToast();
   const job = jobs.find((j) => j.id === (invoice?.job_id ?? jobId));
 
@@ -65,6 +67,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
     if (!invoice && !(await guard(customers.find((x) => x.id === cust)))) return;
     if (cust === "__new__" && !newName.trim()) return toast("Add the customer's name");
     if (items.length === 0) return toast("Add at least one line item");
+    if (!invoice && block) return toast(block);
     setBusy(true);
     try {
       let cid = cust;
@@ -111,6 +114,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
     <Sheet title={invoice ? `Edit invoice #${invoice.number}` : "New invoice"} onClose={onClose}>
       <div className="stack">
         <FlagBanner c={customers.find((x) => x.id === cust)} />
+        {!invoice && block && <div className="notice warn">{block}</div>}
         <Field label="Customer">
           <select className="select" value={cust} onChange={(e) => {
             setCust(e.target.value);

@@ -6,6 +6,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useData } from "../lib/app";
 import { supabase, hasSupabase } from "../lib/supabase";
 import { moneyShort } from "../lib/money";
+import MemberMark from "../components/MemberMark";
+import { memberBadgeText, membersFirst, priorityWorkOrders } from "../lib/memberPriority";
 import { fmtDate, fmtTime } from "../lib/dates";
 import { Field, Icon, JobBadge, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import { centsToStr, strToCents } from "../components/LineItems";
@@ -78,7 +80,7 @@ function LeadForm({ lead, onClose, onBuildQuote }: { lead?: Lead; onClose(): voi
 }
 
 export default function Leads() {
-  const { loading, leads, jobs, estimates, customers, store, refresh } = useData();
+  const { loading, leads, jobs, estimates, customers, store, refresh, memberships, membershipPlans } = useData();
   const toast = useToast();
   const askDel = useConfirm();
   const nav = useNavigate();
@@ -137,6 +139,7 @@ export default function Leads() {
   }
 
   const hit = (l: Lead) => searchHit(q, [l.name, l.phone, l.email, l.address, l.service, l.notes, l.source], l.value_cents);
+  const isMember = (l: Lead) => Boolean(memberBadgeText(l.customer_id, memberships, membershipPlans));
   const pipeline = leads.filter((l) => PIPELINE.includes(l.stage) && hit(l));
   const jobDone = (l: Lead) => Boolean(l.job_id && jobs.find((j) => j.id === l.job_id)?.status === "completed");
   const work = leads.filter((l) => l.stage === "work_order" && !jobDone(l) && hit(l));
@@ -187,14 +190,14 @@ export default function Leads() {
       {tab === "pipeline" && (
         <div className="pipe pipe4">
           {PIPELINE.map((stage) => {
-            const col = pipeline.filter((l) => l.stage === stage);
+            const col = membersFirst(pipeline.filter((l) => l.stage === stage), isMember);
             return (
               <div key={stage} className={`pipe-col${over === stage ? " over" : ""}`}
                 onDragOver={(e) => { e.preventDefault(); setOver(stage); }} onDragLeave={() => setOver(null)}
                 onDrop={(e) => { e.preventDefault(); setOver(null); const l = leads.find((x) => x.id === e.dataTransfer.getData("text/plain")); if (l) void move(l, stage); }}>
                 <div className="pipe-head"><b>{STAGE_LABEL[stage]}</b><span className="small muted">{col.length} · {moneyShort(sum(col))}</span></div>
                 {col.map((l) => (
-                  <div key={l.id} className="lead" draggable={window.matchMedia("(pointer: fine)").matches}
+                  <div key={l.id} className={`lead${isMember(l) ? " member-job" : ""}`} draggable={window.matchMedia("(pointer: fine)").matches}
                     onPointerDown={(e) => {
                       if (e.pointerType === "mouse") return;
                       const el = e.currentTarget;
@@ -206,7 +209,7 @@ export default function Leads() {
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", l.id)}
                     onDragEnd={(e) => { e.currentTarget.draggable = window.matchMedia("(pointer: fine)").matches; e.currentTarget.style.touchAction = ""; }}
                     onClick={() => setEdit(l)}>
-                    <div className="row between"><div className="bold">{l.name}</div>{l.source === "Website form" && <span className="badge blue">Web</span>}</div>
+                    <div className="row between"><div className="bold">{l.name} <MemberMark customerId={l.customer_id} /></div>{l.source === "Website form" && <span className="badge blue">Web</span>}{isMember(l) && (l.stage === "quote_sent" || Boolean(estimates.find((e) => e.id === l.estimate_id)?.schedule_note)) && <span className="badge good">Member request</span>}</div>
                     <div className="small muted">{l.service || "No details"}</div>
                     <div className="row between" style={{ marginTop: 6 }}><span className="small muted">{fmtDate(l.created_at)}</span><span className="bold num">{l.value_cents ? moneyShort(l.value_cents) : ""}</span></div>
                     <div className="row wrap" style={{ marginTop: 8 }}>{actions(l)}</div>
@@ -223,12 +226,12 @@ export default function Leads() {
         <div className="card flush">
           {work.length === 0 && <div className="empty">Accepted quotes appear here once they are scheduled.</div>}
           <div className="list">
-            {work.map((l) => {
+            {priorityWorkOrders(work, isMember, (l) => Boolean(l.job_id && jobs.some((j) => j.id === l.job_id))).map((l) => {
               const job = jobs.find((j) => j.id === l.job_id);
               return (
-                <div key={l.id} className="list-item" onClick={async () => (job ? nav(`/jobs/${job.id}`) : setSchedule({ lead: l, customerId: await customerFor(l) }))}>
+                <div key={l.id} className={`list-item${isMember(l) ? " member-job" : ""}`} onClick={async () => (job ? nav(`/jobs/${job.id}`) : setSchedule({ lead: l, customerId: await customerFor(l) }))}>
                   <div className="grow">
-                    <div className="title">{l.name}</div>
+                    <div className="title">{l.name} <MemberMark customerId={l.customer_id} />{!job && isMember(l) && <span className="badge good">Member request</span>}</div>
                     <div className="small muted">{l.service}{job ? ` · ${fmtDate(job.start_at)} ${fmtTime(job.start_at)}` : " · not scheduled yet"}</div>
                   </div>
                   <div className="right">{l.value_cents > 0 && <div className="bold num">{moneyShort(l.value_cents)}</div>}{job ? <JobBadge status={job.status} /> : <span className="badge gray">Tap to schedule</span>}<button className="btn sm danger" style={{ marginLeft: 14 }} onClick={(e) => { e.stopPropagation(); void del(l); }}>Delete</button></div>

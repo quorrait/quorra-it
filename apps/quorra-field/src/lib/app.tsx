@@ -3,7 +3,7 @@ import { claimSession, signOutThisDevice, watchSession } from "./session";
 import { disablePush, enablePush } from "./push";
 import { errMsg } from "./errors";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TierTemplate, TimeEntry } from "./types";
+import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TierTemplate, TimeEntry, JobType, ChecklistTemplate, ChecklistTemplateItem, JobChecklist } from "./types";
 import { acceptInvite, pendingInviteCode, rememberInvite } from "./team";
 import type { Store } from "./store";
 import { canAccess, type Feature, type RoleAccess } from "./access";
@@ -215,6 +215,12 @@ interface DataCtx {
   purchaseOrders: PurchaseOrder[];
   docTemplates: DocTemplate[];
   tierTemplates: TierTemplate[];
+  jobTypes: JobType[];
+  checklistTemplates: ChecklistTemplate[];
+  checklistTemplateItems: ChecklistTemplateItem[];
+  jobChecklists: JobChecklist[];
+  /** False until the checklist tables load. A missing migration does not block existing jobs. */
+  checklistReady: boolean;
   refresh(): Promise<void>;
   resetDemo(): void;
   customerById(id: string): Customer | undefined;
@@ -260,6 +266,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [docTemplates, setDocTemplates] = useState<DocTemplate[]>([]);
   const [tierTemplates, setTierTemplates] = useState<TierTemplate[]>([]);
+  const [jobTypes, setJobTypes] = useState<JobType[]>([]);
+  const [checklistTemplates, setChecklistTemplates] = useState<ChecklistTemplate[]>([]);
+  const [checklistTemplateItems, setChecklistTemplateItems] = useState<ChecklistTemplateItem[]>([]);
+  const [jobChecklists, setJobChecklists] = useState<JobChecklist[]>([]);
+  const [checklistReady, setChecklistReady] = useState(false);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [requireSub, setRequireSub] = useState(false);
   const [myMemberId, setMyMemberId] = useState<string | null>(null);
@@ -400,9 +411,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // Load every list on its own so one missing table or column cannot blank the whole app,
       // and say exactly which one failed.
       const failed: string[] = [];
+      let checklistOk = false;
       const part = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
         p.catch((e) => { failed.push(`${label}: ${errMsg(e, "failed")}`); return fallback; });
-      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, mpays, tm, te, po, dt, tt] = await Promise.all([
+      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, mpays, tm, te, po, dt, tt, jt, ct, cti, jc] = await Promise.all([
         store.getBusiness(), // includes a fresh quo_public_status() read
         part("customers", store.listCustomers(), [] as Customer[]),
         part("jobs", store.listJobs(), [] as Job[]),
@@ -421,6 +433,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         part("purchase orders", store.listRows("purchase_orders"), [] as PurchaseOrder[]),
         store.listRows("doc_templates").catch(() => [] as DocTemplate[]), // table may not exist until migration 0004 is run
         store.listRows("tier_templates").catch(() => [] as TierTemplate[]), // table may not exist until migration 0074 is run
+        store.listRows("job_types").catch(() => [] as JobType[]), // table may not exist until migration 0078 is run
+        store.listRows("checklist_templates").catch(() => [] as ChecklistTemplate[]),
+        store.listRows("checklist_template_items").catch(() => [] as ChecklistTemplateItem[]),
+        store.listRows("job_checklists").then((rows) => { checklistOk = true; return rows; }).catch(() => [] as JobChecklist[]),
       ]);
       if (mine !== refreshSeq.current) return;
       setBusiness(b);
@@ -442,6 +458,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setPurchaseOrders(po);
       setDocTemplates(dt);
       setTierTemplates(tt);
+      setJobTypes(jt);
+      setChecklistTemplates(ct);
+      setChecklistTemplateItems(cti);
+      setJobChecklists(jc);
+      setChecklistReady(checklistOk);
       setError(failed.length ? `Could not load some data. ${failed.join("; ")}` : null);
       // Staff and offline sessions can enforce access only after role_access and the team directory are in.
       if (accessReady({ live: hasSupabase, membershipSettled: hasSupabase, directorySettled: true, isStaff: staff })) setRoleReady(true);
@@ -577,6 +598,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       purchaseOrders,
       docTemplates,
       tierTemplates,
+      jobTypes,
+      checklistTemplates,
+      checklistTemplateItems,
+      jobChecklists,
+      checklistReady,
       refresh,
       resetDemo() {
         resetDemoData();
@@ -584,7 +610,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, jobTypes, checklistTemplates, checklistTemplateItems, jobChecklists, checklistReady, refresh, me.id, me.role, me.name, visibleJobs],
   );
 
   if (loginOff) {

@@ -6,10 +6,12 @@ import type { Job } from "../lib/types";
 import CalendarSync from "../components/CalendarSync";
 import { Icon, JobBadge, Sheet, Spinner } from "../components/ui";
 import JobForm from "../components/JobForm";
+import MemberMark from "../components/MemberMark";
+import { memberBadgeText } from "../lib/memberPriority";
 import MonthGrid from "../components/MonthGrid";
 
 export default function Calendar() {
-  const { loading, jobs, customerById } = useData();
+  const { loading, jobs, customerById, memberships, membershipPlans } = useData();
   const nav = useNavigate();
   const [view, setView] = useState<"month" | "week">("month");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
@@ -44,11 +46,12 @@ export default function Calendar() {
   };
 
   function JobRow({ j }: { j: Job }) {
+    const member = memberBadgeText(j.customer_id, memberships, membershipPlans);
     return (
-      <div className="list-item" onClick={() => nav(`/jobs/${j.id}`)}>
+      <div className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
         <div className="job-time num">{fmtTime(j.start_at)}<small>{j.assigned_to || "Unassigned"}</small></div>
         <div className="grow">
-          <div className="title">{j.title}</div>
+          <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
           <div className="small muted">{customerById(j.customer_id)?.name}</div>
         </div>
         <JobBadge status={j.status} />

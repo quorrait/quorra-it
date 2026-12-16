@@ -105,9 +105,13 @@ export function ManualPaySheet({ invoice, balance, onClose }: { invoice: Invoice
       await store.recordPayment({ invoice_id: invoice.id, amount_cents: cents, method });
       if (cents === balance && invoice.job_id) {
         // Paid in full: the job is done and the work order leaves the list (the database does this too).
+        // A required checklist or a required end-of-job answer keeps the job open.
         const job = jobs.find((j) => j.id === invoice.job_id);
-        if (job && job.status !== "completed" && job.status !== "canceled") await store.saveJob({ ...job, status: "completed" }).catch(() => undefined);
-        for (const l of leads.filter((x) => x.job_id === invoice.job_id && x.stage === "work_order")) await store.saveRow("leads", { ...l, stage: "completed" }).catch(() => undefined);
+        let finished = !job || job.status === "completed" || job.status === "canceled";
+        if (job && job.status !== "completed" && job.status !== "canceled") {
+          try { await store.saveJob({ ...job, status: "completed" }); finished = true; } catch { finished = false; }
+        }
+        if (finished) for (const l of leads.filter((x) => x.job_id === invoice.job_id && x.stage === "work_order")) await store.saveRow("leads", { ...l, stage: "completed" }).catch(() => undefined);
       }
       await refresh();
       toast(cents === balance ? "Invoice marked paid" : `${money(cents)} recorded`);
