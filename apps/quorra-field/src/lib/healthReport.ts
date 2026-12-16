@@ -105,7 +105,7 @@ export function reportTitle(templateTitle: string | null | undefined, templateNa
   const titled = (templateTitle ?? "").trim();
   if (titled) return titled;
   const name = templateName.trim();
-  return name || "Visit report";
+  return name || "Report Card";
 }
 
 export interface ReportSnapshot {

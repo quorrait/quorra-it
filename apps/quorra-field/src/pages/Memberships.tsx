@@ -12,6 +12,7 @@ import { centsToStr, strToCents } from "../components/LineItems";
 import SearchBox, { searchHit } from "../components/SearchBox";
 import { sendFromQuo, smsHref } from "../components/CustomerText";
 import { Field, Icon, Sheet, Spinner, useConfirm, useToast } from "../components/ui";
+import ReportList from "../components/ReportList";
 import type { Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, PriceCategory } from "../lib/types";
 
 const CATS: PriceCategory[] = ["Service", "Labor", "Material", "Equipment"];
@@ -444,13 +445,14 @@ function RefundForm({ membership, payments, onClose }: { membership: Membership;
 }
 
 export default function Memberships() {
-  const { loading, store, business, customers, membershipPlans, membershipRules, memberships, membershipPayments, customerById, refresh, me, roleReady } = useData();
+  const { loading, store, business, customers, membershipPlans, membershipRules, memberships, membershipPayments, jobReports, customerById, refresh, me, roleReady } = useData();
   const toast = useToast();
   const ask = useConfirm();
   const [params] = useSearchParams();
   const [edit, setEdit] = useState<MembershipPlan | "new" | null>(null);
   const [enroll, setEnroll] = useState<string | null>(params.get("customer"));
   const [refundFor, setRefundFor] = useState<Membership | null>(null);
+  const [cardsFor, setCardsFor] = useState<Membership | null>(null);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<MembershipListFilter>("open");
   const live = hasSupabase && store.mode === "supabase";
@@ -595,13 +597,12 @@ export default function Memberships() {
                       {pays.length > 3 && <div className="muted">{pays.length - 3} earlier payment{pays.length - 3 === 1 ? "" : "s"}</div>}
                     </div>
                   )}
-                  {(m.status !== "canceled" || offerRefund) && (
-                    <div className="row wrap" style={{ marginTop: 8 }}>
-                      {m.status !== "canceled" && !scheduled && <button className="btn sm" onClick={() => void cancel(m)}>Cancel</button>}
-                      {offerEnd && <button className="btn sm danger" onClick={() => void endNow(m)}>End now</button>}
-                      {offerRefund && <button className="btn sm" onClick={() => setRefundFor(m)}>Refund</button>}
-                    </div>
-                  )}
+                  <div className="row wrap" style={{ marginTop: 8 }}>
+                    <button className="btn sm" type="button" onClick={() => setCardsFor(m)}>Report Cards</button>
+                    {m.status !== "canceled" && !scheduled && <button className="btn sm" type="button" onClick={() => void cancel(m)}>Cancel</button>}
+                    {offerEnd && <button className="btn sm danger" type="button" onClick={() => void endNow(m)}>End now</button>}
+                    {offerRefund && <button className="btn sm" type="button" onClick={() => setRefundFor(m)}>Refund</button>}
+                  </div>
                 </div>
               </div>
             );
@@ -624,6 +625,22 @@ export default function Memberships() {
       {edit && <PlanForm plan={edit === "new" ? undefined : edit} rules={membershipRules} onClose={() => setEdit(null)} />}
       {enroll != null && <EnrollForm customerId={enroll} onClose={() => setEnroll(null)} />}
       {refundFor && <RefundForm membership={refundFor} payments={paymentsFor(refundFor.id, membershipPayments)} onClose={() => setRefundFor(null)} />}
+      {cardsFor && (
+        <Sheet title="Report Cards" onClose={() => setCardsFor(null)}>
+          <div className="stack">
+            <div>
+              <div className="bold">{customerById(cardsFor.customer_id)?.name ?? "Customer"}</div>
+              <div className="small muted">{membershipPlans.find((p) => p.id === cardsFor.plan_id)?.name ?? "Membership"}</div>
+            </div>
+            <ReportList
+              reports={jobReports.filter((r) => r.customer_id === cardsFor.customer_id)}
+              customer={customerById(cardsFor.customer_id)}
+              title="Report Cards"
+              empty="No Report Cards yet."
+            />
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }

@@ -133,13 +133,50 @@ export function closeoutRequired(business: { visit_closeout_enabled?: boolean | 
 }
 
 export const CLOSEOUT_BLOCK_MESSAGE = "Answer Report Card left and Care Plan offered before completing this job.";
+export const REPORT_CARD_BLOCK_MESSAGE = "Answer Report Card left before completing this job.";
+export const CARE_PLAN_BLOCK_MESSAGE = "Answer Care Plan offered before completing this job.";
+
+/** Which end-of-job questions this job should ask. Neither means skip the prompt. */
+export interface CloseoutAsk {
+  reportCard: boolean;
+  carePlan: boolean;
+}
+
+/**
+ * A checklist builds a Report Card when it has items, or when one was already saved.
+ * The Care Plan yearly visit is that kind of checklist. A job type with no checklist items is not.
+ */
+export function jobBuildsReport(input: {
+  checklist: { item_count: number } | null;
+  templateItemCount: number;
+  hasReport: boolean;
+}): boolean {
+  if (input.hasReport) return true;
+  if ((input.checklist?.item_count ?? 0) > 0) return true;
+  return input.templateItemCount > 0;
+}
+
+/** Report Card left only for a report checklist. Care Plan offered only for someone who is not an active member. */
+export function closeoutQuestions(input: {
+  business: { visit_closeout_enabled?: boolean | null };
+  buildsReport: boolean;
+  activeMember: boolean;
+}): CloseoutAsk {
+  if (!closeoutEnabled(input.business)) return { reportCard: false, carePlan: false };
+  return { reportCard: input.buildsReport, carePlan: !input.activeMember };
+}
 
 export function closeoutBlockMessage(
   business: { visit_closeout_enabled?: boolean | null; visit_closeout_required?: boolean | null },
   answers: { report_card_left?: boolean | null; care_plan_offered?: boolean | null },
+  ask: CloseoutAsk = { reportCard: true, carePlan: true },
 ): string | null {
   if (!closeoutRequired(business)) return null;
-  if (answers.report_card_left == null || answers.care_plan_offered == null) return CLOSEOUT_BLOCK_MESSAGE;
+  const missingCard = ask.reportCard && answers.report_card_left == null;
+  const missingPlan = ask.carePlan && answers.care_plan_offered == null;
+  if (missingCard && missingPlan) return CLOSEOUT_BLOCK_MESSAGE;
+  if (missingCard) return REPORT_CARD_BLOCK_MESSAGE;
+  if (missingPlan) return CARE_PLAN_BLOCK_MESSAGE;
   return null;
 }
 

@@ -170,7 +170,7 @@ export default function Customers() {
             {portalUrl(open.portal_token) ? (
               <div className="stack" style={{ gap: 6 }}>
                 <div className="bold small">Customer portal</div>
-                <div className="small muted">A private page where {open.name.split(" ")[0]} can see quotes, accept them, view invoices and pay by card.</div>
+                <div className="small muted">A private page where {open.name.split(" ")[0]} can see quotes, invoices, payments, and Report Cards.</div>
                 <div className="row wrap">
                   <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(portalUrl(open.portal_token)); toast("Portal link copied"); } catch { toast("Copy failed"); } }}>Copy link</button>
                   <CustomerText phone={open.phone} body={`Here is your private page for quotes, invoices and payments: ${portalUrl(open.portal_token)}`}>Text link</CustomerText>
@@ -180,7 +180,7 @@ export default function Customers() {
             ) : (
               <div className="stack" style={{ gap: 6 }}>
                 <div className="bold small">Customer portal</div>
-                <div className="small muted">On live accounts each customer gets a private link to see quotes, accept them, view invoices and pay by card. This is a sample of what they see.</div>
+                <div className="small muted">On live accounts each customer gets a private link to see quotes, invoices, payments, and Report Cards. This is a sample of what they see.</div>
                 <a className="btn" href={portalPreviewUrl()} target="_blank" rel="noreferrer">Preview customer portal</a>
               </div>
             )}

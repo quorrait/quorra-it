@@ -9,7 +9,11 @@ import {
   checklistBlockMessage,
   checklistProgress,
   checklistProgressLabel,
+  CARE_PLAN_BLOCK_MESSAGE,
   closeoutBlockMessage,
+  closeoutQuestions,
+  jobBuildsReport,
+  REPORT_CARD_BLOCK_MESSAGE,
   closeoutEnabled,
   guidanceMessage,
   itemDone,
@@ -104,10 +108,33 @@ test("a required open checklist blocks complete, invoice, and payment", () => {
 test("closeout is on by default and required only when the business says so", () => {
   assert.equal(closeoutEnabled({}), true);
   assert.equal(closeoutEnabled({ visit_closeout_enabled: false }), false);
-  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: null, care_plan_offered: true }), CLOSEOUT_BLOCK_MESSAGE);
+  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: null, care_plan_offered: true }), REPORT_CARD_BLOCK_MESSAGE);
   assert.equal(closeoutBlockMessage({ visit_closeout_enabled: false, visit_closeout_required: true }, { report_card_left: null, care_plan_offered: null }), null);
   assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: true, care_plan_offered: false }), null);
   assert.equal(closeoutBlockMessage({}, { report_card_left: null, care_plan_offered: null }), null);
+  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: null, care_plan_offered: null }), CLOSEOUT_BLOCK_MESSAGE);
+});
+
+test("end-of-job questions follow the checklist and the membership", () => {
+  assert.equal(jobBuildsReport({ checklist: null, templateItemCount: 0, hasReport: false }), false);
+  assert.equal(jobBuildsReport({ checklist: { item_count: 4 }, templateItemCount: 0, hasReport: false }), true);
+  assert.equal(jobBuildsReport({ checklist: null, templateItemCount: 2, hasReport: false }), true);
+  assert.deepEqual(closeoutQuestions({ business: {}, buildsReport: true, activeMember: false }), { reportCard: true, carePlan: true });
+  assert.deepEqual(closeoutQuestions({ business: {}, buildsReport: true, activeMember: true }), { reportCard: true, carePlan: false });
+  assert.deepEqual(closeoutQuestions({ business: {}, buildsReport: false, activeMember: true }), { reportCard: false, carePlan: false });
+  assert.deepEqual(closeoutQuestions({ business: {}, buildsReport: false, activeMember: false }), { reportCard: false, carePlan: true });
+  assert.deepEqual(closeoutQuestions({ business: { visit_closeout_enabled: false }, buildsReport: true, activeMember: false }), { reportCard: false, carePlan: false });
+  const memberVisit = { reportCard: true, carePlan: false };
+  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: null, care_plan_offered: null }, memberVisit), REPORT_CARD_BLOCK_MESSAGE);
+  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: true, care_plan_offered: null }, memberVisit), null);
+  const offerOnly = { reportCard: false, carePlan: true };
+  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: null, care_plan_offered: null }, offerOnly), CARE_PLAN_BLOCK_MESSAGE);
+  assert.equal(closeoutBlockMessage({ visit_closeout_required: true }, { report_card_left: null, care_plan_offered: null }, { reportCard: false, carePlan: false }), null);
+  const sql = readFileSync(new URL("../supabase/migrations/0080_closeout_questions.sql", import.meta.url), "utf8");
+  assert.match(sql, /job_closeout_block_reason/);
+  assert.match(sql, /Answer Report Card left before completing this job/);
+  assert.match(sql, /m.status = 'active'/);
+  assert.doesNotMatch(sql, /insert into public\.jobs/i);
 });
 
 test("an untouched visit can pick up template edits, and a started one keeps its answers", () => {

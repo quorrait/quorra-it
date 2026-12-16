@@ -39,7 +39,7 @@ handler(async (req) => {
     ? b.offered_times.filter((x: unknown) => typeof x === "string").map((x: string) => clip(x, 80)).filter(Boolean).slice(0, 5)
     : [];
   const timeBlock = times.length ? `Pick a time:\n${times.map((t: string) => `• ${t}`).join("\n")}` : "";
-  const noun = kind === "invoice" ? "invoice" : kind === "report" ? "report" : "quote";
+  const noun = kind === "invoice" ? "invoice" : kind === "report" ? "Report Card" : "quote";
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { count, error: capErr } = await db.from("message_log").select("id", { count: "exact", head: true }).eq("owner_id", owner).gte("created_at", since);
@@ -55,7 +55,7 @@ handler(async (req) => {
     const vars = { customer: first, business: bizName, service: title, date: valid, time: "", address: "", phone: biz?.phone ?? "", total: amount };
     const subject = report ? `${title} from ${bizName}` : fill(t.subject, vars);
     const message = report
-      ? `Hi ${first},\n\n${bizName} sent your ${title}.${amount ? ` The score is ${amount}.` : ""}\n\nThe report is attached${link ? `, and it is also on your customer page:\n${link}` : "."}`
+      ? `Hi ${first},\n\n${bizName} sent your ${title}.${amount ? ` The score is ${amount}.` : ""}\n\nThe Report Card is attached${link ? `, and it is also on your customer page:\n${link}` : "."}`
       : `${fill(t.message, vars)}${savings ? `\nMember savings: ${savings}` : ""}${timeBlock ? `\n\n${timeBlock}` : ""}${link ? `\n\n${link}` : ""}`;
     out.email = await sendEmail({
       to, replyTo: biz?.email || undefined, fromName: bizName, attachments: att,
@@ -66,9 +66,9 @@ handler(async (req) => {
         heading: report ? title : fill(t.heading, vars),
         paragraphs: (report ? message : fill(t.message, vars)).split(/\n{2,}/),
         rows: report
-          ? [{ label: "Report", value: title }, ...(amount ? [{ label: "Score", value: amount }] : [])]
+          ? [{ label: "Report Card", value: title }, ...(amount ? [{ label: "Score", value: amount }] : [])]
           : [{ label: kind === "invoice" ? "Invoice for" : "Quote for", value: title }, ...(savings ? [{ label: "Member savings", value: savings, good: true }] : []), ...(amount ? [{ label: kind === "invoice" ? "Balance due" : "Total", value: amount }] : []), ...(valid ? [{ label: kind === "invoice" ? "Due" : "Valid until", value: valid }] : []), ...(times.length ? [{ label: "Pick a time", value: times.join("\n") }] : [])],
-        button: link ? { label: report ? "View your report" : kind === "invoice" ? "View and pay invoice" : times.length ? "Pick a time" : "View and accept quote", url: link } : undefined,
+        button: link ? { label: report ? "Open Report Card" : kind === "invoice" ? "View and pay invoice" : times.length ? "Pick a time" : "View and accept quote", url: link } : undefined,
         fine: `${att ? "A PDF copy is attached. " : ""}${biz?.phone ? `Questions? Call ${biz.phone} or reply to this email.` : "Questions? Reply to this email."}`,
       }),
     });

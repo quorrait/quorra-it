@@ -7,21 +7,29 @@ import { openReportPdf } from "../lib/publishReport";
 import { portalUrl } from "../lib/publicLinks";
 import type { Customer, JobReport } from "../lib/types";
 
-/** Reports saved for one job or one customer. */
-export default function ReportList({ reports, customer }: { reports: JobReport[]; customer?: Customer }) {
+/** Report Cards saved for one job or one customer. Newest first. */
+export default function ReportList({ reports, customer, title = "Report Cards", empty }: { reports: JobReport[]; customer?: Customer; title?: string; empty?: string }) {
   const { business } = useData();
   const [sending, setSending] = useState<JobReport | null>(null);
-  if (!reports.length) return null;
+  if (!reports.length) {
+    if (!empty) return null;
+    return (
+      <div className="card stack report-card" id="report-card">
+        <div className="card-title" style={{ margin: 0 }}>{title}</div>
+        <div className="small muted">{empty}</div>
+      </div>
+    );
+  }
   const ordered = [...reports].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
   return (
-    <div className="card stack">
-      <div className="card-title" style={{ margin: 0 }}>Reports</div>
+    <div className="card stack report-card" id="report-card">
+      <div className="card-title" style={{ margin: 0 }}>{title}</div>
       {ordered.map((report) => {
         const snap = report.snapshot as ReportSnapshot | undefined;
         const prior = snap?.prior;
         return (
           <div key={report.id} className="stack" style={{ gap: 6 }}>
-            <div className="row between">
+            <div className="report-head">
               <div className="bold">{report.title}</div>
               <div className="bold num">{report.score_percent == null ? "—" : `${report.score_percent}%`}</div>
             </div>
@@ -40,8 +48,8 @@ export default function ReportList({ reports, customer }: { reports: JobReport[]
                 {snap.next_steps.map((step) => <div key={step.label}>• {step.label}{step.note ? ` — ${step.note}` : ""}</div>)}
               </div>
             )}
-            <div className="row wrap">
-              <button className="btn sm" type="button" onClick={() => void openReportPdf(report, business, customer?.name ?? "", customer?.address)}>View PDF</button>
+            <div className="report-actions">
+              <button className="btn sm" type="button" onClick={() => void openReportPdf(report, business, customer?.name ?? "", customer?.address)}>Open</button>
               <button className="btn sm" type="button" onClick={() => setSending(report)}>Send</button>
             </div>
           </div>
@@ -50,7 +58,7 @@ export default function ReportList({ reports, customer }: { reports: JobReport[]
       {sending && (
         <SendSheet
           kind="report"
-          title="Send report"
+          title="Send Report Card"
           filename={`${sending.title}.pdf`}
           docTitle={sending.title}
           amount={sending.score_percent == null ? undefined : `${sending.score_percent}%`}
