@@ -14,13 +14,13 @@ export default function MonthGrid({ month, jobs, selected, onSelect }: {
   const byDay = useMemo(() => {
     const m = new Map<number, Job[]>();
     for (const j of jobs) {
-      if (j.status === "canceled") continue;
+      if (j.status === "canceled" || !j.start_at) continue;
       const k = startOfDay(new Date(j.start_at)).getTime();
       const arr = m.get(k) ?? [];
       arr.push(j);
       m.set(k, arr);
     }
-    for (const arr of m.values()) arr.sort((a, b) => a.start_at.localeCompare(b.start_at));
+    for (const arr of m.values()) arr.sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
     return m;
   }, [jobs]);
 
@@ -47,7 +47,7 @@ export default function MonthGrid({ month, jobs, selected, onSelect }: {
               {js.slice(0, 5).map((j) => <span key={j.id} className={`dot ${j.status}`} />)}
             </span>
             {js.slice(0, 3).map((j) => (
-              <span key={j.id} className={`cal-chip ${j.status}`}>{fmtTime(j.start_at).replace(":00", "")} {j.title}</span>
+              <span key={j.id} className={`cal-chip ${j.status}`}>{j.start_at ? fmtTime(j.start_at).replace(":00", "") : ""} {j.title}</span>
             ))}
             {js.length > 3 && <span className="small muted">+{js.length - 3} more</span>}
           </button>

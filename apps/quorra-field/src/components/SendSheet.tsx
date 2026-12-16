@@ -15,7 +15,7 @@ type Mode = "portal" | "plain" | "pdf";
 
 /** Send a quote or invoice. Step 1: pick Customer Portal, Plain Text or PDF. Step 2: copy, text or email it. Any send marks it as sent and closes. */
 export default function SendSheet({ kind = "quote", title, filename, makePdf, to: toAddr, phone, subject, body, portalLink, docTitle, amount, memberSavings, validUntil, hours, durationMin, initialSlots, onSaveSlots, onConfirm, onClose }: {
-  kind?: "quote" | "invoice"; title: string; filename: string; makePdf(): jsPDF | Promise<jsPDF>; to?: string; phone?: string; subject: string; body: string; portalLink?: string;
+  kind?: "quote" | "invoice" | "report"; title: string; filename: string; makePdf(): jsPDF | Promise<jsPDF>; to?: string; phone?: string; subject: string; body: string; portalLink?: string;
   docTitle: string; amount?: string; memberSavings?: string; validUntil?: string; confirmLabel?: string;
   hours?: BusinessHours | null; durationMin?: number; initialSlots?: OfferSlot[] | null;
   onSaveSlots?(slots: OfferSlot[]): Promise<void>; onConfirm?(slots?: OfferSlot[]): Promise<void>; onClose(): void;
@@ -29,7 +29,7 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
   const [mode, setMode] = useState<Mode | null>(null);
   const [busy, setBusy] = useState<"" | "email" | "quo">("");
   const [problem, setProblem] = useState<string | null>(null);
-  const noun = kind === "invoice" ? "invoice" : "quote";
+  const noun = kind === "invoice" ? "invoice" : kind === "report" ? "report" : "quote";
   const enc = encodeURIComponent;
   const slots = canOffer ? draftsToSlots(drafts, tz) : [];
   const labels = offerLabels(slots, tz);
@@ -150,7 +150,7 @@ export default function SendSheet({ kind = "quote", title, filename, makePdf, to
   }
 
   const modes: { id: Mode; label: string; hint: string }[] = [
-    { id: "portal", label: "Customer portal", hint: kind === "quote" ? (labels.length ? "A link where they pick one of the times you offered" : "A link where they accept it and pick a time") : "A link where they view it and pay by card" },
+    { id: "portal", label: "Customer portal", hint: kind === "report" ? "A link to their page, where this report is listed" : kind === "quote" ? (labels.length ? "A link where they pick one of the times you offered" : "A link where they accept it and pick a time") : "A link where they view it and pay by card" },
     { id: "plain", label: "Plain text", hint: "The details written out in a simple message" },
     { id: "pdf", label: "PDF", hint: "A PDF copy of the document" },
   ];

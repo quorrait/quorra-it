@@ -252,6 +252,7 @@ function seed(): DB {
   for (const j of jobs) {
     const m = techByName.get(j.assigned_to);
     if (!m) continue;
+    if (!j.start_at) continue;
     if (j.status === "completed") time_entries.push({ id: uid(), member_id: m.id, job_id: j.id, start_at: j.start_at, end_at: j.end_at, note: "" });
     else if (j.status === "in_progress" && new Date(j.start_at).getTime() <= Date.now()) time_entries.push({ id: uid(), member_id: m.id, job_id: j.id, start_at: j.start_at, end_at: null, note: "" });
   }
@@ -266,7 +267,7 @@ function seed(): DB {
   const purchase_orders: PurchaseOrder[] = [];
   for (const j of jobs) {
     const m = mats[j.title];
-    if (!m || j.status === "canceled") continue;
+    if (!m || j.status === "canceled" || !j.start_at) continue;
     const future = new Date(j.start_at).getTime() > Date.now();
     if (future && r() < 0.4) continue;
     purchase_orders.push({

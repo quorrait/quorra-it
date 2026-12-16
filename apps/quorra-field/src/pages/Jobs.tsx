@@ -28,9 +28,10 @@ export default function Jobs() {
   const shown = useMemo(() => {
     const text = q.trim().toLowerCase();
     const list = jobs.filter((j) => {
-      const d = new Date(j.start_at);
-      if (filter === "today" && !sameDay(d, now)) return false;
-      if (filter === "upcoming" && !(j.status === "scheduled" && d.getTime() >= new Date().setHours(0, 0, 0, 0))) return false;
+      const openVisit = j.unscheduled || !j.start_at;
+      const d = j.start_at ? new Date(j.start_at) : null;
+      if (filter === "today" && (openVisit || !d || !sameDay(d, now))) return false;
+      if (filter === "upcoming" && !(j.status === "scheduled" && (openVisit || (d != null && d.getTime() >= new Date().setHours(0, 0, 0, 0))))) return false;
       if (filter === "active" && j.status !== "in_progress") return false;
       if (filter === "done" && j.status !== "completed") return false;
       if (text) {
@@ -39,7 +40,14 @@ export default function Jobs() {
       }
       return true;
     });
-    return list.sort((a, b) => (filter === "done" || filter === "all" ? b.start_at.localeCompare(a.start_at) : a.start_at.localeCompare(b.start_at)));
+    return list.sort((a, b) => {
+      const au = a.unscheduled || !a.start_at ? 0 : 1;
+      const bu = b.unscheduled || !b.start_at ? 0 : 1;
+      if (au !== bu) return au - bu;
+      const as = a.start_at ?? "";
+      const bs = b.start_at ?? "";
+      return filter === "done" || filter === "all" ? bs.localeCompare(as) : as.localeCompare(bs);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobs, filter, q]);
 
@@ -68,7 +76,7 @@ export default function Jobs() {
             const typeName = jobTypes.find((t) => t.id === j.job_type_id)?.name;
             return (
             <div key={j.id} className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
-              <div className="job-time num" style={{ width: 78 }}>{fmtDayShort(new Date(j.start_at)).replace(/^\w+, /, "")}<small>{fmtTime(j.start_at)}</small></div>
+              <div className="job-time num" style={{ width: 78 }}>{j.start_at ? <>{fmtDayShort(new Date(j.start_at)).replace(/^\w+, /, "")}<small>{fmtTime(j.start_at)}</small></> : <small>Not scheduled</small>}</div>
               <div className="grow">
                 <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
                 <div className="small muted">{customerById(j.customer_id)?.name}{typeName ? ` · ${typeName}` : ""} · {j.address}</div>

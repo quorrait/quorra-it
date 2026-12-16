@@ -4,12 +4,13 @@ import { Spinner, useToast } from "../components/ui";
 import { useData } from "../lib/app";
 import { CHOICE_RESULTS, asNumber, checklistProgress, checklistProgressLabel, guidanceMessage, itemDone, itemGaps, resultAfterNumber, type ChoiceResult } from "../lib/checklist";
 import { loadJobChecklist, reopenChecklist, saveChecklistItem, submitChecklist } from "../lib/checklistStore";
+import { publishVisitReport } from "../lib/publishReport";
+import type { JobChecklist as ChecklistRow, JobChecklistItem, JobChecklistPhoto } from "../lib/types";
 import { errMsg } from "../lib/errors";
 import { fmtDate, fmtTime } from "../lib/dates";
 import { resizeHousePhoto } from "../lib/housePhoto";
 import { JOB_PHOTO_BUCKET, jobPhotoPath } from "../lib/jobPhoto";
 import { hasSupabase, supabase } from "../lib/supabase";
-import type { JobChecklistItem, JobChecklistPhoto } from "../lib/types";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -24,11 +25,12 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 export default function JobChecklist() {
   const { id } = useParams();
-  const { loading, jobs, jobTypes, store, refresh, me, checklistReady } = useData();
+  const { loading, jobs, jobTypes, checklistTemplates, business, customerById, store, refresh, me, checklistReady } = useData();
   const toast = useToast();
   const [items, setItems] = useState<JobChecklistItem[]>([]);
   const [photos, setPhotos] = useState<JobChecklistPhoto[]>([]);
   const [preview, setPreview] = useState<Record<string, string>>({});
+  const [checklist, setChecklist] = useState<ChecklistRow | null>(null);
   const [status, setStatus] = useState<"open" | "submitted" | "none">("none");
   const [submitted, setSubmitted] = useState("");
   const [saveState, setSaveState] = useState<SaveState>("idle");
@@ -48,6 +50,7 @@ export default function JobChecklist() {
     setReady(false);
     void loadJobChecklist(store, job.id).then(async (loaded) => {
       if (!live) return;
+      setChecklist(loaded.checklist);
       setItems(loaded.items);
       setPhotos(loaded.photos);
       setStatus(loaded.checklist?.status ?? "none");
@@ -181,6 +184,19 @@ export default function JobChecklist() {
     if (saveState === "error") return toast("A change is not saved yet");
     try {
       await submitChecklist(store, job!.id, me.name);
+      const row = checklist;
+      if (row) {
+        const tpl = checklistTemplates.find((t) => t.id === row.template_id);
+        const typeNameNow = jobTypes.find((t) => t.id === job?.job_type_id)?.name ?? tpl?.name ?? "Visit report";
+        try {
+          await publishVisitReport({
+            store, business, job: job!, customer: customerById(job!.customer_id), checklist: { ...row, status: "submitted" },
+            templateName: tpl?.name || typeNameNow, templateTitle: tpl?.report_title, items: latest.current, photos, photoData: preview,
+          });
+        } catch (e) {
+          toast(errMsg(e, "Checklist submitted. The report could not be saved."));
+        }
+      }
       await refresh();
       setStatus("submitted");
       setSubmitted(`${me.name || "You"} · just now`);

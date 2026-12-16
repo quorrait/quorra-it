@@ -35,7 +35,7 @@ export default function Reports() {
     const collected = pays.reduce((s, p) => s + p.amount_cents, 0);
     const invs = invoices.filter((i) => i.status !== "void" && i.status !== "draft" && inR(i.issued_at));
     const billed = invs.reduce((s, i) => s + invoiceTotals(i).total, 0);
-    const done = jobs.filter((j) => j.status === "completed" && inR(j.start_at));
+    const done = jobs.filter((j) => j.status === "completed" && j.start_at && inR(j.start_at));
     const byMethod: Record<string, number> = {};
     pays.forEach((p) => { byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amount_cents; });
     // revenue by tech: collected payments on invoices tied to their jobs

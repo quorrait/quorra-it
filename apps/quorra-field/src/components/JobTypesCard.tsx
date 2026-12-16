@@ -47,7 +47,7 @@ export default function JobTypesCard() {
       const sort = jobTypes.reduce((n, t) => Math.max(n, t.sort_order ?? 0), 0) + 1;
       const type = await store.saveRow("job_types", { name: CARE_PLAN_YEARLY_EXAMPLE.name, active: true, sort_order: sort, doc_template_id: null });
       try {
-        const tpl = await store.saveRow("checklist_templates", { job_type_id: type.id, name: type.name, required: true });
+        const tpl = await store.saveRow("checklist_templates", { job_type_id: type.id, name: type.name, required: true, report_title: CARE_PLAN_YEARLY_EXAMPLE.reportTitle });
         for (const item of CARE_PLAN_YEARLY_EXAMPLE.items) {
           await store.saveRow("checklist_template_items", { template_id: tpl.id, ...item });
         }
@@ -132,6 +132,7 @@ function TypeEditor({ type, template, items, onClose, onDelete }: {
   const [active, setActive] = useState(type?.active !== false);
   const [docId, setDocId] = useState(type?.doc_template_id ?? "");
   const [required, setRequired] = useState(template?.required !== false);
+  const [reportTitle, setReportTitle] = useState(template?.report_title ?? "");
   const [rows, setRows] = useState<DraftItem[]>(items.length ? items.slice().sort((a, b) => a.sort_order - b.sort_order).map((i) => ({
     key: i.id, label: i.label, section: i.section ?? "", kind: i.kind,
     unit: i.unit ?? "", attention: i.attention_above == null ? "" : String(i.attention_above),
@@ -168,7 +169,7 @@ function TypeEditor({ type, template, items, onClose, onDelete }: {
         id: type?.id, name: trimmed, active, sort_order: type?.sort_order ?? jobTypes.length + 1, doc_template_id: docId || null,
       });
       const tpl = await store.saveRow("checklist_templates", {
-        id: template?.id, job_type_id: saved.id, name: trimmed, required,
+        id: template?.id, job_type_id: saved.id, name: trimmed, required, report_title: reportTitle.trim(),
       });
       for (const old of items) await store.deleteRow("checklist_template_items", old.id);
       for (let i = 0; i < cleaned.length; i++) {
@@ -215,6 +216,8 @@ function TypeEditor({ type, template, items, onClose, onDelete }: {
         <div className="small muted">Picking this type on a new job fills the title, notes, and time from that template when those are still empty. A template with the same name is used when none is picked here.</div>
         {tier && <div className="notice">Estimates already use your Good/Better/Best template named “{tier.job_type}” when the title matches.</div>}
         <label className="check-row"><input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} /> Required before the job can be completed, invoiced, or paid</label>
+        <Field label="Report title"><input className="input" value={reportTitle} onChange={(e) => setReportTitle(e.target.value)} placeholder="Whole-Home Plumbing Health Report" /></Field>
+        <div className="small muted">Printed on the report when the checklist is submitted. Leave it blank to use the job type name.</div>
         <div className="bold">Checklist items</div>
         <div className="small muted">A choice has four answers. Needs attention needs a note and a photo. N/A needs a reason. Good with a note needs a note. A number can mark Needs attention over a value, or show a message over a value.</div>
         {rows.map((row, index) => (

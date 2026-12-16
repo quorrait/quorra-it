@@ -44,7 +44,7 @@ function POForm({ po, onClose }: { po?: PurchaseOrder; onClose(): void }) {
         <Field label="For job (optional)">
           <select className="select" value={jobId} onChange={(e) => setJobId(e.target.value)}>
             <option value="">No job</option>
-            {[...jobs].sort((a, b) => b.start_at.localeCompare(a.start_at)).slice(0, 60).map((j) => <option key={j.id} value={j.id}>{j.title} · {customerById(j.customer_id)?.name}</option>)}
+            {[...jobs].sort((a, b) => (b.start_at ?? "").localeCompare(a.start_at ?? "")).slice(0, 60).map((j) => <option key={j.id} value={j.id}>{j.title} · {customerById(j.customer_id)?.name}</option>)}
           </select>
         </Field>
         <LineItemsEditor rows={rows} setRows={setRows} useCost priceLabel="Cost" />

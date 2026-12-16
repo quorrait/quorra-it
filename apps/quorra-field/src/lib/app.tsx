@@ -3,7 +3,7 @@ import { claimSession, signOutThisDevice, watchSession } from "./session";
 import { disablePush, enablePush } from "./push";
 import { errMsg } from "./errors";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TierTemplate, TimeEntry, JobType, ChecklistTemplate, ChecklistTemplateItem, JobChecklist } from "./types";
+import type { Business, Customer, Estimate, Invoice, Job, Lead, Membership, MembershipPayment, MembershipPlan, MembershipPriceRule, Payment, PriceItem, DocTemplate, PurchaseOrder, Role, ServicePlan, Subscription, TeamMember, TierTemplate, TimeEntry, JobType, ChecklistTemplate, ChecklistTemplateItem, JobChecklist, JobReport } from "./types";
 import { acceptInvite, pendingInviteCode, rememberInvite } from "./team";
 import type { Store } from "./store";
 import { canAccess, type Feature, type RoleAccess } from "./access";
@@ -219,6 +219,7 @@ interface DataCtx {
   checklistTemplates: ChecklistTemplate[];
   checklistTemplateItems: ChecklistTemplateItem[];
   jobChecklists: JobChecklist[];
+  jobReports: JobReport[];
   /** False until the checklist tables load. A missing migration does not block existing jobs. */
   checklistReady: boolean;
   refresh(): Promise<void>;
@@ -270,6 +271,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [checklistTemplates, setChecklistTemplates] = useState<ChecklistTemplate[]>([]);
   const [checklistTemplateItems, setChecklistTemplateItems] = useState<ChecklistTemplateItem[]>([]);
   const [jobChecklists, setJobChecklists] = useState<JobChecklist[]>([]);
+  const [jobReports, setJobReports] = useState<JobReport[]>([]);
   const [checklistReady, setChecklistReady] = useState(false);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [requireSub, setRequireSub] = useState(false);
@@ -414,7 +416,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       let checklistOk = false;
       const part = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
         p.catch((e) => { failed.push(`${label}: ${errMsg(e, "failed")}`); return fallback; });
-      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, mpays, tm, te, po, dt, tt, jt, ct, cti, jc] = await Promise.all([
+      const [b, c, j, i, p, pi, es, ld, sp, mp, mr, ms, mpays, tm, te, po, dt, tt, jt, ct, cti, jc, jr] = await Promise.all([
         store.getBusiness(), // includes a fresh quo_public_status() read
         part("customers", store.listCustomers(), [] as Customer[]),
         part("jobs", store.listJobs(), [] as Job[]),
@@ -437,6 +439,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         store.listRows("checklist_templates").catch(() => [] as ChecklistTemplate[]),
         store.listRows("checklist_template_items").catch(() => [] as ChecklistTemplateItem[]),
         store.listRows("job_checklists").then((rows) => { checklistOk = true; return rows; }).catch(() => [] as JobChecklist[]),
+        store.listRows("job_reports").catch(() => [] as JobReport[]),
       ]);
       if (mine !== refreshSeq.current) return;
       setBusiness(b);
@@ -462,6 +465,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setChecklistTemplates(ct);
       setChecklistTemplateItems(cti);
       setJobChecklists(jc);
+      setJobReports(jr);
       setChecklistReady(checklistOk);
       setError(failed.length ? `Could not load some data. ${failed.join("; ")}` : null);
       // Staff and offline sessions can enforce access only after role_access and the team directory are in.
@@ -602,6 +606,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       checklistTemplates,
       checklistTemplateItems,
       jobChecklists,
+      jobReports,
       checklistReady,
       refresh,
       resetDemo() {
@@ -610,7 +615,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, jobTypes, checklistTemplates, checklistTemplateItems, jobChecklists, checklistReady, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, jobTypes, checklistTemplates, checklistTemplateItems, jobChecklists, jobReports, checklistReady, refresh, me.id, me.role, me.name, visibleJobs],
   );
 
   if (loginOff) {

@@ -175,6 +175,7 @@ export interface ExampleChecklistItem {
 /** A starting plumbing visit. Not inserted for any account until someone taps Import. */
 export const CARE_PLAN_YEARLY_EXAMPLE = {
   name: "Care Plan - Yearly Visit",
+  reportTitle: "Whole-Home Plumbing Health Report",
   required: true,
   label: "Starting template. Edit it to match how your team works.",
   items: [
