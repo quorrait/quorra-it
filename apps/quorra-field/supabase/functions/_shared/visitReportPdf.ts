@@ -293,21 +293,21 @@ function drawBand(c: Cursor, model: VisitPdfModel, accent: Rgb, onAccent: Rgb) {
 
 function drawIdentity(c: Cursor, model: VisitPdfModel, accent: Rgb) {
   const score = scoreMark(model.score);
-  const cardW = 124;
-  const cardH = 84;
+  const cardW = 96;
+  const cardH = 56;
   const cardTop = c.y;
   const cardBottom = cardTop - cardH;
   const cardX = CONTENT_RIGHT - cardW;
-  c.ops.push(...roundedFill(cardX, cardBottom, cardW, cardH, 12, accent));
-  const scoreW = textWidth(score, 26, true);
+  c.ops.push(...roundedFill(cardX, cardBottom, cardW, cardH, 10, accent));
+  const scoreW = textWidth(score, 22, true);
   const caption = "Overall score";
   const captionW = textWidth(caption, 8, false);
-  c.y = cardTop - 38;
-  paint(c, score, 26, "F2", [1, 1, 1], cardX + (cardW - scoreW) / 2);
-  c.y = cardTop - 60;
+  c.y = cardTop - 24;
+  paint(c, score, 22, "F2", [1, 1, 1], cardX + (cardW - scoreW) / 2);
+  c.y = cardTop - 42;
   paint(c, caption, 8, "F1", [1, 1, 1], cardX + (cardW - captionW) / 2);
   const nameWidth = cardX - MARGIN - 20;
-  c.y = cardTop - 28;
+  c.y = cardTop - 22;
   const name = wrap(model.customerName || "Customer", 14, Math.max(140, nameWidth), true)[0] || "Customer";
   paint(c, name, 14, "F2", INK, MARGIN);
   c.y -= 18;
