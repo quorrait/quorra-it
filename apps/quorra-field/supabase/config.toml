@@ -1,6 +1,8 @@
 # Public endpoints: customers, phones and Stripe call these without signing in.
 [functions.portal-view]
 verify_jwt = false
+[functions.portal-report]
+verify_jwt = false
 [functions.portal-pay]
 verify_jwt = false
 [functions.membership-checkout]

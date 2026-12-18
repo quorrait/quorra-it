@@ -45,7 +45,11 @@
     quotes: [{ number: 311, title: "Water heater replacement", status: "sent", token: "demo", total_cents: 289000 }, { number: 288, title: "Drain cleaning", status: "approved", token: "demo", total_cents: 18500 }],
     can_join: true,
     membership: null,
-    plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900 }]
+    plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900 }],
+    checkups: [
+      { id: "r-new", report_id: "r-new", title: "Whole-Home Plumbing Health Report", done_at: day(-30), url: "" },
+      { id: "visit-old", report_id: null, title: "Care Plan - Yearly Visit", done_at: day(-400), url: "" }
+    ]
   };
 
   function itemNote(li) {
@@ -148,17 +152,47 @@
     h += '<div id="mout"></div></div>';
     return h;
   }
-  function reportsHtml(d) {
-    var rows = d.reports || [];
-    if (!rows.length) return "";
-    var h = '<div class="card"><h2>Report Cards</h2>';
-    rows.forEach(function (r) {
-      var score = r.score_percent == null ? "" : '<b>' + esc(r.score_percent) + "%</b>";
-      h += '<div class="row report"><div><b>' + esc(r.title || "Report Card") + "</b>" + (score ? " " + score : "") + '<div class="muted">' + esc(fmt(r.created_at)) + "</div></div>";
-      if (r.url) h += '<div class="right"><a class="btn alt" href="' + esc(r.url) + '" target="_blank" rel="noopener">Open Report Card</a></div>';
+  function checkupCount(n) {
+    if (n === 0) return "No checkups yet";
+    if (n === 1) return "1 checkup";
+    return n + " checkups";
+  }
+  function doneLabel(iso) {
+    if (!iso) return "Date not recorded";
+    var raw = String(iso);
+    var d = new Date(raw.length === 10 ? raw + "T12:00:00" : raw);
+    if (isNaN(d.getTime())) return "Date not recorded";
+    return "Done " + fmt(raw);
+  }
+  function careRows(d) {
+    var rows = Array.isArray(d.checkups) ? d.checkups : (d.reports || []).map(function (r) {
+      return { id: r.id, report_id: r.id, title: r.title || "Report Card", done_at: r.created_at, url: r.url || "" };
+    });
+    return rows.slice().sort(function (a, b) { return String(b.done_at || "").localeCompare(String(a.done_at || "")); });
+  }
+  function carePlanHtml(d) {
+    var known = Array.isArray(d.checkups);
+    var rows = careRows(d);
+    if (!known && !rows.length) return "";
+    if (known && !d.membership && !rows.length) return "";
+    var name = (d.membership && d.membership.plan_name) || "Care Plan";
+    var kicker = String(name).trim().toLowerCase() === "care plan" ? "" : '<span class="care-kicker">Care Plan</span>';
+    var h = '<details class="card care" id="care-plan"><summary><span class="care-sum">' + kicker + '<span class="care-name">' + esc(name) + '</span><span class="muted">' + esc(checkupCount(rows.length)) + '</span></span><span class="chev" aria-hidden="true"></span></summary><div class="care-body">';
+    if (!rows.length) {
+      h += '<div class="care-empty muted">No checkups yet. When a visit is completed, the date and a PDF of the Report Card show here.</div>';
+    }
+    rows.forEach(function (c) {
+      var href = "";
+      if (c.url) href = c.url;
+      else if (!demo && c.report_id) href = api + "/portal-report?t=" + encodeURIComponent(t) + "&id=" + encodeURIComponent(c.report_id);
+      h += '<div class="row report"><div><b>' + esc(c.title || "Checkup") + '</b><div class="muted">' + esc(doneLabel(c.done_at)) + "</div></div>";
+      if (c.report_id || c.url) {
+        if (demo) h += '<div class="right"><button type="button" class="alt demo-pdf">Open PDF</button></div>';
+        else h += '<div class="right"><a class="btn alt" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">Open PDF</a></div>';
+      } else h += '<div class="right"><span class="muted">Report Card not ready</span></div>';
       h += "</div>";
     });
-    return h + "</div>";
+    return h + "</div></details>";
   }
   function render(d) {
     var b = d.business || {};
@@ -173,7 +207,7 @@
       (waiting ? '<div class="muted" style="margin-top:8px">' + waiting + (waiting === 1 ? " quote is" : " quotes are") + " waiting for your answer.</div>" : "") +
       '<div class="contact">' + (b.phone ? '<a class="btn alt" href="tel:' + esc(b.phone) + '">Call</a>' : "") + (b.email ? '<a class="btn alt" href="mailto:' + esc(b.email) + '">Email</a>' : "") + "</div></div>";
     h += membershipHtml(d);
-    h += reportsHtml(d);
+    h += carePlanHtml(d);
     if (q.get("paid") && !q.get("membership")) h += '<div class="msg ok">Thank you. Your payment is being processed and will show here shortly.</div>';
     h += '<div id="out"></div>';
     if (d.invoices.length) h += '<div class="card"><h2>Invoices</h2>';
@@ -199,6 +233,12 @@
     });
     if (d.quotes.length) h += "</div>";
     app.innerHTML = h;
+    Array.prototype.forEach.call(document.querySelectorAll(".demo-pdf"), function (btn) {
+      btn.onclick = function () {
+        var out = document.getElementById("out");
+        if (out) out.innerHTML = '<div class="msg info">Preview only: on a live account this opens the Report Card PDF.</div>';
+      };
+    });
     Array.prototype.forEach.call(document.querySelectorAll(".dq"), function (a) {
       a.onclick = function (e) { e.preventDefault(); document.getElementById("out").innerHTML = '<div class="msg info">Preview only: on a live account this opens the quote so the customer can accept it.</div>'; };
     });
@@ -263,6 +303,11 @@
   if (demo) {
     if (/^#[0-9a-f]{6}$/i.test(q.get("accent") || "")) SAMPLE.business.accent = q.get("accent");
     if (window.previewWordmark) SAMPLE.business.logo = window.previewWordmark(SAMPLE.business.name, SAMPLE.business.accent || "#0F2742");
+    if (q.get("care") === "0") {
+      SAMPLE.membership = { plan_name: "Care Plan", status: "active", interval: "year", price_cents: 15900, current_period_end: day(300), cancel_at_period_end: false, perks: "Priority scheduling\nAnnual inspection" };
+      SAMPLE.can_join = false;
+      SAMPLE.checkups = [];
+    }
     return render(SAMPLE);
   }
   fetch(api + "/portal-view?t=" + encodeURIComponent(t))
