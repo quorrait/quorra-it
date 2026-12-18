@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { assemblePortalCheckups, checkupInstant, reportFilePath, type PortalJob, type PortalReportRow } from "../supabase/functions/_shared/portalCheckups.ts";
-import { buildVisitReportPdf, formatReportDate, visitPdfModel } from "../supabase/functions/_shared/visitReportPdf.ts";
+import { buildVisitReportPdf, formatReportDate, statusColor, visitPdfModel } from "../supabase/functions/_shared/visitReportPdf.ts";
 
 const visitType = "type-yearly";
 
@@ -111,7 +111,9 @@ test("a snapshot with no stored file still becomes a PDF the customer can open",
       prior: { score_percent: 80 },
       next_steps: [{ label: "Main shutoff (house)", note: "Replace" }],
       items: [
-        { section: "Water supply", label: "Pressure", result: "Checked - Needs attention", number_value: "90", unit: "PSI", note: "High", prior_result: "Checked - Good" },
+        { section: "Water supply", label: "Pressure", result: "Checked - Needs attention", number_value: "90", unit: "PSI", note: "High", prior_result: "Checked - Good", changed: true },
+        { section: "Water supply", label: "Main shutoff valve", result: "Checked - Good" },
+        { section: "Water supply", label: "Crawlspace", result: "N/A - not accessible" },
       ],
     },
   });
@@ -119,6 +121,8 @@ test("a snapshot with no stored file still becomes a PDF the customer can open",
   assert.equal(model.score, "Score 50%");
   assert.match(model.prior, /80%/);
   assert.equal(model.items[0].detail.includes("90 PSI"), true);
+  assert.equal(model.items[0].prior, "Changed from last year: Checked - Good");
+  assert.equal(model.items[0].priorAttention, true);
   const bytes = buildVisitReportPdf(model);
   const text = new TextDecoder().decode(bytes);
   assert.equal(text.startsWith("%PDF-1.4"), true);
@@ -130,7 +134,20 @@ test("a snapshot with no stored file still becomes a PDF the customer can open",
   assert.ok(start);
   assert.equal(text.slice(Number(start[1]), Number(start[1]) + 4), "xref");
   assert.equal(text.match(/\/Type \/Page /g)?.length, 1);
+  assert.match(text, coloredStatus("Checked - Needs attention", statusColor("Checked - Needs attention")));
+  assert.match(text, coloredStatus("Checked - Good", statusColor("Checked - Good")));
+  assert.match(text, coloredStatus("N/A - not accessible", statusColor("N/A - not accessible")));
+  const good = statusColor("Checked - Good");
+  const attention = statusColor("Checked - Needs attention");
+  assert.ok(good[1] > good[0] && good[1] > good[2], "good status is green");
+  assert.ok(attention[0] > attention[1] && attention[0] > 0.6, "needs attention is the amber-red used on the office Report Card");
 });
+
+function coloredStatus(label: string, color: [number, number, number]): RegExp {
+  const rg = color.map((n) => n.toFixed(3)).join(" ");
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${rg} rg\\nBT\\n/F2 10 Tf\\n1 0 0 1 [\\d.]+ [\\d.-]+ Tm\\n\\(${escaped}\\) Tj`);
+}
 
 test("a long visit breaks onto a second page", () => {
   const items = Array.from({ length: 40 }, (_, i) => ({
