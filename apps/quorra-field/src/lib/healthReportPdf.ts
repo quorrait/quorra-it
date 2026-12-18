@@ -73,23 +73,23 @@ export function buildHealthReportPdf(input: {
   pdf.setFont("helvetica", "bold").setFontSize(12).text(title, textX, 92, { maxWidth: headerW });
 
   let y = bandH + 36;
-  const cardW = 96;
-  const cardH = 56;
+  const cardW = 72;
+  const cardH = 38;
   const cardX = RIGHT - cardW;
   pdf.setFillColor(accent[0], accent[1], accent[2]);
-  pdf.roundedRect(cardX, y, cardW, cardH, 10, 10, "F");
+  pdf.roundedRect(cardX, y, cardW, cardH, 8, 8, "F");
   const score = snap.score.percent == null ? "-" : `${snap.score.percent}%`;
-  pdf.setFont("helvetica", "bold").setFontSize(22).setTextColor(255, 255, 255);
-  pdf.text(score, cardX + cardW / 2, y + 26, { align: "center" });
-  pdf.setFont("helvetica", "normal").setFontSize(8).text("Overall score", cardX + cardW / 2, y + 42, { align: "center" });
+  pdf.setFont("helvetica", "bold").setFontSize(16).setTextColor(255, 255, 255);
+  pdf.text(score, cardX + cardW / 2, y + 16, { align: "center" });
+  pdf.setFont("helvetica", "normal").setFontSize(7).text("Overall score", cardX + cardW / 2, y + 30, { align: "center" });
 
-  const nameW = cardX - M - 20;
+  const nameW = cardX - M - 16;
   pdf.setFont("helvetica", "bold").setFontSize(14).setTextColor(20);
-  pdf.text(input.customerName || "Customer", M, y + 22, { maxWidth: nameW });
+  pdf.text(input.customerName || "Customer", M, y + 16, { maxWidth: nameW });
   pdf.setFont("helvetica", "normal").setFontSize(10).setTextColor(90);
   const when = new Date(snap.scored_at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   const sub = [input.address, when].filter(Boolean).join("  ·  ");
-  if (sub) pdf.text(sub, M, y + 40, { maxWidth: nameW });
+  if (sub) pdf.text(sub, M, y + 32, { maxWidth: nameW });
   y += cardH + 22;
 
   if (snap.summary) {

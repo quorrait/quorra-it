@@ -293,21 +293,21 @@ function drawBand(c: Cursor, model: VisitPdfModel, accent: Rgb, onAccent: Rgb) {
 
 function drawIdentity(c: Cursor, model: VisitPdfModel, accent: Rgb) {
   const score = scoreMark(model.score);
-  const cardW = 96;
-  const cardH = 56;
+  const cardW = 72;
+  const cardH = 38;
   const cardTop = c.y;
   const cardBottom = cardTop - cardH;
   const cardX = CONTENT_RIGHT - cardW;
-  c.ops.push(...roundedFill(cardX, cardBottom, cardW, cardH, 10, accent));
-  const scoreW = textWidth(score, 22, true);
+  c.ops.push(...roundedFill(cardX, cardBottom, cardW, cardH, 8, accent));
+  const scoreW = textWidth(score, 16, true);
   const caption = "Overall score";
-  const captionW = textWidth(caption, 8, false);
-  c.y = cardTop - 24;
-  paint(c, score, 22, "F2", [1, 1, 1], cardX + (cardW - scoreW) / 2);
-  c.y = cardTop - 42;
-  paint(c, caption, 8, "F1", [1, 1, 1], cardX + (cardW - captionW) / 2);
-  const nameWidth = cardX - MARGIN - 20;
-  c.y = cardTop - 22;
+  const captionW = textWidth(caption, 7, false);
+  c.y = cardTop - 16;
+  paint(c, score, 16, "F2", [1, 1, 1], cardX + (cardW - scoreW) / 2);
+  c.y = cardTop - 30;
+  paint(c, caption, 7, "F1", [1, 1, 1], cardX + (cardW - captionW) / 2);
+  const nameWidth = cardX - MARGIN - 16;
+  c.y = cardTop - 16;
   const name = wrap(model.customerName || "Customer", 14, Math.max(140, nameWidth), true)[0] || "Customer";
   paint(c, name, 14, "F2", INK, MARGIN);
   c.y -= 18;
