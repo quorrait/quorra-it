@@ -9,7 +9,11 @@ export interface VisitPdfItem {
   section: string;
   label: string;
   result: string;
+  /** Number and note, under the item name. */
   detail: string;
+  /** Last year's result. Amber when it changed. */
+  prior?: string;
+  priorAttention?: boolean;
 }
 
 export interface VisitPdfModel {
@@ -27,16 +31,47 @@ export interface VisitPdfModel {
   accent: string;
 }
 
-const NAVY: [number, number, number] = [15 / 255, 39 / 255, 66 / 255];
-const INK: [number, number, number] = [0.08, 0.1, 0.14];
-const MUTED: [number, number, number] = [0.39, 0.45, 0.55];
+type Rgb = [number, number, number];
 
-function sanitize(text: string): string {
-  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/[^\x09\x0A\x20-\x7E]/g, "?");
+const NAVY: Rgb = [15 / 255, 39 / 255, 66 / 255];
+const INK: Rgb = [20 / 255, 20 / 255, 20 / 255];
+const BODY: Rgb = [30 / 255, 30 / 255, 30 / 255];
+const DETAIL: Rgb = [50 / 255, 50 / 255, 50 / 255];
+const MUTED: Rgb = [90 / 255, 90 / 255, 90 / 255];
+const SECTION: Rgb = [120 / 255, 120 / 255, 120 / 255];
+/** Same greens and ambers as the office Report Card in src/lib/healthReportPdf.ts. */
+const GOOD: Rgb = [19 / 255, 122 / 255, 60 / 255];
+const ATTENTION: Rgb = [180 / 255, 83 / 255, 9 / 255];
+const NEUTRAL: Rgb = [90 / 255, 90 / 255, 90 / 255];
+
+/** Status color for one checklist line. Good is green, needs attention is amber, anything else is gray. */
+export function statusColor(result: string): Rgb {
+  if (result === "Checked - Good" || result === "Checked - Good (with note)") return GOOD;
+  if (result === "Checked - Needs attention") return ATTENTION;
+  return NEUTRAL;
 }
 
+function sanitize(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/[^\x09\x0A\x20-\x7E\u00B7\u2022\u2013\u2014]/g, "?");
+}
+
+const WINANSI: Record<string, string> = {
+  "\u00B7": "\\267", // middle dot, used between the phone, the date, and the footer
+  "\u2022": "\\225",
+  "\u2013": "\\226",
+  "\u2014": "\\227",
+};
+
 function pdfEscape(text: string): string {
-  return sanitize(text).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  let out = "";
+  for (const ch of text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")) {
+    if (ch === "\\") out += "\\\\";
+    else if (ch === "(") out += "\\(";
+    else if (ch === ")") out += "\\)";
+    else if (ch === "\n" || (ch >= " " && ch <= "~")) out += ch;
+    else out += WINANSI[ch] ?? "?";
+  }
+  return out;
 }
 
 function rgbOf(hex: string): [number, number, number] {
@@ -51,8 +86,12 @@ function inkOn(color: [number, number, number]): [number, number, number] {
   return y > 150 ? INK : [1, 1, 1];
 }
 
-function colorOp(color: [number, number, number]): string {
+function colorOp(color: Rgb): string {
   return `${color[0].toFixed(3)} ${color[1].toFixed(3)} ${color[2].toFixed(3)} rg`;
+}
+
+function textWidth(text: string, size: number, bold: boolean): number {
+  return sanitize(text).replace(/\n/g, "").length * size * (bold ? 0.56 : 0.5);
 }
 
 function wrap(text: string, size: number, maxWidth: number, bold: boolean): string[] {
@@ -98,7 +137,7 @@ interface Cursor {
   title: string;
 }
 
-function paint(c: Cursor, text: string, size: number, font: "F1" | "F2", color: [number, number, number], x: number) {
+function paint(c: Cursor, text: string, size: number, font: "F1" | "F2", color: Rgb, x: number) {
   c.ops.push(colorOp(color));
   c.ops.push("BT");
   c.ops.push(`/${font} ${size} Tf`);
@@ -125,9 +164,14 @@ function room(c: Cursor, height: number) {
   continuation(c);
 }
 
-function block(c: Cursor, text: string, size: number, font: "F1" | "F2", color: [number, number, number], gap = 4) {
+function paintRight(c: Cursor, text: string, size: number, font: "F1" | "F2", color: Rgb) {
+  const x = PAGE_W - MARGIN - textWidth(text, size, font === "F2");
+  paint(c, text, size, font, color, Math.max(MARGIN, x));
+}
+
+function block(c: Cursor, text: string, size: number, font: "F1" | "F2", color: Rgb, gap = 4, maxWidth = PAGE_W - 2 * MARGIN) {
   const bold = font === "F2";
-  const lines = wrap(text, size, PAGE_W - 2 * MARGIN, bold);
+  const lines = wrap(text, size, maxWidth, bold);
   const lineH = size + gap;
   for (const line of lines) {
     room(c, lineH);
@@ -181,52 +225,95 @@ function serialize(objects: string[]): Uint8Array {
   return out;
 }
 
+function scoreMark(score: string): string {
+  const match = /^Score (\d{1,3})%$/.exec(score);
+  if (match) return `${match[1]}%`;
+  if (score === "Score not recorded") return "-";
+  return score || "-";
+}
+
+function drawBand(c: Cursor, model: VisitPdfModel, accent: Rgb, onAccent: Rgb) {
+  const titleLines = wrap(model.title || "Report Card", 11, PAGE_W - 2 * MARGIN, true).slice(0, 2);
+  const bandH = titleLines.length > 1 ? 108 : 96;
+  const bandBottom = PAGE_H - bandH;
+  c.ops.push(colorOp(accent));
+  c.ops.push(`0 ${bandBottom} ${PAGE_W} ${bandH} re`);
+  c.ops.push("f");
+  c.y = PAGE_H - 34;
+  paint(c, (model.businessName || "Report Card").slice(0, 48), 16, "F2", onAccent, MARGIN);
+  if (model.contact) {
+    c.y = PAGE_H - 52;
+    paint(c, model.contact.slice(0, 90), 9, "F1", onAccent, MARGIN);
+  }
+  c.y = PAGE_H - 74;
+  for (const line of titleLines) {
+    paint(c, line, 11, "F2", onAccent, MARGIN);
+    c.y -= 14;
+  }
+  c.y = bandBottom - 24;
+}
+
+function drawIdentity(c: Cursor, model: VisitPdfModel, accent: Rgb) {
+  const score = scoreMark(model.score);
+  const scoreSize = score.length > 4 ? 16 : 28;
+  room(c, 36);
+  const nameWidth = PAGE_W - 2 * MARGIN - textWidth(score, scoreSize, true) - 16;
+  const name = wrap(model.customerName || "Customer", 12, Math.max(160, nameWidth), true)[0] || "Customer";
+  paint(c, name, 12, "F2", INK, MARGIN);
+  paintRight(c, score, scoreSize, "F2", accent);
+  c.y -= 16;
+  const when = model.when.replace(/^Done /, "");
+  const sub = [model.address, when].filter(Boolean).join("  ·  ");
+  if (sub) paint(c, wrap(sub, 10, PAGE_W - 2 * MARGIN - 90, false)[0] || sub, 10, "F1", MUTED, MARGIN);
+  paintRight(c, "Overall score", 9, "F1", MUTED);
+  c.y -= 20;
+}
+
+function drawItem(c: Cursor, item: VisitPdfItem) {
+  const result = item.result || "Not checked";
+  const color = statusColor(result);
+  const resultWidth = textWidth(result, 10, true);
+  const labelWidth = Math.max(160, PAGE_W - 2 * MARGIN - resultWidth - 16);
+  const labels = wrap(item.label || "Item", 12, labelWidth, true);
+  room(c, 18);
+  paint(c, labels[0] || "Item", 12, "F2", INK, MARGIN);
+  paintRight(c, result, 10, "F2", color);
+  c.y -= 16;
+  for (const extra of labels.slice(1)) {
+    room(c, 16);
+    paint(c, extra, 12, "F2", INK, MARGIN);
+    c.y -= 16;
+  }
+  if (item.detail) block(c, item.detail, 10, "F1", DETAIL, 3);
+  if (item.prior) block(c, item.prior, 10, "F1", item.priorAttention ? ATTENTION : DETAIL, 3);
+  c.y -= 6;
+}
+
 /** Build a Report Card the customer can open. The stored file is preferred when portal-report has one. */
 export function buildVisitReportPdf(model: VisitPdfModel): Uint8Array {
   const accent = rgbOf(model.accent);
   const onAccent = inkOn(accent);
   const c: Cursor = { pages: [], ops: [], y: PAGE_H - 96, title: model.title || "Report Card" };
-  c.ops.push(colorOp(accent));
-  c.ops.push(`0 720 ${PAGE_W} 72 re`);
-  c.ops.push("f");
-  c.y = 758;
-  paint(c, (model.businessName || "Report Card").slice(0, 48), 16, "F2", onAccent, MARGIN);
-  if (model.contact) {
-    c.y = 738;
-    paint(c, model.contact.slice(0, 90), 9, "F1", onAccent, MARGIN);
-  }
-  c.y = 692;
-  block(c, model.title || "Report Card", 16, "F2", INK, 5);
-  c.y -= 4;
-  if (model.customerName) block(c, model.customerName, 12, "F2", INK);
-  if (model.address) block(c, model.address, 10, "F1", MUTED);
-  if (model.when) block(c, model.when, 10, "F1", MUTED);
-  c.y -= 4;
-  block(c, model.score, 12, "F2", accent);
-  if (model.summary) {
-    c.y -= 4;
-    block(c, model.summary, 11, "F1", INK, 3);
-  }
+  drawBand(c, model, accent, onAccent);
+  drawIdentity(c, model, accent);
+  if (model.summary) block(c, model.summary, 11, "F1", BODY, 3);
   if (model.prior) {
-    c.y -= 2;
+    c.y -= 4;
     block(c, model.prior, 11, "F2", accent, 3);
   }
   if (model.steps.length) {
     c.y -= 8;
     block(c, "Recommended next steps", 13, "F2", INK);
-    for (const step of model.steps) block(c, step, 11, "F1", [0.7, 0.33, 0.04], 3);
+    for (const step of model.steps) block(c, step, 11, "F1", ATTENTION, 3);
   }
   let section = "";
   for (const item of model.items) {
     if (item.section && item.section !== section) {
       section = item.section;
       c.y -= 8;
-      block(c, section.toUpperCase(), 9, "F2", MUTED);
+      block(c, section.toUpperCase(), 9, "F2", SECTION);
     }
-    c.y -= 2;
-    block(c, item.label || "Item", 12, "F2", INK);
-    if (item.result) block(c, item.result, 10, "F2", MUTED);
-    if (item.detail) block(c, item.detail, 10, "F1", MUTED, 3);
+    drawItem(c, item);
   }
   if (!model.items.length && !model.summary) {
     c.y -= 6;
@@ -304,16 +391,20 @@ export function visitPdfModel(input: {
     for (const raw of snap.items) {
       const item = record(raw);
       if (!item) continue;
-      const bits = [textOf(item.note), textOf(item.prior_result) ? `Last year: ${textOf(item.prior_result)}` : ""].filter(Boolean);
+      const bits = [textOf(item.note)].filter(Boolean);
       const rawNumber = item.number_value;
       const number = typeof rawNumber === "number" ? String(rawNumber) : typeof rawNumber === "string" ? rawNumber.trim() : "";
       const unit = textOf(item.unit);
       if (number) bits.unshift(unit ? `${number} ${unit}` : number);
+      const priorResult = textOf(item.prior_result);
+      const changed = item.changed === true && priorResult.length > 0;
       items.push({
         section: textOf(item.section),
         label: textOf(item.label) || "Item",
         result: textOf(item.result) || "Not checked",
         detail: bits.join(" - ").slice(0, 500),
+        prior: changed ? `Changed from last year: ${priorResult}` : priorResult ? `Last year: ${priorResult}` : "",
+        priorAttention: changed,
       });
     }
   }
