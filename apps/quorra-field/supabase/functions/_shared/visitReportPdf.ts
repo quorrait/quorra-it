@@ -11,7 +11,7 @@ export interface VisitPdfItem {
   result: string;
   /** Number and note, under the item name. */
   detail: string;
-  /** Last year's result. Amber when it changed. */
+  /** Last year's result. Red when it changed. */
   prior?: string;
   priorAttention?: boolean;
 }
@@ -38,17 +38,34 @@ const INK: Rgb = [20 / 255, 20 / 255, 20 / 255];
 const BODY: Rgb = [30 / 255, 30 / 255, 30 / 255];
 const DETAIL: Rgb = [50 / 255, 50 / 255, 50 / 255];
 const MUTED: Rgb = [90 / 255, 90 / 255, 90 / 255];
-const SECTION: Rgb = [120 / 255, 120 / 255, 120 / 255];
-/** Same greens and ambers as the office Report Card in src/lib/healthReportPdf.ts. */
+const SECTION: Rgb = [100 / 255, 116 / 255, 139 / 255];
 const GOOD: Rgb = [19 / 255, 122 / 255, 60 / 255];
-const ATTENTION: Rgb = [180 / 255, 83 / 255, 9 / 255];
+const GOOD_BG: Rgb = [227 / 255, 246 / 255, 234 / 255];
+const ATTENTION: Rgb = [180 / 255, 35 / 255, 24 / 255];
+const ATTENTION_BG: Rgb = [253 / 255, 232 / 255, 230 / 255];
 const NEUTRAL: Rgb = [90 / 255, 90 / 255, 90 / 255];
+const NEUTRAL_BG: Rgb = [241 / 255, 245 / 255, 249 / 255];
+const ZEBRA: Rgb = [248 / 255, 250 / 255, 252 / 255];
+const LINE: Rgb = [230 / 255, 234 / 255, 240 / 255];
+const CONTENT_RIGHT = PAGE_W - MARGIN;
+const CONTENT_W = PAGE_W - 2 * MARGIN;
+const PILL_W = 176;
+const PILL_H = 20;
+const COL_GAP = 16;
+const LEFT_W = CONTENT_W - PILL_W - COL_GAP;
+const BOTTOM = 72;
 
-/** Status color for one checklist line. Good is green, needs attention is amber, anything else is gray. */
+/** Status text color. Good is green, needs attention is red, anything else is gray. */
 export function statusColor(result: string): Rgb {
   if (result === "Checked - Good" || result === "Checked - Good (with note)") return GOOD;
   if (result === "Checked - Needs attention") return ATTENTION;
   return NEUTRAL;
+}
+
+function statusFill(result: string): Rgb {
+  if (result === "Checked - Good" || result === "Checked - Good (with note)") return GOOD_BG;
+  if (result === "Checked - Needs attention") return ATTENTION_BG;
+  return NEUTRAL_BG;
 }
 
 function sanitize(text: string): string {
@@ -160,8 +177,28 @@ function continuation(c: Cursor) {
 
 function room(c: Cursor, height: number) {
   if (c.pages.length === 0 && c.ops.length === 0) return;
-  if (c.y - height >= MARGIN) return;
+  if (c.y - height >= BOTTOM) return;
   continuation(c);
+}
+
+function roundedFill(x: number, y: number, w: number, h: number, r: number, fill: Rgb): string[] {
+  const radius = Math.min(r, w / 2, h / 2);
+  const k = 0.5522847498;
+  const n = (v: number) => v.toFixed(2);
+  const kr = radius * k;
+  return [
+    colorOp(fill),
+    `${n(x + radius)} ${n(y)} m`,
+    `${n(x + w - radius)} ${n(y)} l`,
+    `${n(x + w - radius + kr)} ${n(y)} ${n(x + w)} ${n(y + radius - kr)} ${n(x + w)} ${n(y + radius)} c`,
+    `${n(x + w)} ${n(y + h - radius)} l`,
+    `${n(x + w)} ${n(y + h - radius + kr)} ${n(x + w - radius + kr)} ${n(y + h)} ${n(x + w - radius)} ${n(y + h)} c`,
+    `${n(x + radius)} ${n(y + h)} l`,
+    `${n(x + radius - kr)} ${n(y + h)} ${n(x)} ${n(y + h - radius + kr)} ${n(x)} ${n(y + h - radius)} c`,
+    `${n(x)} ${n(y + radius)} l`,
+    `${n(x)} ${n(y + radius - kr)} ${n(x + radius - kr)} ${n(y)} ${n(x + radius)} ${n(y)} c`,
+    "f",
+  ];
 }
 
 function paintRight(c: Cursor, text: string, size: number, font: "F1" | "F2", color: Rgb) {
@@ -182,17 +219,18 @@ function block(c: Cursor, text: string, size: number, font: "F1" | "F2", color: 
 
 function footer(label: string, page: number, total: number): string[] {
   const mark = `${page} of ${total}`;
-  const x = PAGE_W - MARGIN - mark.length * 4;
+  const x = PAGE_W - MARGIN - mark.length * 4.2;
   return [
+    ...roundedFill(MARGIN, 44, CONTENT_W, 0.6, 0, LINE),
     colorOp(MUTED),
     "BT",
     "/F1 8 Tf",
-    `1 0 0 1 ${MARGIN} 32 Tm`,
+    `1 0 0 1 ${MARGIN} 28 Tm`,
     `(${pdfEscape(label)}) Tj`,
     "ET",
     "BT",
     "/F1 8 Tf",
-    `1 0 0 1 ${x.toFixed(1)} 32 Tm`,
+    `1 0 0 1 ${x.toFixed(1)} 28 Tm`,
     `(${pdfEscape(mark)}) Tj`,
     "ET",
   ];
@@ -233,60 +271,121 @@ function scoreMark(score: string): string {
 }
 
 function drawBand(c: Cursor, model: VisitPdfModel, accent: Rgb, onAccent: Rgb) {
-  const titleLines = wrap(model.title || "Report Card", 11, PAGE_W - 2 * MARGIN, true).slice(0, 2);
-  const bandH = titleLines.length > 1 ? 108 : 96;
+  const titleLines = wrap(model.title || "Report Card", 12, CONTENT_W, true).slice(0, 2);
+  const bandH = 128;
   const bandBottom = PAGE_H - bandH;
   c.ops.push(colorOp(accent));
   c.ops.push(`0 ${bandBottom} ${PAGE_W} ${bandH} re`);
   c.ops.push("f");
-  c.y = PAGE_H - 34;
+  c.y = PAGE_H - 42;
   paint(c, (model.businessName || "Report Card").slice(0, 48), 16, "F2", onAccent, MARGIN);
   if (model.contact) {
-    c.y = PAGE_H - 52;
+    c.y = PAGE_H - 62;
     paint(c, model.contact.slice(0, 90), 9, "F1", onAccent, MARGIN);
   }
-  c.y = PAGE_H - 74;
+  c.y = PAGE_H - 88;
   for (const line of titleLines) {
-    paint(c, line, 11, "F2", onAccent, MARGIN);
-    c.y -= 14;
+    paint(c, line, 12, "F2", onAccent, MARGIN);
+    c.y -= 16;
   }
-  c.y = bandBottom - 24;
+  c.y = bandBottom - 36;
 }
 
 function drawIdentity(c: Cursor, model: VisitPdfModel, accent: Rgb) {
   const score = scoreMark(model.score);
-  const scoreSize = score.length > 4 ? 16 : 28;
-  room(c, 36);
-  const nameWidth = PAGE_W - 2 * MARGIN - textWidth(score, scoreSize, true) - 16;
-  const name = wrap(model.customerName || "Customer", 12, Math.max(160, nameWidth), true)[0] || "Customer";
-  paint(c, name, 12, "F2", INK, MARGIN);
-  paintRight(c, score, scoreSize, "F2", accent);
-  c.y -= 16;
+  const cardW = 72;
+  const cardH = 38;
+  const cardTop = c.y;
+  const cardBottom = cardTop - cardH;
+  const cardX = CONTENT_RIGHT - cardW;
+  c.ops.push(...roundedFill(cardX, cardBottom, cardW, cardH, 8, accent));
+  const scoreW = textWidth(score, 16, true);
+  const caption = "Overall score";
+  const captionW = textWidth(caption, 7, false);
+  c.y = cardTop - 16;
+  paint(c, score, 16, "F2", [1, 1, 1], cardX + (cardW - scoreW) / 2);
+  c.y = cardTop - 30;
+  paint(c, caption, 7, "F1", [1, 1, 1], cardX + (cardW - captionW) / 2);
+  const nameWidth = cardX - MARGIN - 16;
+  c.y = cardTop - 16;
+  const name = wrap(model.customerName || "Customer", 14, Math.max(140, nameWidth), true)[0] || "Customer";
+  paint(c, name, 14, "F2", INK, MARGIN);
+  c.y -= 18;
   const when = model.when.replace(/^Done /, "");
   const sub = [model.address, when].filter(Boolean).join("  ·  ");
-  if (sub) paint(c, wrap(sub, 10, PAGE_W - 2 * MARGIN - 90, false)[0] || sub, 10, "F1", MUTED, MARGIN);
-  paintRight(c, "Overall score", 9, "F1", MUTED);
-  c.y -= 20;
+  if (sub) paint(c, wrap(sub, 10, nameWidth, false)[0] || sub, 10, "F1", MUTED, MARGIN);
+  c.y = cardBottom - 22;
 }
 
-function drawItem(c: Cursor, item: VisitPdfItem) {
-  const result = item.result || "Not checked";
-  const color = statusColor(result);
-  const resultWidth = textWidth(result, 10, true);
-  const labelWidth = Math.max(160, PAGE_W - 2 * MARGIN - resultWidth - 16);
-  const labels = wrap(item.label || "Item", 12, labelWidth, true);
-  room(c, 18);
-  paint(c, labels[0] || "Item", 12, "F2", INK, MARGIN);
-  paintRight(c, result, 10, "F2", color);
-  c.y -= 16;
-  for (const extra of labels.slice(1)) {
-    room(c, 16);
-    paint(c, extra, 12, "F2", INK, MARGIN);
-    c.y -= 16;
+interface RowBits {
+  labels: string[];
+  details: string[];
+  priors: string[];
+  height: number;
+}
+
+function measureRow(item: VisitPdfItem): RowBits {
+  const labels = wrap(item.label || "Item", 12, LEFT_W, true);
+  const details = item.detail ? wrap(item.detail, 10, LEFT_W, false).filter(Boolean) : [];
+  const priors = item.prior ? wrap(item.prior, 10, LEFT_W, false).filter(Boolean) : [];
+  const textH = labels.length * 15 + details.length * 13 + priors.length * 13;
+  return { labels, details, priors, height: Math.max(PILL_H + 20, textH + 20) };
+}
+
+function drawPill(c: Cursor, result: string, rowTop: number, rowH: number) {
+  const pillX = CONTENT_RIGHT - PILL_W;
+  const pillBottom = rowTop - rowH + (rowH - PILL_H) / 2;
+  c.ops.push(...roundedFill(pillX, pillBottom, PILL_W, PILL_H, PILL_H / 2, statusFill(result)));
+  const size = 8;
+  const width = textWidth(result, size, true);
+  c.y = pillBottom + 6.5;
+  paint(c, result, size, "F2", statusColor(result), pillX + (PILL_W - width) / 2);
+}
+
+function drawRow(c: Cursor, item: VisitPdfItem, bits: RowBits, zebra: boolean) {
+  const top = c.y;
+  const bottom = top - bits.height;
+  if (zebra) {
+    c.ops.push(colorOp(ZEBRA));
+    c.ops.push(`${MARGIN} ${bottom.toFixed(2)} ${CONTENT_W} ${bits.height.toFixed(2)} re`);
+    c.ops.push("f");
   }
-  if (item.detail) block(c, item.detail, 10, "F1", DETAIL, 3);
-  if (item.prior) block(c, item.prior, 10, "F1", item.priorAttention ? ATTENTION : DETAIL, 3);
-  c.y -= 6;
+  drawPill(c, item.result || "Not checked", top, bits.height);
+  c.y = top - 16;
+  for (const line of bits.labels) {
+    paint(c, line, 12, "F2", INK, MARGIN);
+    c.y -= 15;
+  }
+  for (const line of bits.details) {
+    paint(c, line, 10, "F1", DETAIL, MARGIN);
+    c.y -= 13;
+  }
+  for (const line of bits.priors) {
+    paint(c, line, 10, "F1", item.priorAttention ? ATTENTION : DETAIL, MARGIN);
+    c.y -= 13;
+  }
+  c.ops.push(colorOp(LINE));
+  c.ops.push(`${MARGIN} ${bottom.toFixed(2)} ${CONTENT_W} 0.6 re`);
+  c.ops.push("f");
+  c.y = bottom;
+}
+
+function drawSteps(c: Cursor, steps: string[]) {
+  const innerW = CONTENT_W - 28;
+  const lines = steps.flatMap((step) => wrap(step, 11, innerW, false));
+  const boxH = 18 + 16 + lines.length * 15 + 12;
+  room(c, boxH + 8);
+  const top = c.y;
+  const bottom = top - boxH;
+  c.ops.push(...roundedFill(MARGIN, bottom, CONTENT_W, boxH, 10, ATTENTION_BG));
+  c.y = top - 20;
+  paint(c, "Recommended next steps", 12, "F2", ATTENTION, MARGIN + 14);
+  c.y -= 18;
+  for (const line of lines) {
+    paint(c, line, 11, "F1", ATTENTION, MARGIN + 14);
+    c.y -= 15;
+  }
+  c.y = bottom - 18;
 }
 
 /** Build a Report Card the customer can open. The stored file is preferred when portal-report has one. */
@@ -296,24 +395,29 @@ export function buildVisitReportPdf(model: VisitPdfModel): Uint8Array {
   const c: Cursor = { pages: [], ops: [], y: PAGE_H - 96, title: model.title || "Report Card" };
   drawBand(c, model, accent, onAccent);
   drawIdentity(c, model, accent);
-  if (model.summary) block(c, model.summary, 11, "F1", BODY, 3);
+  if (model.summary) {
+    block(c, model.summary, 11, "F1", BODY, 4, CONTENT_W);
+    c.y -= 6;
+  }
   if (model.prior) {
-    c.y -= 4;
-    block(c, model.prior, 11, "F2", accent, 3);
-  }
-  if (model.steps.length) {
+    block(c, model.prior, 11, "F2", accent, 3, CONTENT_W);
     c.y -= 8;
-    block(c, "Recommended next steps", 13, "F2", INK);
-    for (const step of model.steps) block(c, step, 11, "F1", ATTENTION, 3);
   }
+  if (model.steps.length) drawSteps(c, model.steps);
   let section = "";
+  let rowIndex = 0;
   for (const item of model.items) {
-    if (item.section && item.section !== section) {
+    const bits = measureRow(item);
+    const newSection = Boolean(item.section) && item.section !== section;
+    room(c, bits.height + (newSection ? 26 : 0));
+    if (newSection) {
+      c.y -= 14;
+      paint(c, item.section.toUpperCase(), 9, "F2", SECTION, MARGIN);
+      c.y -= 12;
       section = item.section;
-      c.y -= 8;
-      block(c, section.toUpperCase(), 9, "F2", SECTION);
     }
-    drawItem(c, item);
+    drawRow(c, item, bits, rowIndex % 2 === 1);
+    rowIndex += 1;
   }
   if (!model.items.length && !model.summary) {
     c.y -= 6;

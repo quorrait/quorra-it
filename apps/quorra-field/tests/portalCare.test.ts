@@ -140,13 +140,13 @@ test("a snapshot with no stored file still becomes a PDF the customer can open",
   const good = statusColor("Checked - Good");
   const attention = statusColor("Checked - Needs attention");
   assert.ok(good[1] > good[0] && good[1] > good[2], "good status is green");
-  assert.ok(attention[0] > attention[1] && attention[0] > 0.6, "needs attention is the amber-red used on the office Report Card");
+  assert.ok(attention[0] > 0.6 && attention[1] < 0.25, "needs attention is red");
 });
 
 function coloredStatus(label: string, color: [number, number, number]): RegExp {
   const rg = color.map((n) => n.toFixed(3)).join(" ");
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`${rg} rg\\nBT\\n/F2 10 Tf\\n1 0 0 1 [\\d.]+ [\\d.-]+ Tm\\n\\(${escaped}\\) Tj`);
+  return new RegExp(`${rg} rg\\nBT\\n/F2 8 Tf\\n1 0 0 1 [\\d.]+ [\\d.-]+ Tm\\n\\(${escaped}\\) Tj`);
 }
 
 test("a long visit breaks onto a second page", () => {
