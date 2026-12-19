@@ -76,19 +76,19 @@ const PBX = `
 \t\t};
 `;
 
-test("the deployment target stays at 15.0 unless a podspec asks for more", () => {
+test("the deployment target stays at 16.0 unless a podspec asks for more", () => {
   const stripe = "s.ios.deployment_target  = '14.0'\n";
   const core = "s.ios.deployment_target = '13.0'\n";
   assert.equal(highestDeploymentTarget([stripe, core]), IOS_DEPLOYMENT_FLOOR);
-  assert.equal(highestDeploymentTarget([stripe, "s.ios.deployment_target = '16.0'"]), "16.0");
-  const bare = patchPodfile("platform :ios, '13.0'\n", "15.0");
-  assert.match(bare, /^platform :ios, '15\.0'\n/);
-  assert.match(bare, /post_install do \|installer\|\n  raise_pod_deployment_targets\(installer, '15\.0'\)\nend/);
-  assert.equal(patchPodfile(bare, "15.0"), bare);
-  const capacitor = patchPodfile("platform :ios, '13.0'\npost_install do |installer|\n  assertDeploymentTarget(installer)\nend\n", "15.0");
-  assert.equal(capacitor.match(/raise_pod_deployment_targets\(installer, '15\.0'\)/g)?.length, 2);
-  assert.equal(patchPodfile(capacitor, "15.0"), capacitor);
-  assert.match(patchIosProject("IPHONEOS_DEPLOYMENT_TARGET = 13.0;\nIPHONEOS_DEPLOYMENT_TARGET = 13.0;\n", "15.0"), /IPHONEOS_DEPLOYMENT_TARGET = 15\.0;/g);
+  assert.equal(highestDeploymentTarget([stripe, "s.ios.deployment_target = '17.0'"]), "17.0");
+  const bare = patchPodfile("platform :ios, '13.0'\n", "16.0");
+  assert.match(bare, /^platform :ios, '16\.0'\n/);
+  assert.match(bare, /post_install do \|installer\|\n  raise_pod_deployment_targets\(installer, '16\.0'\)\nend/);
+  assert.equal(patchPodfile(bare, "16.0"), bare);
+  const capacitor = patchPodfile("platform :ios, '13.0'\npost_install do |installer|\n  assertDeploymentTarget(installer)\nend\n", "16.0");
+  assert.equal(capacitor.match(/raise_pod_deployment_targets\(installer, '16\.0'\)/g)?.length, 2);
+  assert.equal(patchPodfile(capacitor, "16.0"), capacitor);
+  assert.match(patchIosProject("IPHONEOS_DEPLOYMENT_TARGET = 13.0;\nIPHONEOS_DEPLOYMENT_TARGET = 13.0;\n", "16.0"), /IPHONEOS_DEPLOYMENT_TARGET = 16\.0;/g);
 });
 
 test("export compliance is answered in Info.plist, once", () => {
@@ -119,7 +119,7 @@ test("App Store entitlements omit Tap to Pay and Release does not sign with it",
   assert.equal(IOS_BUILD_NUMBER > 5, true);
   assert.equal(IOS_MARKETING_VERSION, "1.0");
   assert.match(patched, /MARKETING_VERSION = 1\.0;/);
-  assert.match(patched, /IPHONEOS_DEPLOYMENT_TARGET = 15\.0;/);
+  assert.match(patched, /IPHONEOS_DEPLOYMENT_TARGET = 16\.0;/);
 });
 
 const NATIVE_TARGET = `504EC3031FED79650016851F /* App */ = {

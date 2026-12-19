@@ -12,11 +12,10 @@ export const IOS_BUILD_NUMBER = 6;
 /** Marketing version stays 1.0. */
 export const IOS_MARKETING_VERSION = "1.0";
 /**
- * Floor for the app. CapacitorCommunityStripeTerminal's podspec asks for 14.0,
- * and StripeTerminal 4.1 needs that too. The Podfile template is 13.0, which is
- * why pod install fails until this is raised first.
+ * Floor for the app. Capacitor 9 and Stripe Terminal 6 require iOS 16.
+ * CocoaPods projects still raise any older Podfile template to this floor.
  */
-export const IOS_DEPLOYMENT_FLOOR = "15.0";
+export const IOS_DEPLOYMENT_FLOOR = "16.0";
 
 export function compareIosVersions(a, b) {
   const pa = String(a).split(".").map((n) => Number(n) || 0);
@@ -44,6 +43,7 @@ export function highestDeploymentTarget(texts, floor = IOS_DEPLOYMENT_FLOOR) {
 
 const PODSPECS = [
   "@capacitor-community/stripe-terminal/CapacitorCommunityStripeTerminal.podspec",
+  "@quorra/tap-to-pay-education/QuorraTapToPayEducation.podspec",
   "@capacitor/ios/Capacitor.podspec",
   "@capacitor/push-notifications/CapacitorPushNotifications.podspec",
   "@capacitor/browser/CapacitorBrowser.podspec",
@@ -76,10 +76,10 @@ export function upsertPlistString(xml, key, value) {
 }
 
 /**
- * Stripe Terminal (~> 4.1, via @capacitor-community/stripe-terminal) links Core Bluetooth.
+ * Stripe Terminal (via @capacitor-community/stripe-terminal) links Core Bluetooth.
  * Apple rejects the binary (ITMS-90683) without this key, including Tap to Pay-only discovery.
  * NSBluetoothPeripheralUsageDescription is for deployment targets before iOS 13. This app's
- * floor is iOS 15, and Stripe Terminal 3.4+ asks for the Always key instead, so it is omitted.
+ * floor is iOS 16, and Stripe Terminal 3.4+ asks for the Always key instead, so it is omitted.
  */
 export const IOS_BLUETOOTH_USAGE = "Quorra Dispatch uses Bluetooth to connect to card readers for Tap to Pay and in-person payments.";
 
