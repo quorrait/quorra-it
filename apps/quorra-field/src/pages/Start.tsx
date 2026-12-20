@@ -13,6 +13,7 @@ import { isIOSNative } from "../lib/platform";
 import { PUBLIC_PRIVACY_URL, PUBLIC_SITE_URL, PUBLIC_TERMS_URL } from "../lib/publicUrl";
 import { MIN_PASSWORD, passwordError } from "../lib/safeUrl";
 import { AgreeLine } from "../components/LegalNotice";
+import { CONFIRM_SIGN_IN_PATH, rememberAwaitingConfirm } from "../lib/confirmEmail";
 
 /** Buy service: create the account, then go straight to Stripe to pay for the plan. */
 export default function Start() {
@@ -89,12 +90,12 @@ export default function Start() {
             <p className="muted">{awaiting.trialDays > 0
               ? (awaiting.sent
                 ? `We sent a confirmation link to ${awaiting.email}. Your ${awaiting.trialDays}-day trial is already set up. Open the link, then sign in with the password you chose.`
-                : `Your ${awaiting.trialDays}-day trial is set up, but we could not send the confirmation email to ${awaiting.email}. On the sign-in page, choose Resend confirmation email.`)
+                : `Your ${awaiting.trialDays}-day trial is set up, but we could not send the confirmation email to ${awaiting.email}. Go to sign in, then choose Resend confirmation email.`)
               : (awaiting.sent
                 ? `We sent a confirmation link to ${awaiting.email}. Open the link, then sign in with the password you chose.`
-                : `We could not send the confirmation email to ${awaiting.email}. On the sign-in page, choose Resend confirmation email.`)}</p>
+                : `We could not send the confirmation email to ${awaiting.email}. Go to sign in, then choose Resend confirmation email.`)}</p>
           </div>
-          <button type="button" className="btn primary block" onClick={() => nav("/")}>Go to sign in</button>
+          <button type="button" className="btn primary block" onClick={() => { rememberAwaitingConfirm(awaiting.email); nav(CONFIRM_SIGN_IN_PATH); }}>Go to sign in</button>
         </div>
       </div>
     );

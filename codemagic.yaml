@@ -3,6 +3,7 @@
 #   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
 # iOS: connect your Apple Developer account in Codemagic (App Store Connect API key + automatic code signing).
 # Android: upload your keystore in Codemagic (Code signing identities > Android keystores), reference name "quorra_keystore".
+# Capacitor 9 needs Node 24. iOS uses Swift Package Manager; CocoaPods is only used if a Podfile is present.
 workflows:
   ios-release:
     name: Quorra Dispatch iOS
@@ -13,9 +14,8 @@ workflows:
       app_store_connect: Quorra IT
     environment:
       groups: [quorra_app]
-      node: 20
+      node: 24
       xcode: latest
-      cocoapods: default
       # Uploaded Codemagic identities, applied by `xcode-project use-profiles`.
       # This does not run `app-store-connect fetch-signing-files --create`.
       # Release entitlements omit Tap to Pay. Apple has granted that entitlement for
@@ -37,38 +37,38 @@ workflows:
         script: |
           [ -d ios ] || npx cap add ios
           npx @capacitor/assets generate --ios || true
-          # StripeTerminal needs a higher platform than the Capacitor Podfile template.
-          # Patch that before either cap sync or pod install resolves specs.
+          # Raise the iOS floor before cap sync resolves Stripe Terminal.
           node scripts/prepare-native.mjs ios
           npx cap sync ios
-          cd ios/App
-          # cap sync only warns and continues when `pod` is missing.
-          if ! command -v pod >/dev/null 2>&1; then
-            echo "CocoaPods is not on PATH. Installing."
-            gem install cocoapods --no-document || brew install cocoapods
+          if [ -f ios/App/Podfile ]; then
+            cd ios/App
             if ! command -v pod >/dev/null 2>&1; then
-              GEM_BIN="$(gem environment gemdir 2>/dev/null)/bin"
-              if [ -n "${GEM_BIN}" ] && [ -d "${GEM_BIN}" ]; then
-                export PATH="${GEM_BIN}:${PATH}"
+              echo "CocoaPods is not on PATH. Installing."
+              gem install cocoapods --no-document || brew install cocoapods
+              if ! command -v pod >/dev/null 2>&1; then
+                GEM_BIN="$(gem environment gemdir 2>/dev/null)/bin"
+                if [ -n "${GEM_BIN}" ] && [ -d "${GEM_BIN}" ]; then
+                  export PATH="${GEM_BIN}:${PATH}"
+                fi
+                export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
               fi
-              export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
             fi
+            if ! command -v pod >/dev/null 2>&1; then
+              echo "CocoaPods is still not on PATH after install."
+              exit 1
+            fi
+            pod --version
+            if ! pod install; then
+              echo "pod install failed. Retrying with --repo-update."
+              pod install --repo-update
+            fi
+            if [ ! -f "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig" ]; then
+              echo "pod install did not create Pods/Target Support Files/Pods-App"
+              exit 1
+            fi
+            cd ../..
           fi
-          if ! command -v pod >/dev/null 2>&1; then
-            echo "CocoaPods is still not on PATH after install."
-            exit 1
-          fi
-          pod --version
-          if ! pod install; then
-            echo "pod install failed. Retrying with --repo-update."
-            pod install --repo-update
-          fi
-          if [ ! -f "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig" ]; then
-            echo "pod install did not create Pods/Target Support Files/Pods-App"
-            exit 1
-          fi
-          cd ../..
-          # pod install rewrites the workspace. Put the App scheme and Pods ref back.
+          # cap sync / pod install can rewrite the workspace. Put the App scheme back.
           node scripts/prepare-native.mjs ios
       - name: Set up code signing
         script: xcode-project use-profiles
@@ -80,20 +80,16 @@ workflows:
           ls -R App.xcodeproj/xcshareddata || echo "no App.xcodeproj/xcshareddata"
           echo "--- workspace contents ---"
           cat App.xcworkspace/contents.xcworkspacedata || echo "NO contents.xcworkspacedata"
-          echo "--- Pods ---"
-          ls Pods | head || echo "Pods directory is missing"
           echo "--- CODE_SIGN_ENTITLEMENTS ---"
           grep "CODE_SIGN_ENTITLEMENTS" App.xcodeproj/project.pbxproj || true
           echo "--- ArchiveAction ---"
           grep -A1 "ArchiveAction" App.xcworkspace/xcshareddata/xcschemes/App.xcscheme || true
-          xcodebuild -list -workspace App.xcworkspace || true
+          xcodebuild -list -workspace App.xcworkspace || xcodebuild -list -project App.xcodeproj || true
           # Signing setup only rewrites project.pbxproj. Put App.xcscheme on the
           # workspace itself, which is what xcodebuild -workspace reads.
           node ../../scripts/prepare-native.mjs ios
           echo "=== schemes after refresh ==="
           ls -R App.xcodeproj/xcshareddata App.xcworkspace/xcshareddata || true
-          echo "--- Pods ---"
-          ls Pods | head || echo "Pods directory is missing"
           echo "--- Release CODE_SIGN_ENTITLEMENTS ---"
           awk '
             /\/\* Release \*\/ = \{/ {grab=1; buf=""}
@@ -103,11 +99,11 @@ workflows:
               grab=0
             }
           ' App.xcodeproj/project.pbxproj | grep "CODE_SIGN_ENTITLEMENTS" || true
-          if [ ! -f "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig" ]; then
+          if [ -f Podfile ] && [ ! -f "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig" ]; then
             echo "Pods-App.release.xcconfig is missing. pod install did not run."
             exit 1
           fi
-          xcodebuild -list -workspace App.xcworkspace || true
+          xcodebuild -list -workspace App.xcworkspace || xcodebuild -list -project App.xcodeproj || true
           # Build 5 was the rejected binary. Never upload 5 or lower again.
           NEXT=6
           if LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID"); then
@@ -117,11 +113,19 @@ workflows:
           fi
           if [ "$NEXT" -lt 6 ]; then NEXT=6; fi
           agvtool new-version -all "$NEXT"
-          xcode-project build-ipa \
-            --workspace App.xcworkspace \
-            --scheme App \
-            --disable-xcpretty \
-            --verbose
+          if [ -d App.xcworkspace ]; then
+            xcode-project build-ipa \
+              --workspace App.xcworkspace \
+              --scheme App \
+              --disable-xcpretty \
+              --verbose
+          else
+            xcode-project build-ipa \
+              --project App.xcodeproj \
+              --scheme App \
+              --disable-xcpretty \
+              --verbose
+          fi
     artifacts:
       - ios/App/build/ios/ipa/*.ipa
       - apps/quorra-field/ios/App/build/ios/ipa/*.ipa
@@ -133,6 +137,74 @@ workflows:
         auth: integration
         submit_to_testflight: true
 
+  ios-dev-tap-to-pay:
+    name: Quorra Dispatch iOS Tap to Pay development
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    working_directory: apps/quorra-field
+    integrations:
+      app_store_connect: Quorra IT
+    environment:
+      groups: [quorra_app]
+      node: 24
+      xcode: latest
+      ios_signing:
+        distribution_type: development
+        bundle_identifier: com.quorrait.dispatch
+      vars:
+        BUNDLE_ID: com.quorrait.dispatch
+        VITE_IOS_TAP_TO_PAY: "1"
+    scripts:
+      - name: Install packages
+        script: npm ci
+      - name: Build the web app with Tap to Pay enabled
+        script: VITE_IOS_TAP_TO_PAY=1 npm run build:app
+      - name: Add the iOS project and sync
+        script: |
+          [ -d ios ] || npx cap add ios
+          npx @capacitor/assets generate --ios || true
+          node scripts/prepare-native.mjs ios
+          npx cap sync ios
+          if [ -f ios/App/Podfile ]; then
+            cd ios/App
+            if ! command -v pod >/dev/null 2>&1; then
+              gem install cocoapods --no-document || brew install cocoapods
+            fi
+            pod install || pod install --repo-update
+            cd ../..
+          fi
+          node scripts/prepare-native.mjs ios
+      - name: Fetch development signing files
+        script: |
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_DEVELOPMENT --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Build a development IPA
+        script: |
+          cd ios/App
+          node ../../scripts/prepare-native.mjs ios
+          # Debug signing uses App.debug.entitlements, which includes Tap to Pay.
+          if [ -d App.xcworkspace ]; then
+            xcode-project build-ipa \
+              --workspace App.xcworkspace \
+              --scheme App \
+              --config Debug \
+              --disable-xcpretty \
+              --verbose
+          else
+            xcode-project build-ipa \
+              --project App.xcodeproj \
+              --scheme App \
+              --config Debug \
+              --disable-xcpretty \
+              --verbose
+          fi
+    artifacts:
+      - ios/App/build/ios/ipa/*.ipa
+      - apps/quorra-field/ios/App/build/ios/ipa/*.ipa
+      - $CM_BUILD_DIR/apps/quorra-field/ios/App/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
   android-release:
     name: Quorra Dispatch Android
     instance_type: linux_x2
@@ -140,8 +212,8 @@ workflows:
     working_directory: apps/quorra-field
     environment:
       groups: [quorra_app]
-      node: 20
-      java: 17
+      node: 24
+      java: 21
       android_signing: [quorra_keystore]
     scripts:
       - name: Install packages
@@ -180,8 +252,8 @@ workflows:
     working_directory: apps/quorra-field
     environment:
       groups: [quorra_app]
-      node: 20
-      java: 17
+      node: 24
+      java: 21
     scripts:
       - name: Install packages
         script: npm ci

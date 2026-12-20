@@ -2,6 +2,7 @@
 // Deploy with --no-verify-jwt. portal-report must be deployed with it so Open PDF works when the file was not stored.
 import { publicBrand } from "../_shared/brandAccent.ts";
 import { portalMembershipPayload } from "../_shared/membership.ts";
+import { readOfferedPlanIds } from "../_shared/offeredPlans.ts";
 import { featureOn } from "../_shared/plan.ts";
 import { assemblePortalCheckups, reportFilePath, type PortalChecklistRow, type PortalCheckup, type PortalJob, type PortalReportRow } from "../_shared/portalCheckups.ts";
 import { admin, handler, HttpError, invoiceTotalCents, json, type LineItem } from "../_shared/util.ts";
@@ -134,11 +135,16 @@ handler(async (req) => {
   const db = admin();
   const { data: cust } = await db.from("customers").select("id,owner_id,name").eq("portal_token", t).maybeSingle();
   if (!cust) throw new HttpError(404, "This link is not valid");
-  const [{ data: biz }, { data: ests }, { data: invs }] = await Promise.all([
+  const [{ data: biz }, estResult, { data: invs }] = await Promise.all([
     db.from("business").select("name,phone,email,logo,stripe_connected,doc_settings,email_templates,lead_form").eq("owner_id", cust.owner_id).maybeSingle(),
-    db.from("estimates").select("number,title,status,items,tax_rate,valid_until,public_token").eq("customer_id", cust.id).neq("status", "draft").order("created_at", { ascending: false }),
+    db.from("estimates").select("number,title,status,items,tax_rate,valid_until,public_token,offered_plan_ids").eq("customer_id", cust.id).neq("status", "draft").order("created_at", { ascending: false }),
     db.from("invoices").select("id,number,status,items,tax_rate,issued_at,due_at").eq("customer_id", cust.id).neq("status", "draft").order("issued_at", { ascending: false }),
   ]);
+  const estFallback = estResult.error
+    ? await db.from("estimates").select("number,title,status,items,tax_rate,valid_until,public_token").eq("customer_id", cust.id).neq("status", "draft").order("created_at", { ascending: false })
+    : null;
+  if (estResult.error && estFallback?.error) throw estResult.error;
+  const ests = (estResult.error ? estFallback?.data : estResult.data) ?? [];
   const ids = (invs ?? []).map((i) => i.id);
   const { data: pays } = ids.length ? await db.from("payments").select("invoice_id,amount_cents,paid_at,method").in("invoice_id", ids).order("paid_at", { ascending: true }) : { data: [] as { invoice_id: string; amount_cents: number; paid_at: string; method: string }[] };
   const paidBy = new Map<string, number>();
@@ -183,7 +189,7 @@ handler(async (req) => {
       accent: brand.accent,
     },
     can_pay: Boolean(biz?.stripe_connected),
-    quotes: (ests ?? []).map((e) => ({ number: e.number, title: e.title, status: e.status, valid_until: e.valid_until, token: e.public_token, total_cents: invoiceTotalCents(e.items as LineItem[], Number(e.tax_rate)) })),
+    quotes: (ests ?? []).map((e) => ({ number: e.number, title: e.title, status: e.status, valid_until: e.valid_until, token: e.public_token, total_cents: invoiceTotalCents(e.items as LineItem[], Number(e.tax_rate)), offers_plans: readOfferedPlanIds("offered_plan_ids" in e ? e.offered_plan_ids : []).length > 0 })),
     membership: memberships.membership,
     plans: memberships.plans,
     can_join: memberships.can_join,

@@ -34,18 +34,34 @@ export interface IosVersion {
   minor: number;
 }
 
-/** "iPhone OS 16_4" from a WebView user agent. Null when this is not an iPhone. */
+/** "iPhone OS 18_4" from a WebView user agent. Null when this is not an iPhone. */
 export function iosVersionFromUserAgent(ua: string): IosVersion | null {
-  const match = ua.match(/(?:iPhone OS|CPU OS|iPad OS)\s+(\d+)[_.](\d+)/);
+  if (/iPad/i.test(ua)) return null;
+  const match = ua.match(/iPhone OS\s+(\d+)[_.](\d+)/);
   if (!match) return null;
   return { major: Number(match[1]), minor: Number(match[2]) };
 }
 
-/** Tap to Pay on iPhone needs iOS 16.4 or later. The phone itself must be an iPhone XS or newer. */
+/** Tap to Pay on iPhone needs iOS 18 or later. The phone itself must be an iPhone XS or newer. */
 export function iosSupportsTapToPay(version: IosVersion | null): boolean {
   if (!version) return false;
-  if (version.major > 16) return true;
-  return version.major === 16 && version.minor >= 4;
+  return version.major >= 18;
+}
+
+export function isIPhoneUserAgent(ua: string): boolean {
+  return /iPhone/i.test(ua) && !/iPad/i.test(ua);
+}
+
+/** Android 13 or later from a WebView user agent. Null when this is not Android. */
+export function androidVersionFromUserAgent(ua: string): number | null {
+  const match = ua.match(/Android\s+(\d+)/i);
+  if (!match) return null;
+  return Number(match[1]);
+}
+
+/** Stripe Tap to Pay on Android requires Android 13 or later. */
+export function androidSupportsTapToPay(version: number | null): boolean {
+  return version != null && version >= 13;
 }
 
 /** Shown before the server call, in the same words the server uses for the address. */
@@ -53,6 +69,25 @@ export function tapToPayBlocker(input: { stripeConnected?: boolean; address?: st
   if (!input.stripeConnected) return "Connect Stripe before taking Tap to Pay.";
   if (!parseUsAddress(input.address)) return "Set your business address in Settings as street, city, state, and ZIP before using Tap to Pay.";
   return null;
+}
+
+/** Device checks that do not need the native reader SDK. */
+export function tapToPayDeviceBlocker(input: {
+  platform: string;
+  userAgent: string;
+  hasNfc?: boolean | null;
+}): string | null {
+  if (input.platform === "ios") {
+    if (!isIPhoneUserAgent(input.userAgent)) return "Tap to Pay on iPhone works on iPhone, not iPad.";
+    if (!iosSupportsTapToPay(iosVersionFromUserAgent(input.userAgent))) return "This iPhone needs iOS 18 or later for Tap to Pay.";
+    return null;
+  }
+  if (input.platform === "android") {
+    if (!androidSupportsTapToPay(androidVersionFromUserAgent(input.userAgent))) return "This phone needs Android 13 or later for Tap to Pay.";
+    if (input.hasNfc === false) return "This phone can't take Tap to Pay.";
+    return null;
+  }
+  return "This phone can't take Tap to Pay.";
 }
 
 /** Stripe and the phone throw a lot of different sentences. The sheet shows one of these. */

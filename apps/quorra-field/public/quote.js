@@ -53,6 +53,7 @@
   function render(d) {
     var b = d.business || {};
     if (window.applyContractorBrand) b = Object.assign({}, b, window.applyContractorBrand(b, { page: "Your quote" }));
+    window.__quotePlans = Array.isArray(d.offered_plans) ? d.offered_plans : [];
     var first = String(d.customer || "").trim().split(/\s+/)[0] || "there";
     var h = "";
     var member = (d.items || []).some(function (li) { return li.member_label; });
@@ -71,6 +72,7 @@
     h += '<div class="tot g"><span>Total</span><span>' + esc(money(d.total_cents)) + "</span></div>";
     if (d.notes) h += '<p class="muted" style="white-space:pre-wrap;margin-top:12px">' + esc(d.notes) + "</p>";
     h += "</div>";
+    h += planOfferHtml(d);
 
     var offers = offeredList(d);
     var offerPick = !!d.times_offered && !d.scheduled_for && !changing && (d.status === "sent" || d.status === "approved");
@@ -230,6 +232,118 @@
         .then(function () { return load(); })
         .catch(function (e) { dec.disabled = false; out("err", e.message); });
     };
+    bindPlanOffer();
+  }
+
+  function renewalText(name, cents, interval, minimumMonths, mode, flatCents) {
+    var every = interval === "year" ? "year" : "month";
+    var months = every === "month" ? Math.floor(Number(minimumMonths) || 0) : 0;
+    if (months > 0) {
+      var leave = "You can cancel online after that term ends. Until then the membership continues.";
+      if (mode === "flat" && Math.floor(Number(flatCents) || 0) > 0) leave = "You can cancel online during the term by paying a " + money(flatCents) + " early-cancellation fee.";
+      if (mode === "remaining") leave = "You can cancel online during the term by paying the monthly price for each month left in the term.";
+      return name + " renews automatically at " + money(cents) + " every month. You agree to a minimum term of " + months + " months. Your card is charged today and again each month. " + leave + " After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+    }
+    return name + " renews automatically at " + money(cents) + " every " + every + " until you cancel. Your card is charged today and again at the start of each " + every + ". You can cancel online anytime from your customer portal. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+  }
+  function planOfferHtml(d) {
+    var plans = Array.isArray(d.offered_plans) ? d.offered_plans : [];
+    if (!plans.length) return "";
+    var h = '<div class="card" id="plan-offer"><b>Membership options</b>';
+    if (q.get("membership")) h += '<div class="msg ok">You are signed up. This membership renews automatically until you cancel. You can cancel from your customer portal.</div>';
+    if (d.already_member) {
+      h += '<div class="muted" style="margin-top:8px">You already have ' + esc(d.member_plan_name || "a membership") + ". These options are for customers who want to join.</div>";
+      return h + "</div>";
+    }
+    h += '<div class="muted" style="margin-top:6px">Join a plan if you want. You can still accept this quote without joining.</div>';
+    plans.forEach(function (p) {
+      var month = p.monthly_price_cents != null;
+      var year = p.yearly_price_cents != null;
+      var start = month ? "month" : "year";
+      h += '<div class="terms" data-plan="' + esc(p.id) + '"><b>' + esc(p.name) + "</b>";
+      if (p.description) h += '<div class="muted">' + esc(p.description) + "</div>";
+      if (p.perks) h += '<ul class="perk">' + String(p.perks).split(/\n/).filter(Boolean).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
+      if (!d.can_join_plan) {
+        var prices = [];
+        if (month) prices.push(money(p.monthly_price_cents) + "/mo");
+        if (year) prices.push(money(p.yearly_price_cents) + "/yr");
+        if (prices.length) h += '<div class="muted" style="margin-top:8px">' + esc(prices.join(" · ")) + "</div>";
+      } else {
+        if (month && year) {
+          h += '<div class="plan-when">';
+          h += '<button type="button" class="on" data-interval-pick="' + esc(p.id) + '" data-interval="month">' + esc(money(p.monthly_price_cents)) + "/mo</button>";
+          h += '<button type="button" data-interval-pick="' + esc(p.id) + '" data-interval="year">' + esc(money(p.yearly_price_cents)) + "/yr</button>";
+          h += "</div>";
+        }
+        h += planJoinHtml(p, start);
+      }
+      h += "</div>";
+    });
+    if (!d.can_join_plan) h += '<div class="msg">Online signup is not available yet. Please contact ' + esc((d.business || {}).name || "the business") + ".</div>";
+    h += "</div>";
+    return h;
+  }
+  function planJoinHtml(p, interval) {
+    var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
+    if (cents == null) return "";
+    var id = p.id + "-" + interval;
+    var termMonths = Math.floor(Number(p.minimum_months) || 0);
+    var agree = "I agree that this membership renews automatically until I cancel.";
+    if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "flat" && Math.floor(Number(p.early_cancel_flat_cents) || 0) > 0) {
+      agree = "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged a " + money(p.early_cancel_flat_cents) + " early-cancellation fee. After the term, this membership renews month to month until I cancel.";
+    } else if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "remaining") {
+      agree = "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged the monthly price for each month left. After the term, this membership renews month to month until I cancel.";
+    } else if (termMonths > 0 && interval === "month") {
+      agree = "I agree to a " + termMonths + "-month minimum term. After that, this membership renews month to month until I cancel.";
+    }
+    var h = '<div class="plan-join" data-plan-join="' + esc(p.id) + '">';
+    h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval, p.minimum_months, p.early_cancel_mode, p.early_cancel_flat_cents)) + "</p>";
+    h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> ' + esc(agree) + "</label>";
+    h += '<button type="button" class="accept" data-join="' + esc(p.id) + '" data-interval="' + interval + '" data-need="' + esc(id) + '" disabled>Join · ' + esc(money(cents)) + (interval === "year" ? "/yr" : "/mo") + "</button>";
+    h += '<div class="pout" role="status"></div></div>';
+    return h;
+  }
+  function bindPlanOffer() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-interval-pick]"), function (chip) {
+      chip.onclick = function () {
+        var planId = chip.getAttribute("data-interval-pick");
+        var interval = chip.getAttribute("data-interval");
+        var card = chip.closest("[data-plan]");
+        if (!card) return;
+        Array.prototype.forEach.call(card.querySelectorAll("[data-interval-pick]"), function (x) { x.classList.toggle("on", x === chip); });
+        var join = card.querySelector("[data-plan-join]");
+        var plan = null;
+        // The last loaded quote is kept on window so a month/year tap can redraw one plan.
+        var plans = (window.__quotePlans || []);
+        plans.forEach(function (p) { if (p.id === planId) plan = p; });
+        if (join && plan) join.outerHTML = planJoinHtml(plan, interval);
+        bindPlanJoin();
+      };
+    });
+    bindPlanJoin();
+  }
+  function bindPlanJoin() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-agree]"), function (box) {
+      box.onchange = function () {
+        var id = box.getAttribute("data-agree");
+        Array.prototype.forEach.call(document.querySelectorAll('[data-need="' + id + '"]'), function (btn) { btn.disabled = !box.checked; });
+      };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-join]"), function (btn) {
+      btn.onclick = function () {
+        function pout(cls, message) {
+          var box = btn.parentNode ? btn.parentNode.querySelector(".pout") : null;
+          if (box) { box.className = "msg pout " + cls; box.textContent = message; }
+        }
+        if (demo) { pout("info", "Preview only: on a live account this opens a secure page to add a card. The membership renews until the customer cancels."); return; }
+        var need = document.querySelector('[data-agree="' + btn.getAttribute("data-need") + '"]');
+        if (!need || !need.checked) { pout("err", "Agree to the automatic renewal terms to continue."); return; }
+        btn.disabled = true;
+        fetch(api + "/membership-checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quote_t: t, plan_id: btn.getAttribute("data-join"), interval: btn.getAttribute("data-interval"), terms_accepted: true, return_to: location.href.split("?")[0] + "?t=" + encodeURIComponent(t) }) })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.url) throw new Error(j.error || "Could not start signup"); location.href = j.url; }); })
+          .catch(function (e) { btn.disabled = false; pout("err", e.message); });
+      };
+    });
   }
 
   function load() {
@@ -237,12 +351,15 @@
       var soon = new Date(Date.now() + 14 * 86400000).toISOString();
       var sample = {
         number: 311, title: "Water heater replacement", status: "sent", customer: "Dana Whitfield", valid_until: soon,
-        tax_rate: 0, subtotal_cents: 127400, total_cents: 127400, notes: "Includes haul-away of the old unit.",
+        tax_rate: 0, subtotal_cents: 136400, total_cents: 136400, notes: "Includes haul-away of the old unit.",
         business: { name: "Summit Home Services", phone: "(916) 555-0142", email: "office@summithome.example", accent: /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#0F2742", logo: window.previewWordmark ? window.previewWordmark("Summit Home Services", /^#[0-9a-f]{6}$/i.test(q.get("accent") || "") ? q.get("accent") : "#0F2742") : "" },
         items: [
-          { description: "40 gal water heater", qty: 1, unit_cents: 89900, list_unit_cents: 98900, member_label: "Member price" },
+          { description: "40 gal water heater", qty: 1, unit_cents: 98900 },
           { description: "Labor", qty: 3, unit_cents: 12500 }
-        ]
+        ],
+        offered_plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900 }],
+        can_join_plan: true,
+        already_member: false
       };
       if (q.get("offer") === "1") {
         sample.times_offered = true;

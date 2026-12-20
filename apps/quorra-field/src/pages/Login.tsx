@@ -11,22 +11,39 @@ import { Field, PasswordInput } from "../components/ui";
 import { codeFromHash, inviteInfo, rememberInvite } from "../lib/team";
 import { MIN_PASSWORD, passwordError } from "../lib/safeUrl";
 import { AgreeLine, LegalLinks } from "../components/LegalNotice";
+import {
+  CONFIRM_CHECK_EMAIL,
+  arrivedAwaitingConfirm,
+  awaitingConfirmEmail,
+  clearAwaitingConfirm,
+  isUnconfirmedEmailMessage,
+  rememberAwaitingConfirm,
+  shouldShowConfirmResend,
+} from "../lib/confirmEmail";
+
+function pendingConfirmArrival() {
+  const stored = awaitingConfirmEmail();
+  const arrived = typeof window !== "undefined" && arrivedAwaitingConfirm(window.location.search, window.location.hash, stored);
+  return { stored, arrived };
+}
 
 /** Sign in. Creating a login here is only possible through a team invite; new businesses buy a plan first. */
 export default function Login() {
   const auth = useAuth();
   const nav = useNavigate();
   const code = codeFromHash();
+  const pending = pendingConfirmArrival();
   const [invite, setInvite] = useState<{ business: string; email: string; role: string } | null>(null);
   const [mode, setMode] = useState<"in" | "up" | "forgot">(code ? "up" : "in");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(pending.stored);
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(() => (wasKicked() ? KICKED_MESSAGE : null));
+  const [info, setInfo] = useState<string | null>(() => (pending.arrived ? CONFIRM_CHECK_EMAIL : wasKicked() ? KICKED_MESSAGE : null));
   const [resendBusy, setResendBusy] = useState(false);
+  const [awaitingConfirm, setAwaitingConfirm] = useState(pending.arrived);
 
   useEffect(() => {
     if (!code) return;
@@ -54,6 +71,7 @@ export default function Login() {
       }
       if (mode === "in") {
         await auth.signIn(email.trim(), password);
+        clearAwaitingConfirm();
         try { sessionStorage.setItem("qd_alive", "1"); remember ? localStorage.removeItem("qd_no_remember") : localStorage.setItem("qd_no_remember", "1"); } catch { /* ignore */ }
         // Ask the browser to offer "save password" right now, not later when the screen changes.
         try { const PC = (window as unknown as { PasswordCredential?: new (d: { id: string; password: string; name?: string }) => Credential }).PasswordCredential; if (PC && navigator.credentials) await navigator.credentials.store(new PC({ id: email, password, name: email })); } catch { /* not supported */ }
@@ -63,11 +81,21 @@ export default function Login() {
         const pw = passwordError(password);
         if (pw) throw new Error(pw);
         const r = await auth.signUp(email, password);
-        if (r.needsConfirm) setInfo("Check your email to confirm your account, then sign in with the same email.");
+        if (r.needsConfirm) {
+          rememberAwaitingConfirm(email);
+          setAwaitingConfirm(true);
+          setMode("in");
+          setInfo(CONFIRM_CHECK_EMAIL);
+        }
       }
     } catch (e) {
       const m = errMsg(e, "Something went wrong. Please try again.");
-      if (/confirm/i.test(m)) setInfo("Check your email to confirm your account, then sign in with the same email.");
+      if (isUnconfirmedEmailMessage(m)) {
+        rememberAwaitingConfirm(email);
+        setAwaitingConfirm(true);
+        setMode("in");
+        setInfo(CONFIRM_CHECK_EMAIL);
+      }
       else setErr(m);
     } finally {
       setBusy(false);
@@ -81,7 +109,7 @@ export default function Login() {
     try {
       const { error } = await supabase.functions.invoke("signup-complete", { body: { resend: true, email: email.trim() } });
       if (error) throw error;
-      setInfo("Check your email to confirm your account, then sign in with the same email.");
+      setInfo(CONFIRM_CHECK_EMAIL);
     } catch (e) {
       setErr(errMsg(e, "Could not resend the confirmation email. Try again in a few minutes."));
     } finally {
@@ -156,7 +184,7 @@ export default function Login() {
         )}
 
         {mode === "in" && <label className="check-row"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember me on this device</label>}
-        {mode === "in" && auth.mode !== "demo" && <button type="button" className="btn block" disabled={resendBusy} onClick={() => void resend()}>{resendBusy ? "Sending..." : "Resend confirmation email"}</button>}
+        {shouldShowConfirmResend({ demo: auth.mode === "demo", mode, awaitingConfirm }) && <button type="button" className="btn block" disabled={resendBusy} onClick={() => void resend()}>{resendBusy ? "Sending..." : "Resend confirmation email"}</button>}
         {mode === "forgot" && <button type="button" className="btn block" onClick={() => { setMode("in"); setErr(null); setInfo(null); }}>Back to sign in</button>}
         {err && <div className="error-banner" style={{ margin: 0 }}>{err}</div>}
         {info && <div className="notice">{info}</div>}
