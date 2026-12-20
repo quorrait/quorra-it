@@ -29,6 +29,10 @@ const config: CapacitorConfig = {
       style: "LIGHT",
       backgroundColor: "#ffffff",
     },
+    // MainActivity already writes --sat/--sab. Keep Capacitor from replacing that inset handling.
+    SystemBars: {
+      insetsHandling: "disable",
+    },
   },
 };
 export default config;

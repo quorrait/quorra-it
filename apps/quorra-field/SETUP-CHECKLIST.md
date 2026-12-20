@@ -5,7 +5,7 @@
 
 ## 2. Functions (Dashboard or `supabase functions deploy <name> --no-verify-jwt`)
 Verify JWT **off**: portal-view, portal-pay, quote-view, quote-respond, lead-intake, calendar-feed, contact-request, send-reminders, stripe-webhook, billing-webhook.
-Verify JWT **on**: send-invite, billing-checkout, billing-portal, create-checkout.
+Verify JWT **on**: send-invite, billing-checkout, billing-portal, create-checkout, terminal-connection-token, terminal-payment-intent.
 
 ## 3. Secrets (Edge Functions, Secrets)
 - Email: `RESEND_API_KEY`, `FROM_EMAIL` (resend.com; verify your domain). Needed for invites, contact form, reminders, booking emails.

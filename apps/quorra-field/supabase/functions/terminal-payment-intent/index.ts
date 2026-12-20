@@ -3,6 +3,7 @@
 import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { assertChecklistClear } from "../_shared/checklistGate.ts";
 import { admin, assertBilling, env, handler, HttpError, invoiceTotalCents, json, requireUser, accountOwner } from "../_shared/util.ts";
+import { terminalPaymentIntentKey } from "../_shared/terminalLocation.ts";
 
 handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
@@ -32,7 +33,7 @@ handler(async (req) => {
     capture_method: "automatic",
     description: `Invoice #${inv.number}`,
     metadata: meta,
-  }, { stripeAccount: biz.stripe_account_id });
+  }, { stripeAccount: biz.stripe_account_id, idempotencyKey: terminalPaymentIntentKey(inv.id, balance) });
   if (!intent.client_secret) throw new HttpError(500, "Stripe did not return a payment secret");
   return json({ id: intent.id, client_secret: intent.client_secret });
 });

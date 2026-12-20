@@ -6,8 +6,8 @@ import { Icon, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
 import type { Customer, Invoice, PayMethod } from "../lib/types";
 import { money } from "../lib/money";
-import { iosSupportsTapToPay, iosVersionFromUserAgent, tapToPayBlocker, tapToPayMessage, tapToPayOffer } from "../lib/tapToPay";
-import { collectTapToPay } from "../lib/terminalPay";
+import { tapToPayBlocker, tapToPayDeviceBlocker, tapToPayMessage, tapToPayOffer } from "../lib/tapToPay";
+import { cancelTapToPay, collectTapToPay, phoneHasNfc } from "../lib/terminalPay";
 import { TapToPayOnboarding, tapToPayReviewed } from "./TapToPayOnboarding";
 import { CustomerText } from "./CustomerText";
 
@@ -143,24 +143,26 @@ export function ManualPaySheet({ invoice, balance, onClose }: { invoice: Invoice
   );
 }
 
-function TapPaySheet({ invoiceId, onClose, onPaid }: { invoiceId: string; onClose(): void; onPaid(): void }) {
+function TapPaySheet({ invoiceId, merchantName, onClose, onPaid }: { invoiceId: string; merchantName: string; onClose(): void; onPaid(): void }) {
   const [status, setStatus] = useState("Getting Tap to Pay ready...");
   const [err, setErr] = useState<string | null>(null);
   const paid = useRef(onPaid);
   paid.current = onPaid;
+  const close = () => { void cancelTapToPay(); onClose(); };
   useEffect(() => {
     let stop = false;
-    collectTapToPay(invoiceId, (message) => { if (!stop) setStatus(message); })
+    collectTapToPay(invoiceId, (message) => { if (!stop) setStatus(message); }, merchantName)
       .then(() => { if (!stop) void paid.current(); })
       .catch((e) => { if (!stop) setErr(tapToPayMessage(e instanceof Error ? e.message : "Tap to Pay didn't go through.")); });
-    return () => { stop = true; };
-  }, [invoiceId]);
+    return () => { stop = true; void cancelTapToPay(); };
+  }, [invoiceId, merchantName]);
   return (
-    <Sheet title="Tap to Pay" onClose={onClose}>
+    <Sheet title={Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"} onClose={close}>
       <div className="stack">
         {!err && <p style={{ margin: 0 }}>{status}</p>}
+        {!err && <button className="btn block" onClick={close}>Cancel</button>}
         {err && <div className="error-banner" style={{ margin: 0 }}>{err}</div>}
-        {err && <button className="btn block" onClick={onClose}>Use the QR code</button>}
+        {err && <button className="btn block" onClick={close}>Use the QR code</button>}
       </div>
     </Sheet>
   );
@@ -171,7 +173,7 @@ export function TakePaymentSheet({ invoice, customer, balance, onClose }: { invo
   const { store, refresh, business } = useData();
   const toast = useToast();
   const offer = tapToPayOffer();
-  const [step, setStep] = useState<"pick" | "cash" | "card-how" | "card" | "tap" | "ios">("pick");
+  const [step, setStep] = useState<"pick" | "cash" | "card-how" | "card" | "tap" | "setup">("pick");
   const [busy, setBusy] = useState(false);
 
   async function ensureSent(next: "cash" | "card-how") {
@@ -198,20 +200,22 @@ export function TakePaymentSheet({ invoice, customer, balance, onClose }: { invo
     }
   }
 
-  function openTap() {
+  async function openTap() {
     if (offer !== "ready") return;
     const block = tapToPayBlocker({ stripeConnected: business.stripe_connected, address: business.address });
     if (block) { toast(block); return; }
-    if (!tapToPayReviewed()) { setStep("ios"); return; }
-    if (Capacitor.getPlatform() === "ios" && !iosSupportsTapToPay(iosVersionFromUserAgent(navigator.userAgent))) {
-      toast("This phone can't take Tap to Pay.");
-      return;
-    }
+    if (!tapToPayReviewed()) { setStep("setup"); return; }
+    const device = tapToPayDeviceBlocker({
+      platform: Capacitor.getPlatform(),
+      userAgent: navigator.userAgent,
+      hasNfc: await phoneHasNfc(),
+    });
+    if (device) { toast(device); return; }
     setStep("tap");
   }
 
-  if (step === "ios") return (
-    <Sheet title="Tap to Pay on iPhone" onClose={() => setStep("card-how")}>
+  if (step === "setup") return (
+    <Sheet title={Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"} onClose={() => setStep("card-how")}>
       <TapToPayOnboarding
         stripeConnected={Boolean(business.stripe_connected)}
         address={business.address}
@@ -222,13 +226,13 @@ export function TakePaymentSheet({ invoice, customer, balance, onClose }: { invo
   );
   if (step === "cash") return <ManualPaySheet invoice={{ ...invoice, status: "sent" }} balance={balance} onClose={onClose} />;
   if (step === "card") return <CardPaySheet invoice={{ ...invoice, status: "sent" }} customer={customer} balance={balance} onClose={onClose} />;
-  if (step === "tap") return <TapPaySheet invoiceId={invoice.id} onClose={() => setStep("card-how")} onPaid={async () => { await refresh(); toast("Payment received"); onClose(); }} />;
+  if (step === "tap") return <TapPaySheet invoiceId={invoice.id} merchantName={business.name || "Business"} onClose={() => setStep("card-how")} onPaid={async () => { await refresh(); toast("Payment received"); onClose(); }} />;
   if (step === "card-how") return (
     <Sheet title={`Card · ${money(balance)}`} onClose={onClose}>
       <div className="stack">
         <button className="btn primary block" style={{ minHeight: 64 }} onClick={() => setStep("card")}>{Icon.card} QR code</button>
         <p className="small muted" style={{ margin: 0 }}>Have the customer scan to pay.</p>
-        {offer === "ready" && <button className="btn block" style={{ minHeight: 64 }} onClick={openTap}>Tap to Pay</button>}
+        {offer === "ready" && <button className="btn block" style={{ minHeight: 64 }} onClick={() => void openTap()}>{Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"}</button>}
       </div>
     </Sheet>
   );
