@@ -42,7 +42,7 @@
       { id: "d2", number: 1051, status: "sent", issued_at: day(-3), due_at: day(11), total_cents: 42500, paid_cents: 0, balance_cents: 42500, payments: [] },
       { id: "d3", number: 1018, status: "paid", issued_at: day(-70), due_at: day(-56), total_cents: 96000, paid_cents: 96000, balance_cents: 0, payments: [{ amount_cents: 96000, date: day(-60), method: "card" }] }
     ],
-    quotes: [{ number: 311, title: "Water heater replacement", status: "sent", token: "demo", total_cents: 289000 }, { number: 288, title: "Drain cleaning", status: "approved", token: "demo", total_cents: 18500 }],
+    quotes: [{ number: 311, title: "Water heater replacement", status: "sent", token: "demo", total_cents: 136400, offers_plans: true }, { number: 288, title: "Drain cleaning", status: "approved", token: "demo", total_cents: 18500 }],
     can_join: true,
     membership: null,
     plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900 }],
@@ -228,7 +228,7 @@
     if (d.quotes.length) h += '<div class="card"><h2>Quotes</h2>';
     d.quotes.forEach(function (x) {
       var link = demo ? "#" : quoteBase + "?t=" + encodeURIComponent(x.token || "");
-      h += '<div class="row"><div><b>' + esc(x.title || "Quote #" + x.number) + '</b> <span class="badge ' + (x.status === "approved" || x.status === "sent" || x.status === "paid" ? x.status : "") + '">' + esc(x.status === "approved" ? "Accepted" : x.status === "sent" ? "Awaiting your answer" : x.status) + '</span><div class="muted">Quote #' + esc(x.number) + "</div></div>" +
+      h += '<div class="row"><div><b>' + esc(x.title || "Quote #" + x.number) + '</b> <span class="badge ' + (x.status === "approved" || x.status === "sent" || x.status === "paid" ? x.status : "") + '">' + esc(x.status === "approved" ? "Accepted" : x.status === "sent" ? "Awaiting your answer" : x.status) + '</span><div class="muted">Quote #' + esc(x.number) + (x.offers_plans ? " · Plan options" : "") + "</div></div>" +
         '<div class="right"><b>' + esc(money(x.total_cents)) + '</b><div><a class="btn alt' + (demo ? ' dq' : '') + '" style="margin-top:8px" href="' + esc(link) + '">' + (x.status === "sent" ? "Review" : "View") + "</a></div></div></div>";
     });
     if (d.quotes.length) h += "</div>";

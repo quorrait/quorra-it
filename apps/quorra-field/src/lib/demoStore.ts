@@ -7,7 +7,7 @@ import { addDays, startOfDay } from "./dates";
 import { invoiceTotals, amountPaid } from "./money";
 import { checklistBlockMessage, closeoutBlockMessage, closeoutQuestions, jobBuildsReport } from "./checklist";
 
-const KEY = "quorra-field-demo-v6";
+const KEY = "quorra-field-demo-v7";
 
 interface DB {
   business: Business;
@@ -246,6 +246,8 @@ function seed(): DB {
     id: uid(), membership_id: memberId, customer_id: cust(0).id, amount_cents: 15900, refunded_cents: 0,
     paid_at: addDays(today, -65).toISOString(),
   }];
+  // The first sample quote is for a customer who is not already a member, so the Care Plan offer is visible.
+  if (estimates[0]) estimates[0].offered_plan_ids = [careId];
 
   const techByName = new Map(team.map((t) => [t.name, t]));
   const time_entries: TimeEntry[] = [];
