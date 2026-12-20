@@ -18,6 +18,8 @@ test("sheets follow the visual viewport and sit above the home indicator", () =>
   assert.match(css, /\.sheet \{[^}]*max-height:\s*calc\(var\(--vvh\) - var\(--sat\) - 8px\)/s);
   assert.match(css, /padding:\s*20px 18px calc\(22px \+ max\(0px, var\(--sab\) - var\(--kb\)\)\)/);
   assert.match(css, /\.sheet-actions \{[^}]*position:\s*sticky/s);
+  assert.doesNotMatch(css, /@media \(min-width: 700px\) \{ \.overlay \{ align-items: center; \}/);
+  assert.match(css, /@media \(min-width: 768px\) and \(min-height: 640px\) \{\s*\.overlay:not\(\.confirm-overlay\) \{ align-items: center; \}/);
 });
 
 test("form sheets render on document.body so the tab bar cannot cover Mark paid or Complete", () => {
