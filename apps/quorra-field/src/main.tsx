@@ -2,7 +2,7 @@ import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, HashRouter } from "react-router-dom";
 import { browserPathFromHash } from "./lib/hashRoute";
-import { keepInputsVisible, prepareNativeShell } from "./lib/native";
+import { keepInputsVisible, prepareNativeShell, syncVisualViewport } from "./lib/native";
 import { listenForPush } from "./lib/push";
 import { rememberRecoveryFromUrl } from "./lib/recovery";
 
@@ -27,6 +27,7 @@ if (!import.meta.env.VITE_HASH_ROUTER) {
   if (next) window.history.replaceState(null, "", next);
 }
 
+syncVisualViewport();
 keepInputsVisible();
 listenForPush();
 void prepareNativeShell();

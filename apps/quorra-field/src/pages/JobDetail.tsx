@@ -338,8 +338,10 @@ export default function JobDetail() {
                 {closeoutRequired(business) && <div className="small muted">{closeoutAsk.reportCard && closeoutAsk.carePlan ? "Both answers are required for this business." : "An answer is required for this business."}</div>}
               </div>
             )}
-            <button className="btn good block" onClick={() => void saveTime(job.status !== "completed")}>{job.status === "completed" ? "Save time" : "Complete job"}</button>
-            {job.status !== "completed" && askCloseout && !closeoutRequired(business) && <button className="btn block" onClick={() => void saveTime(true, { card: null, offered: null })}>Complete without answering</button>}
+            <div className="sheet-actions">
+              <button className="btn good block" onClick={() => void saveTime(job.status !== "completed")}>{job.status === "completed" ? "Save time" : "Complete job"}</button>
+              {job.status !== "completed" && askCloseout && !closeoutRequired(business) && <button className="btn block" onClick={() => void saveTime(true, { card: null, offered: null })}>Complete without answering</button>}
+            </div>
           </div>
         </Sheet>
       )}

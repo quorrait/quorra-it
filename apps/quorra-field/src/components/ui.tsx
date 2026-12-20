@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Bar } from "../lib/stats";
 import { moneyShort } from "../lib/money";
 import type { InvoiceStatus, JobStatus } from "../lib/types";
@@ -73,7 +74,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmCtx.Provider value={confirm}>
       {children}
-      {ask && (
+      {ask && createPortal(
         <div className="overlay confirm-overlay" onMouseDown={(e) => e.target === e.currentTarget && finish(false)}>
           <div className="confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby={ask.o.message ? "confirm-msg" : undefined}>
             <h2 id="confirm-title">{ask.o.title}</h2>
@@ -83,7 +84,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               <button className={`btn grow ${ask.o.danger ? "danger-solid" : "primary"}`} autoFocus onClick={() => finish(true)}>{ask.o.confirmLabel ?? "Confirm"}</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </ConfirmCtx.Provider>
   );
@@ -113,7 +115,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose(): 
     const t = e.target as HTMLElement;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !(t as HTMLInputElement).readOnly && !t.hasAttribute("data-nodirty") && (t as HTMLInputElement).type !== "file") dirty.current = true;
   };
-  return (
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onInput={mark} onChange={mark}>
         <div className="sheet-head">
@@ -122,8 +124,14 @@ export function Sheet({ title, onClose, children }: { title: string; onClose(): 
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
+}
+
+/** Same overlay host as Sheet, for dialogs that draw their own sheet markup. */
+export function OverlayPortal({ children }: { children: ReactNode }) {
+  return createPortal(children, document.body);
 }
 
 /** A numbered step heading used to break the setup into short sections. */
