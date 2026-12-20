@@ -4,9 +4,13 @@ import { BrowserRouter, HashRouter } from "react-router-dom";
 import { browserPathFromHash } from "./lib/hashRoute";
 import { keepInputsVisible, prepareNativeShell } from "./lib/native";
 import { listenForPush } from "./lib/push";
+import { rememberRecoveryFromUrl } from "./lib/recovery";
 
 import App from "./App";
 import "./styles.css";
+
+// Capture a recovery callback before the auth client finishes reading the URL.
+rememberRecoveryFromUrl();
 
 function Root() {
   useEffect(() => { void prepareNativeShell(); }, []);

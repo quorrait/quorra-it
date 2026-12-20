@@ -28,6 +28,7 @@ import { SaveAllProvider, useRegisterSave } from "../lib/saveAll";
 import ActivityLog from "../components/ActivityLog";
 import JobTypesCard from "../components/JobTypesCard";
 import { closeoutEnabled } from "../lib/checklist";
+import ChangePasswordCard from "../components/ChangePasswordCard";
 
 export function More() {
   const { email, signOut } = useAuth();
@@ -51,6 +52,7 @@ export function More() {
           {can("timesheets") && <Link to="/timesheets" className="list-item">{Icon.cal}<div className="grow title">Timesheets</div>{!allows("timesheets") && Icon.lock}›</Link>}
           {can("reports") && <Link to="/reports" className="list-item">{Icon.invoice}<div className="grow title">Reports</div>{!allows("reports") && Icon.lock}›</Link>}
           {can("import") && <Link to="/import" className="list-item">{Icon.send}<div className="grow title">Import</div>›</Link>}
+          <Link to="/account" className="list-item">{Icon.lock}<div className="grow title">Account and password</div>›</Link>
           {can("settings") && <Link to="/settings" className="list-item">{Icon.gear}<div className="grow title">Settings</div>›</Link>}
           {can("settings") && <Link to="/integrations" className="list-item">{Icon.plug}<div className="grow title">Integrations</div>›</Link>}
           {can("billing") && <Link to="/billing" className="list-item">{Icon.card}<div className="grow title">Billing</div>›</Link>}
@@ -238,7 +240,8 @@ function SettingsInner() {
       {tab === "access" && hasSupabase && me.isOwner && <RoleAccessCard />}
       {tab === "log" && hasSupabase && me.isOwner && <ActivityLog />}
 
-      {tab === "account" && <div className="card stack">
+      {tab === "account" && <>
+      <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>Account</div>
         <div className="small muted">{APP_NAME} · signed in as {email}{store.mode === "demo" && " · demo mode"}</div>
         <div className="row wrap" style={{ gap: 14 }}>
@@ -251,7 +254,9 @@ function SettingsInner() {
           {hasSupabase && me.isOwner && <button className="btn danger grow" onClick={() => setDelOpen(true)}>Delete my company</button>}
           {store.mode === "demo" && <button className="btn danger grow" onClick={async () => { if (await ask({ title: "Reset all demo data?", message: "Everything you added in the demo will be removed.", confirmLabel: "Reset", danger: true })) resetDemo(); }}>Reset demo data</button>}
         </div>
-      </div>}
+      </div>
+      <ChangePasswordCard />
+      </>}
       {delOpen && <DeleteCompanySheet onClose={() => setDelOpen(false)} />}
     </div>
   );
