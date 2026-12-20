@@ -20,11 +20,46 @@ export async function prepareNativeShell(): Promise<void> {
   await applyStatusBar("login");
 }
 
+/** How many CSS pixels of the layout viewport the keyboard (or iOS pan) is covering. */
+export function keyboardInsetPx(innerHeight: number, visualHeight: number, offsetTop: number): number {
+  if (![innerHeight, visualHeight, offsetTop].every(Number.isFinite)) return 0;
+  return Math.max(0, Math.round(innerHeight - visualHeight - offsetTop));
+}
+
+/**
+ * iOS and the native WKWebView keep the layout viewport full-screen when the
+ * keyboard opens. Sheets sit on the layout bottom, so Mark paid / Complete
+ * end up under the keyboard unless the overlay follows the visual viewport.
+ */
+export function syncVisualViewport(): void {
+  const root = document.documentElement;
+  const apply = () => {
+    const vv = window.visualViewport;
+    const height = Math.round(vv?.height ?? window.innerHeight);
+    const top = Math.round(vv?.offsetTop ?? 0);
+    root.style.setProperty("--vvh", `${height}px`);
+    root.style.setProperty("--vv-top", `${top}px`);
+    root.style.setProperty("--kb", `${keyboardInsetPx(window.innerHeight, height, top)}px`);
+  };
+  apply();
+  window.visualViewport?.addEventListener("resize", apply);
+  window.visualViewport?.addEventListener("scroll", apply);
+  window.addEventListener("resize", apply);
+}
+
+function revealField(target: HTMLElement): void {
+  target.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
 /** iOS does not resize the web view for the keyboard, so a focused field can sit underneath it. */
 export function keepInputsVisible(): void {
   document.addEventListener("focusin", (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || !target.matches("input, textarea, select")) return;
-    window.setTimeout(() => target.scrollIntoView({ block: "center", inline: "nearest" }), 280);
+    window.setTimeout(() => revealField(target), 280);
+  });
+  window.visualViewport?.addEventListener("resize", () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.matches("input, textarea, select")) revealField(active);
   });
 }

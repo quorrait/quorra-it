@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useData } from "../lib/app";
 import { useNavigate } from "react-router-dom";
+import { OverlayPortal } from "./ui";
 
 const KEY = "qd-free-time-seen";
 
@@ -15,13 +16,15 @@ export default function FreeTimeNotice() {
   const close = () => { try { localStorage.setItem(KEY, until); } catch { /* ignore */ } setSeen(until); };
   const date = new Date(until).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-label="Free time">
-      <div className="sheet stack">
-        <div className="sheet-head"><h2>You have free time</h2></div>
-        <p style={{ margin: 0 }}>Quorra Dispatch is free for your business until <b>{date}</b>. You will not be charged before then.</p>
-        <button className="btn primary block" onClick={close}>Got it</button>
-        <button className="btn block" onClick={() => { close(); nav("/billing"); }}>See it in Billing</button>
+    <OverlayPortal>
+      <div className="overlay" role="dialog" aria-modal="true" aria-label="Free time">
+        <div className="sheet stack">
+          <div className="sheet-head"><h2>You have free time</h2></div>
+          <p style={{ margin: 0 }}>Quorra Dispatch is free for your business until <b>{date}</b>. You will not be charged before then.</p>
+          <button className="btn primary block" onClick={close}>Got it</button>
+          <button className="btn block" onClick={() => { close(); nav("/billing"); }}>See it in Billing</button>
+        </div>
       </div>
-    </div>
+    </OverlayPortal>
   );
 }

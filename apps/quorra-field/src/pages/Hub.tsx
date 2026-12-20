@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useConfirm, useToast } from "../components/ui";
+import { OverlayPortal, useConfirm, useToast } from "../components/ui";
 import { errMsg } from "../lib/errors";
 import { supabase } from "../lib/supabase";
 import { useHubAdmin } from "../lib/hub";
@@ -136,6 +136,7 @@ export default function Hub() {
       )}
 
       {compFor && (
+        <OverlayPortal>
         <div className="overlay" onClick={() => setCompFor(null)}>
           <div className="sheet stack" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head"><h2>Free time for {compFor.name}</h2></div>
@@ -146,9 +147,11 @@ export default function Hub() {
             <button className="btn block" onClick={() => setCompFor(null)}>Cancel</button>
           </div>
         </div>
+        </OverlayPortal>
       )}
 
       {link && (
+        <OverlayPortal>
         <div className="overlay" onClick={() => setLink(null)}>
           <div className="sheet stack" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head"><h2>Sign in as {link.name}</h2></div>
@@ -158,6 +161,7 @@ export default function Hub() {
             <button className="btn block" onClick={() => setLink(null)}>Close</button>
           </div>
         </div>
+        </OverlayPortal>
       )}
     </div>
   );

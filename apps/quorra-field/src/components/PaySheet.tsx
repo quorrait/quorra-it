@@ -135,7 +135,9 @@ export function ManualPaySheet({ invoice, balance, onClose }: { invoice: Invoice
           <span>Amount received (balance due {money(balance)})</span>
           <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </label>
-        <button className="btn good block" onClick={save} disabled={busy}>{busy ? "Saving..." : "Mark paid"}</button>
+        <div className="sheet-actions">
+          <button className="btn good block" onClick={save} disabled={busy}>{busy ? "Saving..." : "Mark paid"}</button>
+        </div>
       </div>
     </Sheet>
   );
