@@ -17,6 +17,7 @@ import { isIOSNative } from "./platform";
 import { billingView, nextBillingSnapshot, subscriptionFromReads, type BillingPhase, type BillingSnapshot } from "./billingAccess";
 import { PUBLIC_APP_URL } from "./publicUrl";
 import { passwordError } from "./safeUrl";
+import { clearRecoveryRemembered, recoveryPending } from "./recovery";
 
 /* ---------------- Auth ---------------- */
 
@@ -30,6 +31,7 @@ interface AuthCtx {
   signUp(email: string, password: string, businessName?: string): Promise<{ needsConfirm: boolean }>;
   resetPassword(email: string): Promise<void>;
   setPassword(password: string): Promise<void>;
+  changePassword(current: string, next: string): Promise<void>;
   signOut(): Promise<void>;
 }
 
@@ -40,7 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [authName, setAuthName] = useState("");
-  const [recovery, setRecovery] = useState(false);
+  const [recovery, setRecovery] = useState(() => recoveryPending());
 
   useEffect(() => {
     if (!supabase) {
@@ -68,12 +70,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch { /* storage blocked */ }
       setEmail(data.session?.user.email ?? null);
       setAuthName(String(data.session?.user.user_metadata?.name ?? ""));
+      // PASSWORD_RECOVERY can fire before this listener is attached. The recovery
+      // link itself is enough to keep the choose-password form on screen.
+      if (data.session && recoveryPending()) setRecovery(true);
+      else if (!data.session && recoveryPending()) { clearRecoveryRemembered(); setRecovery(false); }
       setReady(true);
     }).catch(() => { setEmail(null); setReady(true); });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       setEmail(session?.user.email ?? null);
       setAuthName(String(session?.user.user_metadata?.name ?? ""));
-      if (event === "PASSWORD_RECOVERY") setRecovery(true);
+      if (event === "PASSWORD_RECOVERY" || (session && recoveryPending())) setRecovery(true);
     });
     // Native only: register this phone once a session exists. The browser build never reaches enablePush.
     const stop = watchSession();
@@ -101,17 +107,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setEmail(e || "demo@example.com");
           return;
         }
-        const { data, error } = await supabase.functions.invoke("login", { body: { email: e, password: p } });
+        const email = e.trim();
+        const { data, error } = await supabase.functions.invoke("login", { body: { email, password: p } });
         if (error) throw await functionError(error, "Could not sign in.");
-        const session = data as { access_token?: string; refresh_token?: string } | null;
-        if (!session?.access_token || !session.refresh_token) throw new Error("Could not sign in.");
-        const { error: setErr } = await supabase.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token });
+        const session = data as { access_token?: string; refresh_token?: string } | string | null;
+        const tokens = typeof session === "string" ? safeJson(session) : session;
+        if (!tokens?.access_token || !tokens.refresh_token) throw new Error("Could not sign in.");
+        const { error: setErr } = await supabase.auth.setSession({ access_token: tokens.access_token, refresh_token: tokens.refresh_token });
         if (setErr) throw setErr;
         await claimSession().catch(() => undefined);
       },
       async resetPassword(address) {
         if (!supabase) throw new Error("Password reset is not available in the demo.");
-        const { error } = await supabase.auth.resetPasswordForEmail(address.trim(), { redirectTo: PUBLIC_APP_URL });
+        const { error } = await supabase.auth.resetPasswordForEmail(address.trim(), { redirectTo: `${PUBLIC_APP_URL}/` });
         if (error) throw error;
       },
       async setPassword(password) {
@@ -122,7 +130,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
         const { error: clearError } = await supabase.functions.invoke("login", { body: { action: "clear" } });
         if (clearError) throw await functionError(clearError, "Your password was changed, but sign-in could not be unlocked. Sign in with the new password.");
+        clearRecoveryRemembered();
         setRecovery(false);
+        await claimSession().catch(() => undefined);
+      },
+      async changePassword(current, next) {
+        if (!supabase) throw new Error("Password change is not available in the demo.");
+        const pw = passwordError(next);
+        if (pw) throw new Error(pw);
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        const address = userData.user?.email?.trim() ?? "";
+        if (userError || !address) throw new Error("Sign in again, then change your password.");
+        // Check the current password without counting a Settings typo toward the sign-in lock.
+        const { error: reauth } = await supabase.auth.signInWithPassword({ email: address, password: current });
+        if (reauth) throw new Error("Current password is incorrect.");
+        const { error } = await supabase.auth.updateUser({ password: next, current_password: current });
+        if (error) throw error;
+        const { error: clearError } = await supabase.functions.invoke("login", { body: { action: "clear" } });
+        if (clearError) throw await functionError(clearError, "Your password was changed, but sign-in could not be unlocked. Sign in with the new password.");
         await claimSession().catch(() => undefined);
       },
       async signUp(e, p, businessName) {
@@ -145,6 +170,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setEmail(null);
           return;
         }
+        clearRecoveryRemembered();
+        setRecovery(false);
         await disablePush().catch(() => undefined);
         await signOutThisDevice();
       },
@@ -155,12 +182,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+function safeJson(raw: string): { access_token?: string; refresh_token?: string } | null {
+  try { return JSON.parse(raw) as { access_token?: string; refresh_token?: string }; } catch { return null; }
+}
+
 async function functionError(error: unknown, fallback: string): Promise<Error> {
   const ctx = (error as { context?: Response }).context;
   try {
-    const body = await ctx?.json();
+    const source = ctx && typeof ctx.clone === "function" ? ctx.clone() : ctx;
+    const body = await source?.json();
     if (body && typeof body === "object" && "error" in body && body.error) return new Error(String(body.error));
   } catch { /* keep the fallback */ }
+  const message = error instanceof Error ? error.message : "";
+  if (message && !/non-2xx|Failed to send a request|Relay Error/i.test(message)) return new Error(message);
   return new Error(fallback);
 }
 

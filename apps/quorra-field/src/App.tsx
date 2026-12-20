@@ -40,6 +40,7 @@ import Start from "./pages/Start";
 import Billing from "./pages/Billing";
 import Join from "./pages/Join";
 import Settings, { More } from "./pages/Settings";
+import Account from "./pages/Account";
 import Integrations from "./pages/Integrations";
 import Support from "./pages/Support";
 import ExportData from "./pages/ExportData";
@@ -168,6 +169,7 @@ function Gate() {
           <Route path="timesheets" element={<Guard path="/timesheets"><PlanGate feature="timesheets"><Timesheets /></PlanGate></Guard>} />
           <Route path="reports" element={<Guard path="/reports"><PlanGate feature="reports"><Reports /></PlanGate></Guard>} />
           <Route path="settings" element={<Guard path="/settings"><Settings /></Guard>} />
+          <Route path="account" element={<Account />} />
           <Route path="hub" element={<Hub />} />
           <Route path="support" element={<Support />} />
           <Route path="integrations" element={<Guard path="/integrations"><Integrations /></Guard>} />

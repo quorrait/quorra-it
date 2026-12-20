@@ -65,12 +65,12 @@ export default function Login() {
     setInfo(null);
     try {
       if (mode === "forgot") {
-        await auth.resetPassword(email);
+        await auth.resetPassword(email.trim());
         setInfo("If that email has a login, we sent a link to choose a new password. You can reset it even if sign-in is locked.");
         return;
       }
       if (mode === "in") {
-        await auth.signIn(email, password);
+        await auth.signIn(email.trim(), password);
         clearAwaitingConfirm();
         try { sessionStorage.setItem("qd_alive", "1"); remember ? localStorage.removeItem("qd_no_remember") : localStorage.setItem("qd_no_remember", "1"); } catch { /* ignore */ }
         // Ask the browser to offer "save password" right now, not later when the screen changes.
@@ -145,6 +145,7 @@ export default function Login() {
         </Field>
         {err && <div className="error-banner" style={{ margin: 0 }}>{err}</div>}
         <button className="btn primary block" disabled={busy}>{busy ? "One moment..." : "Save password"}</button>
+        <button type="button" className="btn block" disabled={busy} onClick={() => void auth.signOut()}>Sign out</button>
         <LegalLinks />
       </form>
     </div>
