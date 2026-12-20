@@ -79,7 +79,7 @@ export default function Integrations() {
     <div className="stack">
       <p className="small muted">Customers pay invoices by card or Apple and Google Pay, and the money goes straight to your own Stripe account.</p>
       {business.stripe_connected ? <div className="badge good" style={{ alignSelf: "flex-start" }}>Connected</div> : <button className="btn dark" disabled={busy === "stripe"} onClick={() => run("stripe", () => store.stripeConnect())}>{Icon.card} Connect Stripe</button>}
-      {tapToPayOffer() === "ready" && Capacitor.getPlatform() === "ios" && <button className="btn block" type="button" onClick={() => setTap(true)}>Set up Tap to Pay on iPhone</button>}
+      {tapToPayOffer() === "ready" && <button className="btn block" type="button" onClick={() => setTap(true)}>{Capacitor.getPlatform() === "ios" ? "Set up Tap to Pay on iPhone" : "Set up Tap to Pay"}</button>}
     </div>
   )
   else if (open?.id === "qbo" && !allows("qbo")) body = <UpgradePrompt feature="qbo" title="QuickBooks Online" />
@@ -140,7 +140,7 @@ export default function Integrations() {
       </>}
       <button className="btn block" style={{ minHeight: 48 }} onClick={() => setAsk(true)}>Request another integration</button>
       {open && body && <Sheet title={open.name} onClose={() => setOpen(null)}>{body}</Sheet>}
-      {tap && tapToPayOffer() === "ready" && <Sheet title="Tap to Pay on iPhone" onClose={() => setTap(false)}><TapToPayOnboarding stripeConnected={Boolean(business.stripe_connected)} address={business.address} canTakePayment={false} onStart={() => setTap(false)} /></Sheet>}
+      {tap && tapToPayOffer() === "ready" && <Sheet title={Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"} onClose={() => setTap(false)}><TapToPayOnboarding stripeConnected={Boolean(business.stripe_connected)} address={business.address} canTakePayment={false} onStart={() => setTap(false)} /></Sheet>}
       {ask && <RequestSheet onClose={() => setAsk(false)} />}
     </div>
   );

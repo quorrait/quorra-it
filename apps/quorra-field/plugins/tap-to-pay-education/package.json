@@ -1,0 +1,36 @@
+{
+  "name": "@quorra/tap-to-pay-education",
+  "version": "1.0.0",
+  "description": "Apple How to Tap overlay and Android NFC check for Quorra Dispatch.",
+  "main": "src/index.ts",
+  "module": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "android/src/main/",
+    "android/build.gradle",
+    "src/",
+    "ios/Sources",
+    "Package.swift",
+    "QuorraTapToPayEducation.podspec"
+  ],
+  "author": "Quorra IT",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/core": "^9.2.0",
+    "typescript": "^5.5.4"
+  },
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    },
+    "android": {
+      "src": "android"
+    }
+  }
+}
