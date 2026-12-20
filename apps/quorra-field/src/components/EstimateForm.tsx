@@ -18,6 +18,7 @@ import { LineItemsEditor, type Row, rowsToItems, toRow } from "./LineItems";
 import { nextEstimateNumber } from "../lib/estimateNumber";
 import { MemberSavingsLine } from "./MemberSavings";
 import { useMemberPricing, useReprice } from "../lib/useMemberPricing";
+import { offeredPlanPriceLabel, readOfferedPlanIds } from "../lib/offeredPlans";
 
 export default function EstimateForm({ estimate, customerId, title: defaultTitle, jobId, leadAddress, onClose, onSaved }: {
   estimate?: Estimate;
@@ -29,7 +30,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   onClose(): void;
   onSaved?(e: Estimate): void;
 }) {
-  const { store, customers, estimates, business, priceItems, jobs, tierTemplates, can, refresh } = useData();
+  const { store, customers, estimates, business, priceItems, jobs, tierTemplates, can, allows, membershipPlans, refresh } = useData();
   const toast = useToast();
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -42,6 +43,10 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   const [valid, setValid] = useState(toDateInput(estimate?.valid_until ?? addDays(new Date(), 30).toISOString()));
   const [notes, setNotes] = useState(estimate?.notes ?? "");
   const [hours, setHours] = useState(estimate?.duration_min ? String(+(estimate.duration_min / 60).toFixed(4)) : "");
+  const sellablePlans = membershipPlans.filter((p) => p.active && (p.monthly_price_cents != null || p.yearly_price_cents != null));
+  const savedPlanIds = readOfferedPlanIds(estimate?.offered_plan_ids);
+  const [planOn, setPlanOn] = useState(savedPlanIds.length > 0);
+  const [planIds, setPlanIds] = useState<string[]>(savedPlanIds);
   const [busy, setBusy] = useState(false);
   // Good / Better / Best stays in the office. The tech reviews three prices, then sends one.
   const existing = validTiers(estimate?.tiers);
@@ -63,6 +68,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cust, ruleKey, member]);
   const canTiers = !estimate || ((estimate.status === "draft" || estimate.status === "sent") && !estimate.chosen_tier);
+  const canOfferPlans = allows("memberships") && (!estimate || estimate.status === "draft" || estimate.status === "sent");
   const job = jobs.find((j) => j.id === (jobId || estimate?.job_id || ""));
   const place = [job?.address, leadAddress, customers.find((c) => c.id === cust)?.address].map((s) => (s ?? "").trim()).find(Boolean) ?? "";
   const region = resolveRegion(place);
@@ -96,6 +102,8 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     if (!title.trim()) return toast("Give the estimate a title");
     if (!tierOn && items.length === 0) return toast("Add at least one line item");
     if (tierOn && TIER_IDS.some((id) => rowsToItems(tierRows[id]).length === 0)) return toast("Each option needs at least one line item");
+    const pickedPlans = planOn ? planIds.filter((id) => sellablePlans.some((p) => p.id === id)) : [];
+    if (canOfferPlans && planOn && pickedPlans.length === 0) return toast("Pick at least one membership plan to offer");
     setBusy(true);
     try {
       let cid = cust;
@@ -110,6 +118,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
       const payload = {
         // Only touched when options are on or being turned off, so older databases keep working.
         ...(tiers || estimate?.tiers ? { tiers, chosen_tier: estimate?.chosen_tier ?? null } : {}),
+        ...(canOfferPlans && (planOn || savedPlanIds.length > 0) ? { offered_plan_ids: pickedPlans } : {}),
         id: estimate?.id,
         customer_id: cid,
         title: title.trim(),
@@ -201,6 +210,33 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         <Field label="Notes for the customer">
           <textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Scope of work, warranty and payment terms" />
         </Field>
+        {canOfferPlans && (
+          <div className="stack" style={{ gap: 8 }}>
+            <label className="row" style={{ gap: 8 }}>
+              <input type="checkbox" checked={planOn} onChange={(e) => {
+                const on = e.target.checked;
+                setPlanOn(on);
+                if (on && planIds.length === 0) setPlanIds(sellablePlans.map((p) => p.id));
+              }} />
+              <span><b>Offer membership / Care Plan options</b><div className="small muted">The customer sees these plans on the quote and can join. Joining is optional.</div></span>
+            </label>
+            {planOn && sellablePlans.length === 0 && (
+              <div className="notice">Add an active membership plan first. <Link to="/memberships" style={{ color: "var(--brand)" }}>Open Memberships</Link></div>
+            )}
+            {planOn && sellablePlans.length > 0 && (
+              <div className="chips wrap">
+                {sellablePlans.map((p) => {
+                  const on = planIds.includes(p.id);
+                  return (
+                    <button key={p.id} type="button" className={`chip${on ? " on" : ""}`} onClick={() => setPlanIds(on ? planIds.filter((id) => id !== p.id) : [...planIds, p.id])}>
+                      {p.name}{offeredPlanPriceLabel(p, money) ? ` · ${offeredPlanPriceLabel(p, money)}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
         <div className="totals" style={{ marginTop: 0 }}>
           <MemberSavingsLine items={items} />
           <div className="t muted"><span>Subtotal</span><span className="num">{money(totals.subtotal)}</span></div>

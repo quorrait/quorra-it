@@ -19,10 +19,11 @@ import { customerQuote, needsChoice, tierLabel, tierTotal, validTiers, withChoic
 import { MemberPriceNote, MemberSavingsLine } from "../components/MemberSavings";
 import { activeMember, documentHasMemberPrice, memberSavingsAmount, memberSavingsCents } from "../lib/membership";
 import { formatOffer, offerHours, type OfferSlot } from "../lib/offerSlots";
+import { offeredPlanPriceLabel, readOfferedPlanIds } from "../lib/offeredPlans";
 
 export default function EstimateDetail() {
   const { id } = useParams();
-  const { loading, store, business, estimates, invoices, leads, customerById, refresh, memberships } = useData();
+  const { loading, store, business, estimates, invoices, leads, customerById, refresh, memberships, membershipPlans } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -42,6 +43,10 @@ export default function EstimateDetail() {
   const waiting = needsChoice(est); // office has three options and has not sent one yet
   const quotedItems = offer && tiers ? (tiers.find((t) => t.id === offer)?.items ?? est.items) : customerQuote(est).items;
   const totals = invoiceTotals({ items: quotedItems, tax_rate: est.tax_rate });
+  const offeredPlans = readOfferedPlanIds(est.offered_plan_ids).flatMap((id) => {
+    const plan = membershipPlans.find((p) => p.id === id);
+    return plan ? [plan] : [];
+  });
 
   async function setStatus(status: EstimateStatus, msg: string) {
     setBusy(true);
@@ -164,6 +169,11 @@ export default function EstimateDetail() {
           <div className="t grand"><span>Total</span><span className="num">{money(totals.total)}</span></div>
         </div>}
         {est.notes && <p className="small" style={{ marginTop: 12, whiteSpace: "pre-wrap" }}>{est.notes}</p>}
+        {offeredPlans.length > 0 && (
+          <p className="small" style={{ marginTop: 12 }}>
+            <b>Plans offered:</b> {offeredPlans.map((p) => `${p.name}${offeredPlanPriceLabel(p, money) ? ` (${offeredPlanPriceLabel(p, money)})` : ""}`).join(" · ")}
+          </p>
+        )}
         {!!est.offered_slots?.length && <p className="small" style={{ marginTop: 12 }}><b>Times offered:</b> {est.offered_slots.map((s) => formatOffer(s.start, s.end, offerHours(business.hours).tz)).join(" · ")}</p>}
         {!!est.schedule_note && <p className="small" style={{ marginTop: 8 }}><b>Customer asked for other times:</b> {est.schedule_note}</p>}
       </div>
