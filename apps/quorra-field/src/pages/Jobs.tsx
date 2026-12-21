@@ -80,6 +80,7 @@ export default function Jobs() {
               <div className="grow">
                 <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
                 <div className="small muted">{customerById(j.customer_id)?.name}{typeName ? ` · ${typeName}` : ""} · {j.address}</div>
+                <div className="small" style={{ marginTop: 2 }}><b>{j.assigned_to || "Unassigned"}</b></div>
               </div>
               {(() => { const ld = leads.find((l) => l.job_id === j.id); return ld && ["new", "contacted", "send_quote", "quote_sent"].includes(ld.stage) && j.status === "scheduled" ? <span className="badge gray">Open lead</span> : <JobBadge status={j.status} />; })()}
             </div>

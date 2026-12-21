@@ -107,7 +107,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         start_at: startIso,
         end_at: endIso,
         assigned_to: assigned.trim(),
-        ...(checklistReady ? { job_type_id: jobTypeId || null } : {}),
+        ...((checklistReady || jobTypes.length > 0) ? { job_type_id: jobTypeId || null } : {}),
         ...(job?.unscheduled ? { unscheduled: false } : {}),
       });
       if (checklistReady && saved.job_type_id) await ensureChecklist(store, saved.id).catch(() => undefined);
@@ -137,12 +137,20 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
     <Sheet title={job ? "Edit job" : "New job"} onClose={onClose}>
       <div className="stack">
         {!job && <TemplatePicker kind="job" onPick={(t) => { setTitle(t.title || t.name); setDescription(t.notes); setHours(String(t.hours)); const match = jobTypes.find((type) => type.active !== false && type.name.trim().toLowerCase() === (t.name || t.title || "").trim().toLowerCase()); if (match) setJobTypeId(match.id); }} />}
-        {checklistReady && (
+        {(checklistReady || jobTypes.length > 0) && (
           <Field label="Job type">
             <select className="select" value={jobTypeId} onChange={(e) => pickType(e.target.value)}>
               <option value="">No type</option>
               {jobTypes.filter((t) => t.active !== false || t.id === jobTypeId).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name)).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
+            {jobTypes.length === 0 && <div className="small muted" style={{ marginTop: 6 }}>Add types in Settings → Business → Job types and checklists, such as Diagnostic or Estimate.</div>}
+            {jobTypes.length > 0 && (
+              <div className="chips wrap" style={{ marginTop: 8 }}>
+                {jobTypes.filter((t) => t.active !== false || t.id === jobTypeId).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name)).map((t) => (
+                  <button key={t.id} type="button" className={`chip${jobTypeId === t.id ? " on" : ""}`} onClick={() => pickType(t.id)}>{t.name}</button>
+                ))}
+              </div>
+            )}
           </Field>
         )}
         <FlagBanner c={customers.find((x) => x.id === customerId)} />

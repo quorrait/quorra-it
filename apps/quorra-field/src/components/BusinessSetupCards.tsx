@@ -64,7 +64,7 @@ export function HoursCard() {
     <details className="card fold">
       <summary><span className="card-title">Open hours and booking</span><span className="small muted">When customers can book you</span></summary>
       <div className="stack">
-        <p className="small muted" style={{ margin: 0 }}>After a customer accepts an estimate they pick a time. They only see times inside these hours that do not overlap a job already on your calendar.</p>
+        <p className="small muted" style={{ margin: 0 }}>After a customer accepts an estimate they pick a time. Open times follow the bookable team members, their assignments, and these hours unless Online booking has its own hours.</p>
         <div className="opt-group">
           <h4>Open hours</h4>
           <div className="row wrap" style={{ gap: 8 }}>

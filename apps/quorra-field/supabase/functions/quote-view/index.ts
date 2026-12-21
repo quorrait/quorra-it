@@ -35,6 +35,7 @@ handler(async (req) => {
     ? (est.tiers as { id?: string; items?: LineItem[] }[]).find((row) => row?.id === est.chosen_tier)
     : null;
   const items = chosen && Array.isArray(chosen.items) && chosen.items.length ? chosen.items : stored;
+  const optionImage = chosen && typeof (chosen as { image?: unknown }).image === "string" ? String((chosen as { image?: string }).image).slice(0, 400_000) : "";
   const subtotal = items.reduce((s, li) => s + lineCents(Number(li.qty), Number(li.unit_cents)), 0);
   const brand = biz ? publicBrand(biz) : null;
   const business = brand && biz
@@ -82,5 +83,7 @@ handler(async (req) => {
     offered_slots: openOffers, times_offered: bookingOn && storedOffers.length > 0, tz: normHours(hoursRaw).tz,
     schedule_note: typeof est.schedule_note === "string" ? est.schedule_note.slice(0, 500) : "",
     offered_plans: offeredPlans, can_join_plan: canJoinPlan, already_member: alreadyMember, member_plan_name: memberPlanName,
+    option_image: optionImage || null,
+    deposit_cents: Number(est.deposit_cents) > 0 ? Number(est.deposit_cents) : 0,
   });
 });

@@ -17,6 +17,8 @@ export interface DocInput {
   dateValue: string;
   paid?: number; // cents
   notes?: string;
+  deposit_cents?: number;
+  option_image?: string;
 }
 
 const d = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -164,11 +166,37 @@ export function buildPdf(o: DocInput): jsPDF {
     y += 44;
   }
 
+  const deposit = Math.max(0, o.deposit_cents ?? 0);
+  if (deposit > 0) {
+    if (y > 680) { pdf.addPage(); y = 56; }
+    pdf.setFont("helvetica", "bold").setFontSize(10.5).setTextColor(20).text(`Deposit due: ${money(deposit)}`, M, y);
+    y += 18;
+  }
+
+  if (o.option_image && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(o.option_image)) {
+    try {
+      if (y > 560) { pdf.addPage(); y = 56; }
+      const p = pdf.getImageProperties(o.option_image);
+      const w = Math.min(220, W - 2 * M), h = Math.min(140, (p.height / p.width) * w);
+      pdf.addImage(o.option_image, p.fileType, M, y, w, h);
+      y += h + 16;
+    } catch { /* skip a bad image */ }
+  }
+
   if (notes) {
     pdf.setFont("helvetica", "bold").setFontSize(8.5).setTextColor(130).text(o.kind === "Invoice" ? "NOTES AND PAYMENT TERMS" : "NOTES", M, y);
     pdf.setFont("helvetica", "normal").setFontSize(10).setTextColor(70);
     pdf.text(pdf.splitTextToSize(notes, W - 2 * M) as string[], M, y + 14);
+    y += 14 + (pdf.splitTextToSize(notes, W - 2 * M) as string[]).length * 12;
   }
+
+  if (y > 640) { pdf.addPage(); y = 56; }
+  y = Math.max(y + 18, 640);
+  pdf.setDrawColor(180).line(M, y, 280, y);
+  pdf.setDrawColor(180).line(330, y, W - M, y);
+  pdf.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(110);
+  pdf.text("Customer signature", M, y + 14);
+  pdf.text("Date", 330, y + 14);
 
   // Footer: contact details only
   if (ds.footer) pdf.setFont("helvetica", "italic").setFontSize(9.5).setTextColor(90).text(ds.footer, W / 2, 730, { align: "center", maxWidth: W - 2 * M });
@@ -250,6 +278,16 @@ export async function buildDocPdf(o: DocInput): Promise<jsPDF> {
   if (!tpl) return buildPdf(o);
   try {
     const html = renderTemplate(tpl, { kind: o.kind, number: o.number, business: o.business, customer: o.customer, items: o.items, tax_rate: o.tax_rate, issued: o.issued, dateLabel: o.dateLabel, dateValue: o.dateValue, paid: o.paid, notes: o.notes });
-    return await htmlToPdf(html);
+    const pdf = await htmlToPdf(html);
+    const deposit = Math.max(0, o.deposit_cents ?? 0);
+    pdf.addPage();
+    pdf.setFont("helvetica", "bold").setFontSize(12).setTextColor(20).text(o.kind === "Invoice" ? "Invoice acceptance" : "Estimate acceptance", 48, 64);
+    if (deposit > 0) pdf.setFont("helvetica", "normal").setFontSize(11).text(`Deposit due: ${money(deposit)}`, 48, 88);
+    pdf.setDrawColor(180).line(48, 160, 280, 160);
+    pdf.line(330, 160, 564, 160);
+    pdf.setFont("helvetica", "normal").setFontSize(9).setTextColor(110);
+    pdf.text("Customer signature", 48, 176);
+    pdf.text("Date", 330, 176);
+    return pdf;
   } catch { return buildPdf(o); }
 }

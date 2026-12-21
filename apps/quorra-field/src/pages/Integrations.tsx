@@ -6,6 +6,7 @@ import { useData } from "../lib/app";
 import { Field, Icon, PasswordInput, Sheet, useToast } from "../components/ui";
 import { hasSupabase, supabase } from "../lib/supabase";
 import CalendarSync from "../components/CalendarSync";
+import GoogleCalendarCard from "../components/GoogleCalendarCard";
 import { errMsg } from "../lib/errors";
 import UpgradePrompt from "../components/UpgradePrompt";
 import { TapToPayOnboarding } from "../components/TapToPayOnboarding";
@@ -27,6 +28,7 @@ const ITEMS: Item[] = [
   { id: "stripe", name: "Stripe", what: "Take card and Apple Pay payments. Money goes straight to your bank.", color: "#635bff", mark: "S", live: true, slug: "stripe", cat: "Payments" },
   { id: "qbo", name: "QuickBooks Online", what: "Send customers, invoices and payments to your books.", color: "#2ca01c", mark: "Qb", live: true, slug: "quickbooks", cat: "Accounting" },
   { id: "cal", name: "Phone calendar", what: "See your jobs in Apple, Google or Outlook calendar.", color: "#4285f4", mark: "31", live: true, slug: "googlecalendar", cat: "Scheduling" },
+  { id: "gcal", name: "Google Calendar", what: "Write jobs into the Google calendar your team already uses.", color: "#4285f4", mark: "G", live: true, slug: "googlecalendar", cat: "Scheduling" },
   { id: "xero", name: "Xero", what: "Accounting sync for Xero users.", color: "#13b5ea", mark: "X", live: false, slug: "xero", cat: "Accounting" },
   { id: "zapier", name: "Zapier", what: "Connect Quorra Dispatch to thousands of other apps.", color: "#ff4a00", mark: "Z", live: false, slug: "zapier", cat: "Automation" },
   { id: "gads", name: "Google Ads", what: "See which ads bring in leads and paid jobs.", color: "#4285f4", mark: "Ad", live: false, slug: "googleads", cat: "Marketing" },
@@ -50,6 +52,14 @@ export default function Integrations() {
 
   // Back from Stripe. "done" re-checks the account (Stripe can take a few seconds to confirm), "retry" reopens the Stripe card.
   useEffect(() => {
+    const gcal = params.get("gcal");
+    if (gcal) {
+      setParams((p) => { p.delete("gcal"); return p; }, { replace: true });
+      setOpen(ITEMS.find((i) => i.id === "gcal") ?? null);
+      toast(gcal === "connected" ? "Google Calendar connected. Pick the calendar to write jobs into." : gcal === "setup" ? "Google Calendar needs server credentials before it can connect." : "Google Calendar connection failed");
+      void refresh();
+      return;
+    }
     const result = params.get("stripe");
     if (!result) return;
     setParams((p) => { p.delete("stripe"); return p; }, { replace: true });
@@ -70,7 +80,7 @@ export default function Integrations() {
     setBusy(key);
     try { await fn(); await refresh(); if (done) toast(done); } catch (e) { toast(errMsg(e, "Something went wrong. Please try again.")); } finally { setBusy(null); }
   }
-  const connected = (id: string) => (id === "stripe" ? business.stripe_connected : id === "qbo" ? business.qbo_connected : id === "quo" ? Boolean(business.quo_connected) : false);
+  const connected = (id: string) => (id === "stripe" ? business.stripe_connected : id === "qbo" ? business.qbo_connected : id === "quo" ? Boolean(business.quo_connected) : id === "gcal" ? Boolean(business.gcal_connected) : false);
 
   const integrationsOk = allows("integrations");
   let body: ReactNode = null;
@@ -112,6 +122,7 @@ export default function Integrations() {
     </div>
   )
   else if (open?.id === "cal") body = <CalendarSync />
+  else if (open?.id === "gcal") body = <GoogleCalendarCard />
   else if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];

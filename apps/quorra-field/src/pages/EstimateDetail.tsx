@@ -120,7 +120,8 @@ export default function EstimateDetail() {
   const saved = memberSavingsCents(quotedItems);
   const savingsLine = saved > 0 ? `\nMember savings: ${memberSavingsAmount(saved)}` : "";
   const body = `Hi ${first},\n\nYour estimate for ${est.title} is attached: ${money(totals.total)}, valid until ${fmtDate(est.valid_until)}.${savingsLine}${link ? `\n\nView and accept it online: ${link}` : "\n\nReply to approve and we will schedule your service."}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
-  const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: quotedItems, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: est.notes });
+  const chosenImage = tiers?.find((t) => t.id === est.chosen_tier)?.image;
+  const makePdf = () => buildDocPdf({ kind: "Estimate", number: est.number, business, customer, items: quotedItems, tax_rate: est.tax_rate, issued: est.issued_at, dateLabel: "Valid until", dateValue: est.valid_until, notes: est.notes, deposit_cents: est.deposit_cents, option_image: chosenImage });
 
   return (
     <div className="stack">
@@ -143,6 +144,7 @@ export default function EstimateDetail() {
               <div key={t.id} className="card" style={{ margin: 0 }}>
                 <div className="row between"><b>{tierLabel(t)}</b><b className="num">{money(tierTotal(t, est.tax_rate))}</b></div>
                 {t.summary && <div className="small muted">{t.summary}</div>}
+                {t.image && <img src={t.image} alt="" style={{ maxWidth: "100%", maxHeight: 140, objectFit: "contain", borderRadius: 8, margin: "8px 0" }} />}
                 {t.items.map((li, i) => (
                   <div key={i} className="row between small" style={{ padding: "4px 0" }}><span>{li.description || "Item"} <span className="muted">{li.qty} × {money(li.unit_cents)}</span>{li.member_label && <span style={{ color: "var(--good)" }}> · <MemberPriceNote li={li} /></span>}</span><span className="num">{money(lineTotal(li))}</span></div>
                 ))}
@@ -200,7 +202,7 @@ export default function EstimateDetail() {
             <div className="card-title" style={{ margin: 0 }}>Customer's answer</div>
             {waiting && <div className="notice">This quote was saved with three options and none was locked. The customer sees the price above.</div>}
             <div className="row wrap answer-actions">
-              <button className="btn good grow" disabled={busy} onClick={() => setStatus("approved", "Estimate approved")}>{Icon.check} Approved</button>
+              <button className="btn good grow" disabled={busy} onClick={() => setStatus("approved", "Estimate approved")}>{Icon.check} Mark approved</button>
               <button className="btn danger grow" disabled={busy} onClick={() => setStatus("declined", "Marked declined")}>Declined</button>
               <button className="btn grow" onClick={() => setSendOpen(true)}>Resend</button>
             </div>
