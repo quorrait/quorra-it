@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { androidSupportsTapToPay, androidVersionFromUserAgent, iosSupportsTapToPay, iosVersionFromUserAgent, isIPhoneUserAgent, tapToPayBlocker, tapToPayDeviceBlocker, tapToPayMessage, tapToPayOffer } from "../src/lib/tapToPay.ts";
+import { androidSupportsTapToPay, androidVersionFromUserAgent, canAcceptTapToPayTerms, iosSupportsTapToPay, iosVersionFromUserAgent, isIPhoneUserAgent, tapToPayBlocker, tapToPayDeviceBlocker, tapToPayMessage, tapToPayOffer, tapToPayProductName, tapToPayProgressLabel } from "../src/lib/tapToPay.ts";
 import { parseUsAddress } from "../src/lib/usAddress.ts";
 import { terminalLocationNeedsUpdate, terminalPaymentIntentKey } from "../supabase/functions/_shared/terminalLocation.ts";
 
@@ -20,6 +20,18 @@ test("Tap to Pay errors are plain language", () => {
   assert.equal(tapToPayMessage("Device does not support Tap to Pay"), "This phone can't take Tap to Pay.");
   assert.equal(tapToPayMessage("Bluetooth is disabled"), "Turn on Bluetooth, then try again.");
   assert.equal(tapToPayMessage(""), "Tap to Pay didn't go through. Try again, or use the QR code.");
+  assert.equal(tapToPayMessage("PaymentCardReaderError.osVersionNotSupported"), "Update this iPhone to the latest iOS version to use Tap to Pay on iPhone.");
+});
+
+test("only owners and managers accept Tap to Pay terms, and progress copy names the product", () => {
+  assert.equal(canAcceptTapToPayTerms("Owner"), true);
+  assert.equal(canAcceptTapToPayTerms("Manager"), true);
+  assert.equal(canAcceptTapToPayTerms("Office"), false);
+  assert.equal(canAcceptTapToPayTerms("Technician"), false);
+  assert.equal(tapToPayProductName("ios"), "Tap to Pay on iPhone");
+  assert.equal(tapToPayProductName("android"), "Tap to Pay");
+  assert.match(tapToPayProgressLabel(0.42, "ios"), /Configuring Tap to Pay on iPhone \(42%\)/);
+  assert.match(tapToPayProgressLabel(null, "ios"), /Configuring Tap to Pay on iPhone/);
 });
 
 test("iOS 18 or later on an iPhone can offer Tap to Pay, and a missing Stripe address cannot", () => {

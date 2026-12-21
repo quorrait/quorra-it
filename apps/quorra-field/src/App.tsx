@@ -42,6 +42,7 @@ import Join from "./pages/Join";
 import Settings, { More } from "./pages/Settings";
 import Account from "./pages/Account";
 import Integrations from "./pages/Integrations";
+import TapToPaySettings from "./pages/TapToPaySettings";
 import Support from "./pages/Support";
 import ExportData from "./pages/ExportData";
 import Hub from "./pages/Hub";
@@ -173,6 +174,7 @@ function Gate() {
           <Route path="hub" element={<Hub />} />
           <Route path="support" element={<Support />} />
           <Route path="integrations" element={<Guard path="/integrations"><Integrations /></Guard>} />
+          <Route path="tap-to-pay" element={<TapToPaySettings />} />
           <Route path="billing" element={<Guard path="/billing"><Billing /></Guard>} />
           <Route path="export" element={<ManagerGuard><ExportData /></ManagerGuard>} />
           <Route path="join" element={<Join />} />

@@ -1,5 +1,6 @@
 import { useHubAdmin } from "../lib/hub";
 import AnnouncementBanner from "./AnnouncementBanner";
+import TapToPayAwareness from "./TapToPayAwareness";
 import FreeTimeNotice from "./FreeTimeNotice";
 import Tour from "./Tour";
 import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
@@ -166,6 +167,7 @@ export default function Layout() {
           {error && <div className="error-banner">{error}</div>}
           <Outlet />
           <FreeTimeNotice />
+          <TapToPayAwareness />
           <Tour />
           <div className="appfoot"><PublicFooter /></div>
         </main>

@@ -1,0 +1,60 @@
+Section,ID,Type,Requirement,Status,Evidence / notes,Needs Brayden
+Header,PSP Name,,Payment service provider,Done,Stripe,
+Header,Date,,Checklist date,Done,2026-12-21,
+Header,Version,,Guide / checklist version,Done,Guide Oct 2026 v1.8. Numbers file instructions still say August 2026 v1.7.,
+Header,Existing or New app,,Existing or New app,Done,Existing. Quorra Dispatch is already on the App Store; Tap to Pay is development-only.,
+Header,Number of Devices,,Expected device count,Needs Brayden,,Fill the expected merchant device count.
+Header,Distribution type,,Public / Unlisted / Enterprise,Done,Public App Store is the intended distribution.,
+Header,Team ID,,Apple Team ID,Needs Brayden,,Fill the Apple Developer Team ID.
+Header,App Name,,App name,Done,Quorra Dispatch,
+Header,Is Refund supported,,Refunds,Needs Brayden,The field app records payments. Confirm whether in-app Tap to Pay refunds are offered.,Confirm refund support.
+General,1.1,Required,Support Tap to Pay on iPhone XS and later,Done,apps/quorra-field/src/lib/tapToPay.ts device checks; Debug entitlement in scripts/prepare-native.mjs,
+General,1.2,Conditional,iOS Deployment Target if Tap to Pay is the primary payment method,N/A,"Tap to Pay is not the only payment method. QR, cash, and check remain. Deployment floor is iOS 16.0 in prepare-native.mjs.",
+General,1.3,Conditional,A12 / UIRequiredDeviceCapabilities if Tap to Pay is primary,N/A,Tap to Pay is not the primary/only method.,
+General,1.4,Required,Handle PaymentCardReaderError.osVersionNotSupported on iOS before 17.6,Done,tapToPayMessage maps that error to an update-iOS message. The development build also requires iOS 18.,
+General,1.5,Required,Prepare / warm up Tap to Pay at launch and foreground,Done,TapToPayAwareness.tsx calls warmTapToPay() on launch and when the app returns to the foreground. Warmup connects only after Apple reports terms accepted.,
+General,1.6,Required,"Retrieve Tap to Pay terms status from Apple, not a local variable",Done,terminalPay.ts tapToPayTermsLinked() calls StripeTerminal.isTapToPayAccountLinked() and does not cache the result.,
+General,1.7,Recommended,Face ID or Touch ID login,Not done,Login is email and password.,Decide whether to add biometric login before App Store launch.
+General,1.8,Conditional,Follow Human Interface Guidelines,Partly done,Checkout uses Apple's required button copy. Custom splash is text-only because the Marketing Toolkit assets are not in the repo.,Download the Tap to Pay Marketing Toolkit and replace the splash with the approved Hero banner.
+General,1.9,Conditional,Follow Tap to Pay Developer Marketing Guidelines,Not done,No Apple-approved marketing assets are in the app.,Provide Toolkit assets and approve in-app copy.
+Onboarding,2.1,Required,New user can discover account creation and Tap to Pay,Partly done,"Web signup is at /start. Native iOS blocks /start, /signup, and /plans (src/lib/platform.ts, src/App.tsx). After Stripe approval the app now introduces Tap to Pay.","Confirm the new-user video will show website signup plus Stripe KYC, then the iPhone app."
+Onboarding,2.2,Required,Fully digital onboarding completed on an iPhone,Partly done,Stripe Connect KYC opens from Integrations in the iPhone app. Business account creation is on the website because iOS signup was removed for App Store rules. Apple allows an external onboarding video.,Film the website signup and Stripe KYC as the external onboarding recording.
+Onboarding,2.3,Required,Digital onboarding under 15 minutes for most users,Needs Brayden,Depends on Stripe KYC time for a new US merchant.,Time a real new-merchant onboarding.
+Enabling,3.1,Required,Highly visible communication for Tap to Pay,Done,"Full-screen awareness after login, Settings, More, Integrations, and checkout.",
+Enabling,3.2,Recommended,Full-screen modal / splash,Partly done,TapToPayAwareness.tsx shows a full-screen modal. It does not yet use the Apple Hero banner asset.,Supply the approved Hero banner.
+Enabling,3.3,Required,Communicate Tap to Pay to all eligible users at least once,Partly done,In-app splash shows once. Launch push notification is not implemented.,Approve and send the launch push if Apple still requires 6.3 at entitlement review.
+Enabling,3.4,Required,Show how to enable Tap to Pay at the end of new merchant onboarding,Done,"After Stripe returns with ?stripe=done, Integrations marks the introduce flag and the splash offers Enable Tap to Pay on iPhone.",
+Enabling,3.5,Required,Clear action to accept Tap to Pay Terms and Conditions,Done,Enable flow has Accept Apple's Tap to Pay on iPhone terms. Stripe Terminal presents Apple's native screen on first reader connect. Dispatch does not substitute its own terms.,
+Enabling,3.6,Required,"Enable Tap to Pay outside communications and checkout, such as Settings",Done,"More > Tap to Pay on iPhone, Settings > Business, and Integrations > Stripe.",
+Enabling,3.7,Required,"Checkout trigger to enable, or require enablement before checkout",Done,"If Apple reports terms not accepted, pressing Tap to Pay on iPhone opens the enable / terms flow.",
+Enabling,3.8,Required,Terms accepted only by an administrator or authorized party,Done,Owner and Manager can accept. canAcceptTapToPayTerms() in tapToPay.ts.,
+Enabling,3.8.1,Required,Unauthorized user is told to contact an admin,Done,"Office, Sales, and Technician see: Ask an owner or manager to enable Tap to Pay on iPhone.",
+Enabling,3.8.2,Conditional,Enterprise terms via Apple Business Connect,N/A,"Public App Store distribution, not enterprise.",
+Enabling,3.9,Recommended,"After terms and tutorial, invite the merchant to try it out",Done,Ready screen says Try Tap to Pay on iPhone and can start checkout when an invoice is open.,
+Enabling,3.9.1,Required,Configuration progress indicator from the PSP SDK,Done,ReaderSoftwareUpdateProgress drives a progress bar during enablement and checkout. Copy says Tap to Pay is not ready until configuration finishes.,
+Education,4.1,Required,Use ProximityReaderDiscovery on iOS 18+,Done,plugins/tap-to-pay-education iOS plugin presents ProximityReaderDiscovery payment howToTap. Development build requires iOS 18.,
+Education,4.2,Required,Educational screens after Terms and Conditions,Done,"Enable flow shows Apple's How to Tap guide after terms are accepted. Fallback steps cover cards, wallets, PIN, and QR if the OS cannot present the guide.",
+Education,4.3,Required,Merchant education in Settings or Help,Done,"Settings and More open /tap-to-pay, which can replay How to Tap.",
+Education,4.4,Conditional,Outside-app education uses Apple Toolkit,N/A,In-app education uses ProximityReaderDiscovery. No separate print/web education is in this change.,"If you send merchant emails or web help, use Toolkit assets."
+Education,4.5,Required,Education shows how to accept contactless cards,Done,"ProximityReaderDiscovery, plus fallback step text.",
+Education,4.6,Required,Education shows Apple Pay and other digital wallets,Done,Covered by ProximityReaderDiscovery. Fallback text also mentions digital wallets.,
+Education,4.7,Conditional on region,PIN entry and accessibility if PIN is supported,Done,US requires PIN education. ProximityReaderDiscovery fulfills this. Fallback text mentions PIN and accessibility options.,
+Education,4.8,Conditional on region,Fallback payment method in regions that require it,N/A,"US is not in CA, GL, IE, IM, JE, UK, MX. The app still offers a QR payment link if a card cannot be read.",
+Checkout,5.1,Required,Clearly visible Tap to Pay button at checkout,Done,Take payment sheet shows Tap to Pay on iPhone first when the development entitlement flag is on.,
+Checkout,5.2,Required,Button accessible without scrolling; Tap to Pay at top of the list,Done,PaySheet.tsx puts Tap to Pay on iPhone at the top of Take payment and of the Card options.,
+Checkout,5.3,Conditional,Button never greyed out; pressing it opens terms if not enabled,Done,"The button stays enabled. If terms are not accepted, an owner/manager is sent into the terms flow.",
+Checkout,5.4,Conditional,Appropriate button copy when multiple payment options exist,Done,English long form: Tap to Pay on iPhone.,
+Checkout,5.5,Conditional,Icon must be wave.3.right.circle or .fill if iconography is used,N/A,The Tap to Pay button is text-only.,
+Checkout,5.6,Required,Tap to Pay UI within one second at least 90% of the time,Needs Brayden,Reader is warmed at launch after terms are accepted. Timing must be measured on the development iPhone.,Measure tap-to-sheet time on device.
+Checkout,5.7,Required,Initializing screen if still configuring,Done,"Checkout sheet shows Initializing Tap to Pay on iPhone. It will be ready soon, plus the progress bar.",
+Checkout,5.8,Required,Processing screen after a successful card read,Done,After collectPaymentMethod the sheet says Processing payment... Apple's own processing UI also appears.,
+Checkout,5.9,Required,"Clear approved, declined, or timed out outcome",Done,Success shows Payment approved. Errors show the failure and a QR fallback.,
+Checkout,5.10,Required,"Confidential digital receipt by SMS, email, QR, or Activity views",Done,Success screen has Send receipt. stripe-webhook also emails a receipt when the customer has an email.,
+Checkout,5.11,Conditional on region,Regional requirements,Done,US: PIN education via ProximityReaderDiscovery. No surcharge. Fallback QR is available even though US does not require it.,
+Checkout,5.12,Required,Notify if a transaction is not approved after the user closed the app,Partly done,A successful payment notifies the merchant account. A decline after the app is closed is not separately notified.,Decide whether a declined-after-close notice is required for this review.
+Marketing,6.1,Required,Launch email using Apple Launch template,Not done,No launch email in this change.,"Send the Toolkit Launch email at GA, not before."
+Marketing,6.2,Required,"In-app splash using Hero banner, at least once",Partly done,Splash exists. Hero asset is missing.,Add the approved Hero banner.
+Marketing,6.3,Required,Launch push notification with Value Proposition copy,Not done,"Push infrastructure exists, but no Tap to Pay launch notification is sent.",Approve copy and send at launch.
+Video,New User Flow,,Record new merchant onboarding and Tap to Pay introduction,Needs Brayden,Code now introduces Tap to Pay after Stripe approval. iOS in-app business signup is blocked.,Film with a second device. Do not use Demo HVAC Co or C&C Plumbing Pros.
+Video,Existing User Flow,,"Record awareness, terms, education, later education, progress",Needs Brayden,Flows are in the development build.,Use an owner account whose Apple ID has not accepted Tap to Pay terms. Unlink if needed.
+Video,Checkout Flow,,"Record amount, options, button, initializing, success, PIN, fallback",Needs Brayden,Checkout UI is in place. Apple Tap to Pay screens do not appear in screen recordings.,Film with another device after configuration is complete.
