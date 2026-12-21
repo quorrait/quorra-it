@@ -29,6 +29,7 @@ import ActivityLog from "../components/ActivityLog";
 import JobTypesCard from "../components/JobTypesCard";
 import { closeoutEnabled } from "../lib/checklist";
 import ChangePasswordCard from "../components/ChangePasswordCard";
+import { tapToPayOffer, tapToPayProductName } from "../lib/tapToPay";
 
 export function More() {
   const { email, signOut } = useAuth();
@@ -55,6 +56,7 @@ export function More() {
           <Link to="/account" className="list-item">{Icon.lock}<div className="grow title">Account and password</div>›</Link>
           {can("settings") && <Link to="/settings" className="list-item">{Icon.gear}<div className="grow title">Settings</div>›</Link>}
           {can("settings") && <Link to="/integrations" className="list-item">{Icon.plug}<div className="grow title">Integrations</div>›</Link>}
+          {tapToPayOffer() === "ready" && <Link to="/tap-to-pay" className="list-item">{Icon.card}<div className="grow title">{tapToPayProductName()}</div>›</Link>}
           {can("billing") && <Link to="/billing" className="list-item">{Icon.card}<div className="grow title">Billing</div>›</Link>}
           <Link to="/support" className="list-item">{Icon.headset}<div className="grow title">Support</div>›</Link>
           {hubAdmin && <Link to="/hub" className="list-item">{Icon.gear}<div className="grow title">Hub</div>›</Link>}
@@ -186,6 +188,13 @@ function SettingsInner() {
         ))}
       </div>
 
+      {tab === "business" && tapToPayOffer() === "ready" && (
+        <div className="card stack">
+          <div className="card-title" style={{ margin: 0 }}>{tapToPayProductName()}</div>
+          <p className="small muted" style={{ margin: 0 }}>Enable {tapToPayProductName()}, accept Apple's terms on iPhone, and review how a customer pays.</p>
+          <Link to="/tap-to-pay" className="btn block">Open {tapToPayProductName()}</Link>
+        </div>
+      )}
       {tab === "business" && <JobTypesCard />}
       {tab === "business" && <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>Business</div>

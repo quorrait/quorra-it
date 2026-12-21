@@ -9,7 +9,7 @@ import CalendarSync from "../components/CalendarSync";
 import { errMsg } from "../lib/errors";
 import UpgradePrompt from "../components/UpgradePrompt";
 import { TapToPayOnboarding } from "../components/TapToPayOnboarding";
-import { tapToPayOffer } from "../lib/tapToPay";
+import { markTapToPayIntroduce, tapToPayOffer } from "../lib/tapToPay";
 import { isManager } from "../lib/access";
 import { invokeEdge } from "../lib/edge";
 import { integrationCardClass, integrationGated } from "../lib/integrationCard";
@@ -56,7 +56,7 @@ export default function Integrations() {
     const stripeItem = ITEMS.find((i) => i.id === "stripe") ?? null;
     if (result === "retry") { setOpen(stripeItem); toast("Stripe setup was not finished. Tap Connect Stripe to pick up where you left off."); return; }
     if (result !== "done") return;
-    setOpen(stripeItem);
+    markTapToPayIntroduce();
     void (async () => {
       for (const wait of [0, 3000, 6000]) {
         if (wait) await new Promise((r) => setTimeout(r, wait));
@@ -140,7 +140,7 @@ export default function Integrations() {
       </>}
       <button className="btn block" style={{ minHeight: 48 }} onClick={() => setAsk(true)}>Request another integration</button>
       {open && body && <Sheet title={open.name} onClose={() => setOpen(null)}>{body}</Sheet>}
-      {tap && tapToPayOffer() === "ready" && <Sheet title={Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"} onClose={() => setTap(false)}><TapToPayOnboarding stripeConnected={Boolean(business.stripe_connected)} address={business.address} canTakePayment={false} onStart={() => setTap(false)} /></Sheet>}
+      {tap && tapToPayOffer() === "ready" && <Sheet title={Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"} onClose={() => setTap(false)}><TapToPayOnboarding stripeConnected={Boolean(business.stripe_connected)} address={business.address} canTakePayment={false} canAcceptTerms={isManager(me.role)} onStart={() => setTap(false)} /></Sheet>}
       {ask && <RequestSheet onClose={() => setAsk(false)} />}
     </div>
   );

@@ -98,7 +98,70 @@ export function tapToPayMessage(raw?: string | null): string {
   if (/nfc/.test(m)) return "Turn on NFC in your phone settings, then try again.";
   if (/bluetooth/.test(m)) return "Turn on Bluetooth, then try again.";
   if (/location/.test(m)) return "Allow location access so Tap to Pay can start, then try again.";
+  if (/osversionnotsupported|os version not supported|update to the latest ios|ios 17/.test(m)) return "Update this iPhone to the latest iOS version to use Tap to Pay on iPhone.";
   if (/not supported|unsupported|incompatible|doesn't support|does not support|no reader/.test(m)) return "This phone can't take Tap to Pay.";
   if (/demo/.test(m)) return raw!.trim();
   return raw!.trim();
+}
+
+/** Owners and managers accept Apple's Tap to Pay on iPhone terms for the business. */
+export function canAcceptTapToPayTerms(role: string | null | undefined): boolean {
+  return role === "Owner" || role === "Manager";
+}
+
+export const TAP_TO_PAY_ADMIN_MESSAGE = "Ask an owner or manager to enable Tap to Pay on iPhone. They accept Apple's terms for the business.";
+
+export function tapToPayProductName(platform = Capacitor.getPlatform()): string {
+  return platform === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay";
+}
+
+const AWARE_KEY = "qd-ttp-aware";
+const EDUCATED_KEY = "qd-ttp-educated";
+const INTRODUCE_KEY = "qd-ttp-introduce";
+
+function readFlag(key: string): boolean {
+  try { return localStorage.getItem(key) === "1"; } catch { return false; }
+}
+
+function writeFlag(key: string, on: boolean) {
+  try { if (on) localStorage.setItem(key, "1"); else localStorage.removeItem(key); } catch { /* ignore */ }
+}
+
+/** True after this phone has already shown the Tap to Pay awareness screen. */
+export function tapToPayAwarenessSeen(): boolean {
+  return readFlag(AWARE_KEY);
+}
+
+export function rememberTapToPayAwareness() {
+  writeFlag(AWARE_KEY, true);
+}
+
+export function tapToPayEducationSeen(): boolean {
+  return readFlag(EDUCATED_KEY);
+}
+
+export function rememberTapToPayEducation() {
+  writeFlag(EDUCATED_KEY, true);
+}
+
+/** Set when Stripe onboarding returns, so the new merchant sees Tap to Pay next. */
+export function markTapToPayIntroduce() {
+  try { sessionStorage.setItem(INTRODUCE_KEY, "1"); } catch { /* ignore */ }
+}
+
+export function consumeTapToPayIntroduce(): boolean {
+  try {
+    const on = sessionStorage.getItem(INTRODUCE_KEY) === "1";
+    if (on) sessionStorage.removeItem(INTRODUCE_KEY);
+    return on;
+  } catch {
+    return false;
+  }
+}
+
+export function tapToPayProgressLabel(progress: number | null | undefined, platform = Capacitor.getPlatform()): string {
+  const name = tapToPayProductName(platform);
+  if (progress == null || !Number.isFinite(progress)) return `Configuring ${name}. This can take a few minutes.`;
+  const pct = Math.max(0, Math.min(100, Math.round(progress * (progress <= 1 ? 100 : 1))));
+  return `Configuring ${name} (${pct}%). This can take a few minutes.`;
 }
