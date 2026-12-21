@@ -19,6 +19,12 @@ verify_jwt = false
 verify_jwt = false
 [functions.lead-intake]
 verify_jwt = false
+[functions.book-view]
+verify_jwt = false
+[functions.book-create]
+verify_jwt = false
+[functions.gcal-callback]
+verify_jwt = false
 [functions.calendar-feed]
 verify_jwt = false
 [functions.stripe-webhook]
@@ -60,4 +66,11 @@ verify_jwt = true
 
 # Quo contact names. Signed in. Sync runs after a customer save; backfill is owner/manager.
 [functions.quo-sync-contact]
+verify_jwt = true
+
+[functions.gcal-auth-url]
+verify_jwt = true
+[functions.gcal-calendars]
+verify_jwt = true
+[functions.gcal-sync]
 verify_jwt = true

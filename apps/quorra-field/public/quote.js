@@ -62,6 +62,7 @@
       if (li.member_label && li.list_unit_cents != null && li.list_unit_cents > li.unit_cents) saved += lineCents(li.qty, li.list_unit_cents - li.unit_cents);
     });
     h += '<div class="card"><div class="hello">Hi <b>' + esc(first) + '</b></div><div class="kicker">Quote #' + esc(d.number) + (member ? ' <span class="badge">Member</span>' : "") + " · valid until " + esc(fmt(d.valid_until)) + "</div><h1 style=\"margin-top:8px\">" + esc(d.title) + "</h1>";
+    if (d.option_image && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(d.option_image)) h += '<img src="' + d.option_image.replace(/"/g, "") + '" alt="" style="max-width:100%;max-height:220px;object-fit:contain;border-radius:12px;margin:10px 0" />';
     (d.items || []).forEach(function (li) {
       var note = li.member_label ? '<div class="member-note" style="color:#137a3c">' + esc(li.member_label) + (li.list_unit_cents != null && li.list_unit_cents > li.unit_cents ? " · was <s>" + esc(money(li.list_unit_cents)) + "</s>" : "") + "</div>" : "";
       h += '<div class="li"><div>' + esc(li.description || "Item") + note + '<div class="muted">' + esc(li.qty) + " × " + esc(money(li.unit_cents)) + "</div></div><b>" + esc(money(lineCents(li.qty, li.unit_cents))) + "</b></div>";
@@ -70,6 +71,7 @@
     h += '<div class="tot muted"><span>Subtotal</span><span>' + esc(money(d.subtotal_cents)) + "</span></div>";
     h += '<div class="tot muted"><span>Tax (' + esc(d.tax_rate) + '%)</span><span>' + esc(money(d.total_cents - d.subtotal_cents)) + "</span></div>";
     h += '<div class="tot g"><span>Total</span><span>' + esc(money(d.total_cents)) + "</span></div>";
+    if (d.deposit_cents > 0) h += '<div class="tot"><span>Deposit</span><span>' + esc(money(d.deposit_cents)) + "</span></div>";
     if (d.notes) h += '<p class="muted" style="white-space:pre-wrap;margin-top:12px">' + esc(d.notes) + "</p>";
     h += "</div>";
     h += planOfferHtml(d);

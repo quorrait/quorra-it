@@ -11,7 +11,7 @@ import { memberBadgeText } from "../lib/memberPriority";
 import MonthGrid from "../components/MonthGrid";
 
 export default function Calendar() {
-  const { loading, jobs, customerById, memberships, membershipPlans } = useData();
+  const { loading, jobs, customerById, memberships, membershipPlans, jobTypes } = useData();
   const nav = useNavigate();
   const [view, setView] = useState<"month" | "week">("month");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
@@ -50,10 +50,11 @@ export default function Calendar() {
     const member = memberBadgeText(j.customer_id, memberships, membershipPlans);
     return (
       <div className={`list-item${member ? " member-job" : ""}`} onClick={() => nav(`/jobs/${j.id}`)}>
-        <div className="job-time num">{j.start_at ? fmtTime(j.start_at) : "Open"}<small>{j.assigned_to || "Unassigned"}</small></div>
+        <div className="job-time num">{j.start_at ? fmtTime(j.start_at) : "Open"}</div>
         <div className="grow">
           <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
-          <div className="small muted">{customerById(j.customer_id)?.name}</div>
+          <div className="small muted">{customerById(j.customer_id)?.name}{jobTypes.find((t) => t.id === j.job_type_id)?.name ? ` · ${jobTypes.find((t) => t.id === j.job_type_id)?.name}` : ""}</div>
+          <div className="small"><b>{j.assigned_to || "Unassigned"}</b></div>
         </div>
         <JobBadge status={j.status} />
       </div>

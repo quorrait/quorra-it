@@ -1,6 +1,7 @@
 import { FlagBanner, useBlockedGuard } from "./FlagBanner";
 import { errMsg } from "../lib/errors";
 import { useEffect, useState } from "react";
+import { resizeHousePhoto } from "../lib/housePhoto";
 import { Link } from "react-router-dom";
 import { Field, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
@@ -62,6 +63,10 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   const [hint, setHint] = useState("");
   const [hintWarn, setHintWarn] = useState(false);
   const [usedPlace, setUsedPlace] = useState("");
+  const [tierImage, setTierImage] = useState<Record<TierId, string>>({
+    good: existing?.[0].image ?? "", better: existing?.[1].image ?? "", best: existing?.[2].image ?? "",
+  });
+  const [deposit, setDeposit] = useState(estimate?.deposit_cents ? String((estimate.deposit_cents / 100).toFixed(2)) : "");
   useEffect(() => {
     setTierRows((prev) => ({ good: apply(prev.good), better: apply(prev.better), best: apply(prev.best) }));
     // apply is current for this customer and rule set. Listing it would reprice on every keystroke.
@@ -85,10 +90,32 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     setUsedPlace(place);
     setActive(result.tiers[1].items.length ? "better" : result.tiers[0].items.length ? "good" : "best");
   }
+  const optionLinesFilled = TIER_IDS.some((id) => tierRows[id].some((r) => r.description.trim() || r.price));
   function toggleTiers(on: boolean) {
-    if (on) fillTiers();
-    else setRows(tierRows.better.some((r) => r.description.trim()) ? tierRows.better : rows);
+    // Turning options on used to refill all three and wipe the current lines. Copy those lines first.
+    if (on && !optionLinesFilled) {
+      const seed = rows.some((r) => r.description.trim() || r.price) ? rows : null;
+      if (seed) setTierRows({ good: seed.map((r) => ({ ...r })), better: seed.map((r) => ({ ...r })), best: seed.map((r) => ({ ...r })) });
+      else fillTiers();
+    } else if (!on) setRows(tierRows.better.some((r) => r.description.trim()) ? tierRows.better : rows);
     setTierOn(on);
+  }
+  async function addOptionImage(file?: File) {
+    if (!file) return;
+    try {
+      const photo = await resizeHousePhoto(file, 900);
+      const url = URL.createObjectURL(photo.blob);
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("Could not read that image"));
+        reader.readAsDataURL(photo.blob);
+      });
+      URL.revokeObjectURL(url);
+      setTierImage((prev) => ({ ...prev, [active]: data }));
+    } catch {
+      toast("Could not read that image");
+    }
   }
 
   const items = rowsToItems(tierOn ? tierRows[active] : rows);
@@ -108,7 +135,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     try {
       let cid = cust;
       if (cid === "__new__") cid = (await store.saveCustomer({ name: newName.trim(), phone: newPhone.trim(), email: "", address: "", notes: "" })).id;
-      const tiers = tierOn ? TIER_IDS.map((id) => ({ id, name: tierName[id].trim() || TIER_LABEL[id], summary: tierNote[id].trim(), items: rowsToItems(tierRows[id]) })) : null;
+      const tiers = tierOn ? TIER_IDS.map((id) => ({ id, name: tierName[id].trim() || TIER_LABEL[id], summary: tierNote[id].trim(), items: rowsToItems(tierRows[id]), ...(tierImage[id] ? { image: tierImage[id] } : {}) })) : null;
       // Until the tech sends one option, the estimate list shows the recommended price.
       // A quote already sent keeps the price the customer has.
       const recommended = tiers?.find((t) => t.id === "better")?.items ?? tiers?.[0].items;
@@ -129,6 +156,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         valid_until: fromDateInput(valid),
         notes,
         duration_min: Math.round((parseFloat(hours) || 0) * 60),
+        deposit_cents: Math.max(0, Math.round((parseFloat(deposit) || 0) * 100)),
         job_id: jobId ?? estimate?.job_id ?? null,
         invoice_id: estimate?.invoice_id ?? null,
       };
@@ -187,7 +215,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
             <div className="chips wrap">
               {TIER_IDS.map((id) => <button key={id} type="button" className={`chip${active === id ? " on" : ""}`} onClick={() => setActive(id)}>{tierName[id] || TIER_LABEL[id]} · {money(invoiceTotals({ items: rowsToItems(tierRows[id]), tax_rate: parseFloat(taxRate) || 0 }).total)}</button>)}
             </div>
-            <button type="button" className="btn sm" onClick={fillTiers}>Re-suggest</button>
+            <button type="button" className="btn sm" onClick={() => { if (!optionLinesFilled || confirm("Replace the current Good, Better, and Best lines with a new suggestion?")) fillTiers(); }}>Re-suggest</button>
             {hint && <div className={`notice${hintWarn ? " warn" : ""}`}>{hint}{stale ? " The address changed. Tap Re-suggest to update prices." : ""}</div>}
             {can("templates") && <Link to="/templates" className="small" style={{ color: "var(--brand)" }}>Edit Good / Better / Best templates</Link>}
             <Field label={`${TIER_LABEL[active]} name`}>
@@ -195,6 +223,11 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
             </Field>
             <Field label="Short description">
               <input className="input" value={tierNote[active]} onChange={(e) => setTierNote({ ...tierNote, [active]: e.target.value })} placeholder={TIER_SUMMARY[active]} />
+            </Field>
+            <Field label={`${TIER_LABEL[active]} photo`}>
+              {tierImage[active] && <img src={tierImage[active]} alt="" style={{ maxWidth: "100%", maxHeight: 160, objectFit: "contain", borderRadius: 8 }} />}
+              <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) void addOptionImage(file); }} />
+              {tierImage[active] && <button type="button" className="btn sm" onClick={() => setTierImage({ ...tierImage, [active]: "" })}>Remove photo</button>}
             </Field>
             <LineItemsEditor rows={tierRows[active]} setRows={(r) => setTierRows({ ...tierRows, [active]: r })} adjust={apply} />
           </>
@@ -206,6 +239,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         <div className="grid2 stack-sm">
           <Field label="Tax rate %"><input className="input" inputMode="decimal" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} /></Field>
           <Field label="Valid until"><input className="input" type="date" value={valid} onChange={(e) => setValid(e.target.value)} /></Field>
+          <Field label="Deposit ($)"><input className="input" inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0.00" /></Field>
         </div>
         <Field label="Notes for the customer">
           <textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Scope of work, warranty and payment terms" />

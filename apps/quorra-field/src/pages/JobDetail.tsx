@@ -138,7 +138,8 @@ export default function JobDetail() {
         <div>
           <Link to="/jobs" className="small muted bold">← Jobs</Link>
           <h1 className="page-title" style={{ fontSize: 24 }}>{job.title}</h1>
-          <p className="page-sub">{typeName ? `${typeName} · ` : ""}{job.unscheduled || !job.start_at ? "Not scheduled yet" : `${fmtDate(job.start_at)} · ${fmtTime(job.start_at)} – ${fmtTime(job.end_at ?? job.start_at)}`}</p>
+          <p className="page-sub">{typeName ? `${typeName} · ` : "No job type · "}{job.unscheduled || !job.start_at ? "Not scheduled yet" : `${fmtDate(job.start_at)} · ${fmtTime(job.start_at)} – ${fmtTime(job.end_at ?? job.start_at)}`}</p>
+          <p className="page-sub" style={{ marginTop: 4 }}>Assigned to <b>{job.assigned_to || "Unassigned"}</b></p>
           <MemberMark customerId={job.customer_id} />
         </div>
         <JobBadge status={job.status} />
@@ -239,7 +240,22 @@ export default function JobDetail() {
             {job.care_plan_offered != null && <div>Care Plan offered? <b>{job.care_plan_offered ? "Yes" : "No"}</b></div>}
           </div>
         )}
-        {job.assigned_to && <div className="small muted">Assigned to <b>{job.assigned_to}</b></div>}
+        <label className="stack" style={{ gap: 6 }}>
+          <span className="small bold">Assigned to</span>
+          <select className="select" value={job.assigned_to} onChange={(e) => { void store.saveJob({ ...job, assigned_to: e.target.value }).then(() => refresh()).then(() => toast(e.target.value ? `Assigned to ${e.target.value}` : "Marked unassigned")).catch((err) => toast(errMsg(err, "Could not assign"))); }}>
+            <option value="">Unassigned</option>
+            {team.filter((t) => t.active && t.role !== "Office").map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
+            {job.assigned_to && !team.some((t) => t.name === job.assigned_to && t.active) && <option value={job.assigned_to}>{job.assigned_to}</option>}
+          </select>
+        </label>
+        <label className="stack" style={{ gap: 6 }}>
+          <span className="small bold">Job type</span>
+          <select className="select" value={job.job_type_id ?? ""} onChange={(e) => { void store.saveJob({ ...job, job_type_id: e.target.value || null }).then(() => refresh()).then(() => toast("Job type saved")).catch((err) => toast(errMsg(err, "Could not save job type"))); }}>
+            <option value="">No type</option>
+            {jobTypes.filter((t) => t.active !== false || t.id === job.job_type_id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+          {jobTypes.length === 0 && <span className="small muted">Add types in Settings → Business, such as Diagnostic or Estimate.</span>}
+        </label>
         {job.description && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{job.description}</p>}
       </div>
 

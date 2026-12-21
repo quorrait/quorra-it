@@ -73,7 +73,7 @@ export default function InvoiceDetail() {
   const saved = memberSavingsCents(inv.items);
   const savingsLine = saved > 0 ? `\nMember savings: ${memberSavingsAmount(saved)}` : "";
   const body = `Hi ${first},\n\nYour invoice #${inv.number} is attached. Balance due: ${money(balance)}, due ${fmtDate(inv.due_at)}.${savingsLine}\n\nThank you,\n${business.name}${business.phone ? `\n${business.phone}` : ""}`;
-  const makePdf = () => buildDocPdf({ kind: "Invoice", number: inv.number, business, customer, items: inv.items, tax_rate: inv.tax_rate, issued: inv.issued_at, dateLabel: "Due", dateValue: inv.due_at, paid, notes: inv.notes });
+  const makePdf = () => buildDocPdf({ kind: "Invoice", number: inv.number, business, customer, items: inv.items, tax_rate: inv.tax_rate, issued: inv.issued_at, dateLabel: "Due", dateValue: inv.due_at, paid, notes: inv.notes, deposit_cents: inv.deposit_cents });
 
   return (
     <div className="stack">

@@ -27,6 +27,7 @@ import { SaveAllProvider, useRegisterSave } from "../lib/saveAll";
 
 import ActivityLog from "../components/ActivityLog";
 import JobTypesCard from "../components/JobTypesCard";
+import OnlineBookingCard from "../components/OnlineBookingCard";
 import { closeoutEnabled } from "../lib/checklist";
 import ChangePasswordCard from "../components/ChangePasswordCard";
 import { tapToPayOffer, tapToPayProductName } from "../lib/tapToPay";
@@ -124,9 +125,10 @@ function SettingsInner() {
   useEffect(() => {
     const q = params.get("qbo");
     const s = params.get("stripe");
-    if (q || s) {
+    const g = params.get("gcal");
+    if (q || s || g) {
       void refresh();
-      toast(q === "connected" ? "QuickBooks connected" : q === "plan" ? "QuickBooks is on the Enterprise plan." : q ? "QuickBooks connection failed" : s === "done" ? "Back from Stripe. If it still says not connected, give it a minute." : "Stripe setup not finished");
+      toast(g === "connected" ? "Google Calendar connected. Pick the calendar to write jobs into." : g === "setup" ? "Google Calendar needs server credentials before it can connect." : g ? "Google Calendar connection failed" : q === "connected" ? "QuickBooks connected" : q === "plan" ? "QuickBooks is on the Enterprise plan." : q ? "QuickBooks connection failed" : s === "done" ? "Back from Stripe. If it still says not connected, give it a minute." : "Stripe setup not finished");
       setParams({}, { replace: true });
       nav("/integrations", { replace: true });
     }
@@ -242,7 +244,7 @@ function SettingsInner() {
       </div>}
 
 
-      {tab === "schedule" && <>{allows("booking_rules") ? <HoursCard /> : <UpgradePrompt feature="booking_rules" title="Open hours and booking rules" />}<VisitCloseoutCard /><NotifyCard /></>}
+      {tab === "schedule" && <>{allows("booking_rules") ? <HoursCard /> : <UpgradePrompt feature="booking_rules" title="Open hours and booking rules" />}<OnlineBookingCard /><VisitCloseoutCard /><NotifyCard /></>}
       {tab === "emails" && <EmailTemplatesCard />}
       {tab === "documents" && <>{allows("custom_layout") ? <InvoiceLayoutCard /> : <UpgradePrompt feature="custom_layout" title="Invoice layout" />}<InvoiceNumberCard />{allows("purchase_orders") ? <VendorsCard /> : <UpgradePrompt feature="purchase_orders" title="Vendors" />}{allows("custom_layout") ? <LeadFormCard /> : <UpgradePrompt feature="custom_layout" title="Lead form design" />}</>}
 

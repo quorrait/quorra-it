@@ -112,7 +112,7 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
   const toast = useToast();
   const ask = useConfirm();
   const [custom, setCustom] = useState<Feature[] | null>((m?.access as Feature[] | null | undefined) ?? null);
-  const [f, setF] = useState({ name: m?.name ?? "", role: m?.role ?? ("Technician" as Role), phone: m?.phone ?? "", email: m?.email ?? "", rate: centsToStr(m?.hourly_cents ?? 0), comm: String(m?.commission_pct ?? 0), color: m?.color ?? COLORS[team.length % COLORS.length], active: m?.active ?? true });
+  const [f, setF] = useState({ name: m?.name ?? "", role: m?.role ?? ("Technician" as Role), phone: m?.phone ?? "", email: m?.email ?? "", rate: centsToStr(m?.hourly_cents ?? 0), comm: String(m?.commission_pct ?? 0), color: m?.color ?? COLORS[team.length % COLORS.length], active: m?.active ?? true, bookable: m?.bookable ?? (m ? ["Owner", "Manager", "Technician"].includes(m.role) : true) });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   return (
     <Sheet title={m ? "Edit team member" : "Add team member"} onClose={onClose}>
@@ -140,16 +140,17 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
         )}
         {m && <InvitePanel m={{ ...m, email: f.email, name: f.name || m.name, phone: f.phone, role: f.role }} invites={invites} reload={reload} />}
         <Field label="Status"><select className="select" value={f.active ? "1" : "0"} onChange={(e) => setF({ ...f, active: e.target.value === "1" })}><option value="1">Active: can be assigned jobs</option><option value="0">Inactive: hidden from scheduling</option></select></Field>
+        <label className="check-row"><input type="checkbox" checked={f.bookable} onChange={(e) => setF({ ...f, bookable: e.target.checked })} /> Customers can book this person online</label>
         <button className="btn primary block" onClick={async () => {
           if (!f.name.trim()) return toast("Add a name");
-          await store.saveRow("team_members", { id: m?.id, name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, ...(m ? { access: f.role === "Owner" ? null : custom } : {}) });
+          await store.saveRow("team_members", { id: m?.id, name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, bookable: f.bookable, ...(m ? { access: f.role === "Owner" ? null : custom } : {}) });
           await refresh(); toast("Saved"); onClose();
         }}>Save</button>
         {!m && (
           <button className="btn block" onClick={async () => {
             if (!f.name.trim()) return toast("Add a name");
             if (!f.email.trim()) return toast("Add an email address to invite them");
-            const saved = await store.saveRow("team_members", { name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, ...(custom && f.role !== "Owner" ? { access: custom } : {}) });
+            const saved = await store.saveRow("team_members", { name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, bookable: f.bookable, ...(custom && f.role !== "Owner" ? { access: custom } : {}) });
             onClose();
             try {
               const inv = await createInvite({ id: saved.id, email: f.email, role: f.role });

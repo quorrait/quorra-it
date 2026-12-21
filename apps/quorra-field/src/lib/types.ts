@@ -39,6 +39,10 @@ export interface Business {
   notify_email?: string; // who is emailed when something is booked or moved
   notify_phone?: string;
   hours?: BusinessHours; // open hours for customer scheduling
+  online_booking?: OnlineBooking; // public booking page: job types, techs, hours
+  gcal_connected?: boolean;
+  gcal_calendar_id?: string | null;
+  gcal_calendar_name?: string | null;
   feature_overrides?: string[]; // server-set extra feature keys; the plan and seat count stay as they are
   visit_closeout_enabled?: boolean; // ask Report Card left and Care Plan offered when a job is completed. Default on.
   visit_closeout_required?: boolean; // both answers required before the job can be completed
@@ -47,6 +51,12 @@ export interface Vendor { name: string; phone?: string; email?: string }
 export interface PayPeriod { type?: "weekly" | "biweekly" | "semimonthly" | "monthly" | "custom"; anchor?: string; from?: string; to?: string } // anchor: a date a period starts on (weekly/biweekly)
 export interface DayHours { open: boolean; start: string; end: string } // "08:00" 24h
 export interface BusinessHours { days?: DayHours[]; job_minutes?: number; buffer_minutes?: number; notice_hours?: number; max_days?: number; tz?: string } // days[0] = Sunday
+export interface OnlineBooking {
+  enabled?: boolean;
+  job_type_ids?: string[];
+  member_ids?: string[];
+  hours?: BusinessHours | null;
+}
 
 export interface Customer {
   id: string;
@@ -72,6 +82,7 @@ export interface Job {
   end_at: string | null; // ISO
   unscheduled?: boolean;
   assigned_to: string;
+  gcal_event_id?: string | null;
   started_at?: string | null; // when the tech pressed Start job
   actual_minutes?: number | null; // time it really took, entered at completion
   en_route_at?: string | null; en_route_lat?: number | null; en_route_lng?: number | null; // "On my way" check-in
@@ -102,6 +113,7 @@ export interface Tier {
   name?: string; // shown to the tech; defaults to Good, Better or Best
   summary: string; // short line under the option name, like "Get it working"
   items: LineItem[];
+  image?: string; // optional photo for this option, shown in the office and on the sent quote
 }
 
 export interface Invoice {
@@ -117,6 +129,7 @@ export interface Invoice {
   qbo_id: string | null;
   qbo_hash?: string | null; // fingerprint of what QuickBooks last received
   notes?: string; // terms / message printed on the invoice
+  deposit_cents?: number; // deposit requested on this invoice
 }
 
 export interface Payment {
@@ -154,6 +167,7 @@ export interface Estimate {
   tiers?: Tier[] | null; // office-only Good / Better / Best options; empty means a normal estimate
   chosen_tier?: TierId | null; // set when the tech sends one option; items then holds that option
   public_token?: string; // lets the customer open and accept the quote from a link (live mode)
+  deposit_cents?: number; // deposit printed on the estimate
 }
 
 export type LeadStage = "new" | "contacted" | "send_quote" | "quote_sent" | "work_order" | "declined" | "completed";
@@ -276,6 +290,8 @@ export interface TeamMember {
   active: boolean;
   calendar_token?: string; // private link for this person's phone calendar feed
   access?: string[] | null; // screens this person can open; null = follow their role
+  bookable?: boolean | null; // customers can book this person; null follows the role
+  hours?: BusinessHours | null; // optional personal hours for booking
 }
 
 export interface TimeEntry {

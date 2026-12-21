@@ -20,6 +20,8 @@ function customerAppBase() {
 export const quoteUrl = (token?: string) => (hasSupabase && token ? `${root()}quote.html?t=${token}` : "");
 export const portalUrl = (token?: string) => (hasSupabase && token ? `${root()}portal.html?t=${token}` : "");
 export const leadFormUrl = (key?: string | null, name?: string) => (hasSupabase && key ? `${root()}lead.html?k=${key}${name ? `&n=${encodeURIComponent(name)}` : ""}` : "");
+export const bookUrl = (key?: string | null, name?: string) => (hasSupabase && key ? `${root()}book.html?k=${key}${name ? `&n=${encodeURIComponent(name)}` : ""}` : "");
+export const bookPreviewUrl = (name?: string) => `${root()}book.html?demo=1${name ? `&n=${encodeURIComponent(name)}` : ""}`;
 /** Public page where a customer asks for their own portal link. A saved slug is the short link. The key link is the fallback. */
 export const managePlanUrl = (key?: string | null, slug?: string | null) => (
   hasSupabase ? customerManageUrl(PUBLIC_SITE_URL, customerAppBase(), { lead_key: key, portal_slug: slug }) : ""

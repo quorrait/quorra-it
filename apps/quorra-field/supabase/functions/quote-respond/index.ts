@@ -5,7 +5,8 @@ import { admin, appUrl, billingActive, handler, HttpError, json } from "../_shar
 import { allowedAppUrl, API_BASE } from "../_shared/safeUrl.ts";
 import { featureOn } from "../_shared/plan.ts";
 import { futureOfferedSlots, matchingSlot, readOfferedSlots } from "../_shared/offerSlots.ts";
-import { availableSlots, normHours } from "../_shared/schedule.ts";
+import { assignableTech, availableSlots, normHours } from "../_shared/schedule.ts";
+import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { sendEmail, sendSms } from "../_shared/notify.ts";
 import { notifyAccount } from "../_shared/alert.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
@@ -129,6 +130,7 @@ handler(async (req) => {
     if (claimErr) throw claimError(claimErr);
     jobId = String(claimed || "");
     if (!jobId) throw new HttpError(409, "This visit was just booked. Please refresh.");
+    await syncJobToGoogle(est.owner_id, jobId);
     start = new Date(match.start);
     if (quoteLink) await db.from("estimates").update({ quote_link: quoteLink }).eq("id", est.id);
     if (lead) { if (lead.stage !== "completed") await db.from("leads").update({ stage: "work_order", job_id: jobId }).eq("id", lead.id); }
@@ -138,13 +140,16 @@ handler(async (req) => {
     if (oldJob && new Date(oldJob.start_at).getTime() - Date.now() < hours.notice_hours * 3600_000) throw new HttpError(409, `Visits can be changed online up to ${hours.notice_hours} hours ahead. Please call us.`);
     const { slots } = await availableSlots(db, est.owner_id, biz?.hours, oldJob?.id, est.duration_min);
     if (!slots.includes(new Date(startMs).toISOString())) throw new HttpError(409, "Sorry, that time was just taken. Please pick another.");
+    const tech = await assignableTech(db, est.owner_id, start.toISOString(), end.toISOString(), jobId);
+    if (!tech) throw new HttpError(409, "Sorry, that time was just taken. Please pick another.");
     if (jobId) {
-      const { error } = await db.from("jobs").update({ start_at: start.toISOString(), end_at: end.toISOString(), customer_reminded_at: null, team_reminded_at: null }).eq("id", jobId);
+      const { error } = await db.from("jobs").update({ start_at: start.toISOString(), end_at: end.toISOString(), assigned_to: tech, customer_reminded_at: null, team_reminded_at: null }).eq("id", jobId);
       if (error) throw error;
+      await syncJobToGoogle(est.owner_id, jobId);
     } else {
       const { data: job, error } = await db.from("jobs").insert({
         owner_id: est.owner_id, customer_id: est.customer_id, title: est.title, address: cust?.address ?? "",
-        description: "Booked online by the customer after accepting the quote.", status: "scheduled", start_at: start.toISOString(), end_at: end.toISOString(),
+        description: "Booked online by the customer after accepting the quote.", status: "scheduled", start_at: start.toISOString(), end_at: end.toISOString(), assigned_to: tech,
       }).select("id").single();
       if (error) throw error;
       const { data: claimed, error: claimErr } = await db.from("estimates").update({ job_id: job.id }).eq("id", est.id).is("job_id", null).select("job_id").maybeSingle();
@@ -158,6 +163,7 @@ handler(async (req) => {
         jobId = job.id as string;
         if (lead) await db.from("leads").update({ stage: "work_order", job_id: jobId }).eq("id", lead.id);
       }
+      if (jobId) await syncJobToGoogle(est.owner_id, jobId);
     }
   }
 

@@ -53,6 +53,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
   const [due, setDue] = useState(toDateInput(invoice?.due_at ?? addDays(new Date(), 14).toISOString()));
   const [issued, setIssued] = useState(toDateInput(invoice?.issued_at ?? new Date().toISOString()));
   const [notes, setNotes] = useState(invoice?.notes ?? (est0 ? `For estimate #${est0.number}: ${est0.title}` : ""));
+  const [deposit, setDeposit] = useState(invoice?.deposit_cents ? String((invoice.deposit_cents / 100).toFixed(2)) : (est0?.deposit_cents ? String((est0.deposit_cents / 100).toFixed(2)) : ""));
   const [busy, setBusy] = useState(false);
   const suggested = Math.max(business.invoice_next ?? 0, Math.max(1000, ...invoices.map((i) => i.number)) + 1);
   const [numStr, setNumStr] = useState(String(invoice?.number ?? suggested));
@@ -88,6 +89,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
         notes,
         due_at: fromDateInput(due),
         qbo_id: invoice?.qbo_id ?? null,
+        deposit_cents: Math.max(0, Math.round((parseFloat(deposit) || 0) * 100)),
       });
       let saved;
       try {
@@ -166,6 +168,7 @@ export default function InvoiceForm({ invoice, jobId, customerId, estimateId, on
             ))}
           </div>
         </Field>
+        <Field label="Deposit ($)"><input className="input" inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="0.00" /></Field>
         <Field label="Notes and payment terms (printed on the invoice)">
           <textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Payment methods accepted, warranty, late fee policy" />
         </Field>

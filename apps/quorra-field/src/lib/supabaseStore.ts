@@ -95,8 +95,8 @@ export function createSupabaseStore(): Store {
       guardWrite();
       const current = await this.getBusiness();
       // Connection flags are only ever changed by the server-side functions.
-      const { qbo_connected: _q, qbo_company: _c, stripe_connected: _s, quo_connected: _qc, quo_phone_number: _qp, feature_overrides: _fo, membership_portal_config_id: _mp, ...safe } = patch as Partial<Business> & { membership_portal_config_id?: unknown };
-      void _q; void _c; void _s; void _qc; void _qp; void _fo; void _mp;
+      const { qbo_connected: _q, qbo_company: _c, stripe_connected: _s, quo_connected: _qc, quo_phone_number: _qp, feature_overrides: _fo, membership_portal_config_id: _mp, gcal_connected: _g, gcal_calendar_id: _gi, gcal_calendar_name: _gn, ...safe } = patch as Partial<Business> & { membership_portal_config_id?: unknown };
+      void _q; void _c; void _s; void _qc; void _qp; void _fo; void _mp; void _g; void _gi; void _gn;
       const { data, error } = await sb()
         .from("business")
         .update({ ...safe })
@@ -136,10 +136,12 @@ export function createSupabaseStore(): Store {
       if (next && next !== prev) {
         try { await invoke("job-assigned", { job_id: saved.id }); } catch (e) { console.error("job assigned notice", e); }
       }
+      try { await invoke("gcal-sync", { job_id: saved.id, action: saved.status === "canceled" ? "delete" : "upsert" }); } catch (e) { console.error("google calendar", e); }
       return saved;
     },
     async deleteJob(id) {
       guardWrite();
+      try { await invoke("gcal-sync", { job_id: id, action: "delete" }); } catch (e) { console.error("google calendar", e); }
       const { error } = await sb().from("jobs").delete().eq("id", id);
       if (error) throw error;
     },

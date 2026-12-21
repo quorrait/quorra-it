@@ -4,7 +4,8 @@
 `migrations/0014` timesheet edits, `0015` yelp link, `0016` vendors / pay period / hours, `0017` contact requests, `0018` paid jobs complete, `0019` reminders.
 
 ## 2. Functions (Dashboard or `supabase functions deploy <name> --no-verify-jwt`)
-Verify JWT **off**: portal-view, portal-pay, quote-view, quote-respond, lead-intake, calendar-feed, contact-request, send-reminders, stripe-webhook, billing-webhook.
+Verify JWT **off**: portal-view, portal-pay, quote-view, quote-respond, lead-intake, book-view, book-create, calendar-feed, gcal-callback, contact-request, send-reminders, stripe-webhook, billing-webhook.
+Verify JWT **on** (in addition to the list below): gcal-auth-url, gcal-calendars, gcal-sync.
 Verify JWT **on**: send-invite, billing-checkout, billing-portal, create-checkout, terminal-connection-token, terminal-payment-intent.
 
 ## 3. Secrets (Edge Functions, Secrets)
@@ -12,6 +13,7 @@ Verify JWT **on**: send-invite, billing-checkout, billing-portal, create-checkou
 - Text: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (twilio.com; US numbers need A2P 10DLC registration before texts deliver).
 - `APP_URL`, `SUPPORT_EMAIL` (optional; support mail defaults to support@quorrait.com), `CRON_SECRET` (any long random string).
 - Cards: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, plus plan prices `STRIPE_PRICE_BASIC`, `STRIPE_PRICE_ESSENTIALS`, `STRIPE_PRICE_ENTERPRISE`.
+- Google Calendar write-back: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_STATE_SECRET` (any long random string). In Google Cloud, enable the Calendar API, create an OAuth client, and add redirect URI `https://vlwsrrbofnnatctezsmn.supabase.co/functions/v1/gcal-callback`. Do not invent these values.
 
 ## 4. Hourly reminders (SQL Editor)
 ```sql

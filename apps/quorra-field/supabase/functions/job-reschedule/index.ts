@@ -4,6 +4,7 @@ import { featureOn } from "../_shared/plan.ts";
 import { sendEmail, sendSms } from "../_shared/notify.ts";
 import { notifyAccount } from "../_shared/alert.ts";
 import { normHours } from "../_shared/schedule.ts";
+import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
 import { getStyle } from "../_shared/templates.ts";
 
@@ -20,6 +21,7 @@ handler(async (req) => {
   if (!job) throw new HttpError(404, "Job not found");
   const { error } = await db.from("jobs").update({ start_at: start.toISOString(), end_at: end.toISOString(), reminder_sent_at: null, customer_reminded_at: null, team_reminded_at: null }).eq("id", job.id);
   if (error) throw error;
+  await syncJobToGoogle(owner, job.id);
   const [{ data: biz }, { data: cust }, { data: me }] = await Promise.all([
     db.from("business").select("name,phone,email,hours,email_templates").eq("owner_id", owner).maybeSingle(),
     db.from("customers").select("name,phone,email").eq("id", job.customer_id).maybeSingle(),
