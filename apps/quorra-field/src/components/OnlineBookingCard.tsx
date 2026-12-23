@@ -72,6 +72,7 @@ export default function OnlineBookingCard() {
             {bookableTeam.map((m) => (
               <button key={m.id} type="button" className={`chip${memberIds.includes(m.id) ? " on" : ""}`} onClick={() => toggle(memberIds, m.id, setMemberIds)}>{m.name} · {m.role}</button>
             ))}
+          {bookableTeam.length === 0 && <div className="small muted">The account owner shows here after the latest database update. Add anyone else on the Team page.</div>}
           </div>
         </div>
         <div className="opt-group">

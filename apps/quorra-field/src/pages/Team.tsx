@@ -6,14 +6,17 @@ import { useData } from "../lib/app";
 import { Field, Icon, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import ColorPick from "../components/ColorPick";
 import { centsToStr, strToCents } from "../components/LineItems";
-import type { Invite, Role, TeamMember } from "../lib/types";
+import type { BusinessHours, DayHours, Invite, Role, TeamMember } from "../lib/types";
 import { createInvite, emailInvite, inviteUrl, listInvites, revokeAccess } from "../lib/team";
 import { planLabel, seatLimit } from "../lib/plans";
 import { isIOSNative } from "../lib/platform";
 import { hasSupabase } from "../lib/supabase";
+import { DEFAULT_DAYS } from "../components/BusinessSetupCards";
 
 const COLORS = ["#f26b21", "#2563eb", "#16a34a", "#9333ea", "#db2777", "#0891b2", "#ca8a04"];
 const ROLES: Role[] = ["Owner", "Manager", "Office", "Sales", "Technician"];
+const DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const isAccountOwner = (m?: TeamMember) => Boolean(m?.account_owner);
 
 export const initials = (n: string) => n.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
@@ -24,6 +27,9 @@ function InvitePanel({ m, invites, reload }: { m: TeamMember; invites: Invite[];
   const toast = useToast();
   const ask = useConfirm();
   const [busy, setBusy] = useState(false);
+  if (isAccountOwner(m)) {
+    return <div className="small muted">This is the account owner. They already sign in with the business login, and that login does not use an extra seat.</div>;
+  }
   const mine = invites.find((i) => i.team_member_id === m.id && (i.status === "pending" || i.status === "accepted"));
   const link = mine?.status === "pending" ? inviteUrl(mine.code) : "";
   const msg = `You're invited to join ${business.name || "our team"} on Quorra Dispatch. Create your login with ${m.email}: ${link}`;
@@ -112,14 +118,19 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
   const toast = useToast();
   const ask = useConfirm();
   const [custom, setCustom] = useState<Feature[] | null>((m?.access as Feature[] | null | undefined) ?? null);
+  const ownerRow = isAccountOwner(m);
   const [f, setF] = useState({ name: m?.name ?? "", role: m?.role ?? ("Technician" as Role), phone: m?.phone ?? "", email: m?.email ?? "", rate: centsToStr(m?.hourly_cents ?? 0), comm: String(m?.commission_pct ?? 0), color: m?.color ?? COLORS[team.length % COLORS.length], active: m?.active ?? true, bookable: m?.bookable ?? (m ? ["Owner", "Manager", "Technician"].includes(m.role) : true) });
+  const [ownHours, setOwnHours] = useState(Boolean(m?.hours?.days?.length === 7));
+  const [days, setDays] = useState<DayHours[]>(m?.hours?.days?.length === 7 ? m.hours.days : DEFAULT_DAYS);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const hoursPatch = (): BusinessHours | null => (ownHours ? { days } : null);
+  const day = (i: number, p: Partial<DayHours>) => setDays(days.map((d, j) => (j === i ? { ...d, ...p } : d)));
   return (
     <Sheet title={m ? "Edit team member" : "Add team member"} onClose={onClose}>
       <div className="stack">
         <Field label="Name"><input className="input" value={f.name} onChange={set("name")} /></Field>
         <div className="grid2 stack-sm">
-          <Field label="Role"><select className="select" value={f.role} onChange={set("role")}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></Field>
+          <Field label="Role"><select className="select" value={ownerRow ? "Owner" : f.role} disabled={ownerRow} onChange={set("role")}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></Field>
           <Field label="Phone"><input className="input" type="tel" value={f.phone} onChange={set("phone")} /></Field>
         </div>
         <Field label="Email"><input className="input" type="email" value={f.email} onChange={set("email")} /></Field>
@@ -131,7 +142,7 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
         {(
           <div className="stack" style={{ borderTop: "1px solid var(--line, #e5e7eb)", paddingTop: 12 }}>
             <div className="bold">What {f.name || "this person"} can see</div>
-            {f.role === "Owner" ? <div className="small muted">Owners can see and do everything. Change their role to set limits for them.</div> : <><div className="chips">
+            {ownerRow || f.role === "Owner" ? <div className="small muted">{ownerRow ? "The account owner can see and do everything." : "Owners can see and do everything. Change their role to set limits for them."}</div> : <><div className="chips">
               <button type="button" className={`chip${custom ? "" : " on"}`} onClick={() => setCustom(null)}>Same as {f.role}</button>
               <button type="button" className={`chip${custom ? " on" : ""}`} onClick={() => setCustom(custom ?? [...(((business.role_access ?? {}) as RoleAccess)[f.role] ?? ACCESS[f.role])])}>Custom for {f.name.split(" ")[0] || "them"}</button>
             </div>
@@ -141,16 +152,25 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
         {m && <InvitePanel m={{ ...m, email: f.email, name: f.name || m.name, phone: f.phone, role: f.role }} invites={invites} reload={reload} />}
         <Field label="Status"><select className="select" value={f.active ? "1" : "0"} onChange={(e) => setF({ ...f, active: e.target.value === "1" })}><option value="1">Active: can be assigned jobs</option><option value="0">Inactive: hidden from scheduling</option></select></Field>
         <label className="check-row"><input type="checkbox" checked={f.bookable} onChange={(e) => setF({ ...f, bookable: e.target.checked })} /> Customers can book this person online</label>
+        <label className="check-row"><input type="checkbox" checked={ownHours} onChange={(e) => setOwnHours(e.target.checked)} /> Use their own booking hours</label>
+        {ownHours && days.map((d, i) => (
+          <div key={i} className="row wrap" style={{ gap: 10 }}>
+            <label className="row" style={{ width: 120 }}><input type="checkbox" checked={d.open} onChange={(e) => day(i, { open: e.target.checked })} /> <b>{DAY[i]}</b></label>
+            {d.open ? (<><input className="input" style={{ width: 150 }} type="time" value={d.start} onChange={(e) => day(i, { start: e.target.value })} /><span className="muted">to</span><input className="input" style={{ width: 150 }} type="time" value={d.end} onChange={(e) => day(i, { end: e.target.value })} /></>) : <span className="muted small">Closed</span>}
+          </div>
+        ))}
+        {!ownHours && <div className="small muted">Uses the online booking hours, then the business open hours.</div>}
         <button className="btn primary block" onClick={async () => {
           if (!f.name.trim()) return toast("Add a name");
-          await store.saveRow("team_members", { id: m?.id, name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, bookable: f.bookable, ...(m ? { access: f.role === "Owner" ? null : custom } : {}) });
+          const role = ownerRow ? "Owner" : f.role;
+          await store.saveRow("team_members", { id: m?.id, name: f.name.trim(), role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, bookable: f.bookable, hours: hoursPatch(), ...(m ? { access: role === "Owner" ? null : custom } : {}) });
           await refresh(); toast("Saved"); onClose();
         }}>Save</button>
         {!m && (
           <button className="btn block" onClick={async () => {
             if (!f.name.trim()) return toast("Add a name");
             if (!f.email.trim()) return toast("Add an email address to invite them");
-            const saved = await store.saveRow("team_members", { name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, bookable: f.bookable, ...(custom && f.role !== "Owner" ? { access: custom } : {}) });
+            const saved = await store.saveRow("team_members", { name: f.name.trim(), role: f.role, phone: f.phone, email: f.email, hourly_cents: strToCents(f.rate), commission_pct: parseFloat(f.comm) || 0, color: f.color, active: f.active, bookable: f.bookable, hours: hoursPatch(), ...(custom && f.role !== "Owner" ? { access: custom } : {}) });
             onClose();
             try {
               const inv = await createInvite({ id: saved.id, email: f.email, role: f.role });
@@ -161,7 +181,8 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
             await refresh(); await reload();
           }}>Save and send invite</button>
         )}
-        {m && <button className="btn danger block" onClick={async () => { if (await ask({ title: "Delete this member?", message: "Their past time entries stay.", confirmLabel: "Delete", danger: true })) { await store.deleteRow("team_members", m.id); await refresh(); onClose(); } }}>Delete</button>}
+        {m && !ownerRow && <button className="btn danger block" onClick={async () => { if (await ask({ title: "Delete this member?", message: "Their past time entries stay.", confirmLabel: "Delete", danger: true })) { await store.deleteRow("team_members", m.id); await refresh(); onClose(); } }}>Delete</button>}
+        {ownerRow && <div className="small muted">The account owner stays on the team so jobs can be assigned to them. You can mark them inactive or unbookable.</div>}
       </div>
     </Sheet>
   );
@@ -185,7 +206,7 @@ export default function Team() {
           <div key={m.id} className="list-item" onClick={() => setEdit(m)}>
             <div className="avatar" style={{ background: m.color }}>{initials(m.name)}</div>
             <div className="grow">
-              <div className="title">{m.name} {!m.active && <span className="badge gray">inactive</span>} {invites.some((i) => i.team_member_id === m.id && i.status === "accepted") ? <span className="badge good">has login</span> : invites.some((i) => i.team_member_id === m.id && i.status === "pending") ? <span className="badge blue">invited</span> : null}</div>
+              <div className="title">{m.name} {!m.active && <span className="badge gray">inactive</span>} {m.account_owner ? <span className="badge good">account owner</span> : invites.some((i) => i.team_member_id === m.id && i.status === "accepted") ? <span className="badge good">has login</span> : invites.some((i) => i.team_member_id === m.id && i.status === "pending") ? <span className="badge blue">invited</span> : null}</div>
               <div className="small muted">{m.role}{m.phone ? ` · ${m.phone}` : ""}</div>
             </div>
             <div className="right small muted">{jobs.filter((j) => j.assigned_to === m.name && j.status !== "completed" && j.status !== "canceled").length} open jobs{allows("reports") && <><br />{m.commission_pct}% commission</>}</div>
