@@ -69,6 +69,7 @@ function seed(): DB {
     id: uid(), name: name as string, role: role as TeamMember["role"], phone: "(916) 555-01" + String(10 + Math.floor(r() * 80)),
     email: (name as string).split(" ")[0].toLowerCase() + "@summithome.example.com", hourly_cents: hourly_cents as number,
     commission_pct: commission_pct as number, color: color as string, active: true,
+    account_owner: role === "Owner",
   }));
   const crew = team.filter((t) => t.role === "Technician").map((t) => t.name);
   const taxRate = 7.25;

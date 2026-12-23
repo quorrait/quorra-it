@@ -292,6 +292,7 @@ export interface TeamMember {
   access?: string[] | null; // screens this person can open; null = follow their role
   bookable?: boolean | null; // customers can book this person; null follows the role
   hours?: BusinessHours | null; // optional personal hours for booking
+  account_owner?: boolean; // the business owner's own row; created automatically and not an extra login
 }
 
 export interface TimeEntry {

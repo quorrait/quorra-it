@@ -166,6 +166,8 @@ handler(async (req) => {
     terms_version: TERMS_VERSION,
   }, { onConflict: "owner_id" });
   if (termsErr) console.error("terms acceptance", termsErr);
+  const { error: ownerTeamErr } = await db.rpc("ensure_owner_team_member", { p_owner: ownerId });
+  if (ownerTeamErr) console.error("owner team member", ownerTeamErr);
   const mailed = await mailConfirmation(email, confirmLink, terms.trialDays);
   if (!mailed.sent) console.error("confirm email", mailed.reason);
   return json({ ok: true, needs_confirm: true, email_sent: mailed.sent, trial_days: terms.trialDays });

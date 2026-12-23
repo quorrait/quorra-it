@@ -180,6 +180,15 @@ test("the plumbing example is a labeled starting template and is not seeded", ()
   assert.equal(age.guidance_text, "Visual safety check only - do not flush");
   const sql = readFileSync(new URL("../supabase/migrations/0078_job_types_and_checklists.sql", import.meta.url), "utf8");
   assert.doesNotMatch(sql, /insert into public\.job_types/i);
+  const cleanup = readFileSync(new URL("../supabase/migrations/0086_remove_unused_care_plan_job_type.sql", import.meta.url), "utf8");
+  assert.match(cleanup, /care plan - yearly visit/);
+  assert.match(cleanup, /visit_job_type_id/);
+  assert.match(cleanup, /job_checklists/);
+  assert.match(cleanup, /online_booking/);
+  assert.doesNotMatch(cleanup, /insert into public\.job_types/i);
+  const card = readFileSync(new URL("../src/components/JobTypesCard.tsx", import.meta.url), "utf8");
+  assert.match(card, /Nothing is added until you tap Import/);
+  assert.doesNotMatch(card, /useEffect/);
   assert.doesNotMatch(sql, /insert into public\.checklist_templates/i);
   assert.match(sql, /Finish the visit checklist before completing this job, creating an invoice, or taking payment\./);
   assert.match(sql, /'Checked - Good \(with note\)'/);

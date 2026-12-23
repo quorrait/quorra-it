@@ -489,8 +489,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setMembershipRules(mr);
       setMemberships(ms);
       setMembershipPayments(mpays);
-      setTeam(tm);
-      if (!hasSupabase) setActiveLogins(1 + tm.filter((t) => t.role !== "Owner" && t.active !== false && !demoOff.includes(t.id)).length);
+      let teamRows = tm;
+      // Existing accounts can still have an empty team until 0087 is applied. The owner login then
+      // creates its own row so Team, Assign tech, and Online booking are not blank.
+      if (hasSupabase && supabase && !staff && !teamRows.some((m) => m.account_owner)) {
+        const ensured = await supabase.rpc("ensure_my_owner_team_member");
+        if (!ensured.error) {
+          try { teamRows = await store.listRows("team_members"); } catch { /* keep the list we already loaded */ }
+        }
+      }
+      setTeam(teamRows);
+      if (!hasSupabase) setActiveLogins(1 + teamRows.filter((t) => t.role !== "Owner" && t.active !== false && !demoOff.includes(t.id)).length);
       setTimeEntries(te);
       setPurchaseOrders(po);
       setDocTemplates(dt);
@@ -538,8 +547,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Who is using the app. Real accounts: match the login email to a team member (no match = the account owner).
   // Demo: the "View as" switcher picks any team member so you can see each role's screens.
   const meMember = hasSupabase
-    ? team.find((t) => t.id === myMemberId) ?? (isStaff ? team.find((t) => t.active && t.email.toLowerCase() === (email ?? "").toLowerCase()) : team.find((t) => t.role === "Owner"))
-    : team.find((t) => t.id === asId) ?? team.find((t) => t.role === "Owner");
+    ? team.find((t) => t.id === myMemberId) ?? (isStaff ? team.find((t) => t.active && t.email.toLowerCase() === (email ?? "").toLowerCase()) : team.find((t) => t.account_owner) ?? team.find((t) => t.role === "Owner"))
+    : team.find((t) => t.id === asId) ?? team.find((t) => t.account_owner) ?? team.find((t) => t.role === "Owner");
   const fromEmail = (email ?? "").split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || "You";
   const role = (meMember?.role ?? (isStaff ? myRole ?? "Technician" : "Owner")) as Role;
   const me = { id: meMember?.id ?? null, name: meMember?.name ?? (authName || fromEmail), email: email ?? "", role, isOwner: role === "Owner" || (!isStaff && hasSupabase) };
