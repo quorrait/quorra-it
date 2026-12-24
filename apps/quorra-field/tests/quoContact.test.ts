@@ -47,6 +47,8 @@ test("a person's name splits, and a business name stays together", () => {
   assert.deepEqual(quoContactFields("Jane Doe"), { firstName: "Jane", lastName: "Doe", company: null });
   assert.deepEqual(quoContactFields("Pat"), { firstName: "Pat", lastName: null, company: null });
   assert.deepEqual(quoContactFields("  Acme Heating LLC  "), { firstName: "Acme Heating LLC", lastName: null, company: "Acme Heating LLC" });
+  assert.deepEqual(quoContactFields("Jane Doe", "Jane", "Doe"), { firstName: "Jane", lastName: "Doe", company: null });
+  assert.deepEqual(quoContactFields("Acme Heating LLC", "Pat", "Lee", "Acme Heating LLC"), { firstName: "Pat", lastName: "Lee", company: "Acme Heating LLC" });
   assert.equal(quoContactFields("   ").firstName, "");
   assert.equal(quoPhone("(916) 555-0100"), "+19165550100");
   assert.equal(quoPhone("call me"), null);
@@ -249,7 +251,8 @@ test("a customer save does not send the Quo contact id and does not wait on Quo"
   const store = readFileSync(new URL("../src/lib/supabaseStore.ts", import.meta.url), "utf8");
   assert.match(store, /customerWithoutQuoId/);
   assert.match(store, /quo-sync-contact/);
-  assert.match(store, /\.catch\(\(e\) => console\.error\("quo contact"/);
+  assert.match(store, /console\.error\("quo contact"/);
+  assert.match(store, /setQuoContactWarning/);
   const page = readFileSync(new URL("../src/pages/Integrations.tsx", import.meta.url), "utf8");
   assert.match(page, /Sync customers to Quo/);
 });

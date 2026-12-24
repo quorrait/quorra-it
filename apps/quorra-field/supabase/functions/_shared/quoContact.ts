@@ -30,6 +30,9 @@ const COMPANY = /\b(llc|l\.l\.c|inc|incorporated|corp|corporation|co|company|ltd
 export interface QuoCustomerInput {
   id: string;
   name: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  company?: string | null;
   phone: string;
   email: string;
   quoContactId: string | null;
@@ -76,20 +79,42 @@ function clip(value: string, max: number): string {
 }
 
 /** First and last name, or the whole name as the company when it reads as a business. */
-export function quoContactFields(name: string): { firstName: string; lastName: string | null; company: string | null } {
+export function quoContactFields(
+  name: string,
+  firstName?: string | null,
+  lastName?: string | null,
+  company?: string | null,
+): { firstName: string; lastName: string | null; company: string | null } {
+  const given = String(firstName ?? "").trim();
+  const family = String(lastName ?? "").trim();
+  const firm = String(company ?? "").trim();
   const trimmed = name.trim().replace(/\s+/g, " ");
-  if (!trimmed) return { firstName: "", lastName: null, company: null };
-  if (COMPANY.test(trimmed)) {
-    const label = clip(trimmed, 200);
-    return { firstName: label, lastName: null, company: label };
+  if (given || family) {
+    const label = firm || (COMPANY.test(trimmed) ? trimmed : "");
+    return {
+      firstName: clip(given || family, 200),
+      lastName: given && family ? clip(family, 200) : null,
+      company: label ? clip(label, 200) : null,
+    };
+  }
+  if (!trimmed) return { firstName: "", lastName: null, company: firm ? clip(firm, 200) : null };
+  if (COMPANY.test(trimmed) || firm) {
+    const label = clip(firm || trimmed, 200);
+    return { firstName: clip(trimmed || label, 200), lastName: null, company: label };
   }
   const parts = trimmed.split(" ");
   if (parts.length === 1) return { firstName: clip(parts[0], 200), lastName: null, company: null };
   return { firstName: clip(parts[0], 200), lastName: clip(parts.slice(1).join(" "), 200), company: null };
 }
 
-export function quoContactBody(name: string, externalId: string | null): Record<string, string | null> {
-  const fields = quoContactFields(name);
+export function quoContactBody(
+  name: string,
+  externalId: string | null,
+  firstName?: string | null,
+  lastName?: string | null,
+  company?: string | null,
+): Record<string, string | null> {
+  const fields = quoContactFields(name, firstName, lastName, company);
   const body: Record<string, string | null> = {
     firstName: fields.firstName,
     lastName: fields.lastName,
@@ -100,6 +125,10 @@ export function quoContactBody(name: string, externalId: string | null): Record<
     body.source = QUO_SOURCE;
   }
   return body;
+}
+
+function contactBody(customer: QuoCustomerInput, externalId: string | null): Record<string, string | null> {
+  return quoContactBody(customer.name, externalId, customer.firstName, customer.lastName, customer.company);
 }
 
 export function quoExternalId(customerId: string): string {
@@ -334,7 +363,7 @@ function hitsFrom(json: unknown): PhoneHit[] {
 
 /** Create or update the Quo contact for one customer. Does not throw. */
 export async function syncQuoContact(client: QuoClient, customer: QuoCustomerInput): Promise<SyncResult> {
-  const fields = quoContactFields(customer.name);
+  const fields = quoContactFields(customer.name, customer.firstName, customer.lastName, customer.company);
   if (!fields.firstName) return fail("This customer has no name to send to Quo.", null, false);
   const externalId = quoExternalId(customer.id);
   const phone = quoPhone(customer.phone);
@@ -343,7 +372,7 @@ export async function syncQuoContact(client: QuoClient, customer: QuoCustomerInp
   let setExternalId = true;
 
   if (contactId) {
-    const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, quoContactBody(customer.name, externalId));
+    const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, contactBody(customer, externalId));
     if (patched.status === 404) contactId = null;
     else if (patched.status === 429) return rateFail(contactId);
     else if (!patched.ok) return fail(patched.reason, contactId, true);
@@ -355,7 +384,7 @@ export async function syncQuoContact(client: QuoClient, customer: QuoCustomerInp
     if (found && typeof found === "object") return fail(found.error, null, true);
     if (typeof found === "string") {
       contactId = found;
-      const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, quoContactBody(customer.name, externalId));
+      const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, contactBody(customer, externalId));
       if (patched.status === 429) return rateFail(contactId);
       if (!patched.ok && patched.status !== 404) return fail(patched.reason, contactId, true);
       if (patched.status === 404) contactId = null;
@@ -371,7 +400,7 @@ export async function syncQuoContact(client: QuoClient, customer: QuoCustomerInp
     if (pick) {
       contactId = pick.id;
       setExternalId = pick.setExternalId;
-      const body = quoContactBody(customer.name, setExternalId ? externalId : null);
+      const body = contactBody(customer, setExternalId ? externalId : null);
       const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, body);
       if (patched.status === 429) return rateFail(contactId);
       if (patched.status === 404) contactId = null;
@@ -380,7 +409,7 @@ export async function syncQuoContact(client: QuoClient, customer: QuoCustomerInp
   }
 
   if (!contactId) {
-    const created = await writeContact(client, "POST", "/contacts", quoContactBody(customer.name, externalId));
+    const created = await writeContact(client, "POST", "/contacts", contactBody(customer, externalId));
     if (created.status === 429) return rateFail(null);
     if (created.status === 409) {
       const found = await findByExternalId(client, externalId, true);
@@ -388,7 +417,7 @@ export async function syncQuoContact(client: QuoClient, customer: QuoCustomerInp
       if (found && typeof found === "object") return fail(found.error, null, true);
       if (typeof found !== "string") return fail("Quo already has this customer but did not return the contact.", null, true);
       contactId = found;
-      const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, quoContactBody(customer.name, externalId));
+      const patched = await writeContact(client, "PATCH", `/contacts/${encodeURIComponent(contactId)}`, contactBody(customer, externalId));
       if (patched.status === 429) return rateFail(contactId);
       if (!patched.ok) return fail(patched.reason, contactId, true);
     } else if (!created.ok || !created.contactId) {

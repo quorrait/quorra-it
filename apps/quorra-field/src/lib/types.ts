@@ -61,7 +61,9 @@ export interface OnlineBooking {
 export interface Customer {
   id: string;
   portal_token?: string;
-  name: string;
+  name: string; // trim(first_name + " " + last_name). Kept for search, jobs, quotes, invoices, and exports.
+  first_name?: string;
+  last_name?: string;
   phone: string;
   email: string;
   address: string;
@@ -90,6 +92,7 @@ export interface Job {
   job_type_id?: string | null; // optional contractor-defined type. Missing on older jobs.
   report_card_left?: boolean | null;
   care_plan_offered?: boolean | null;
+  private_notes?: string; // internal only. Never shown to the customer.
 }
 
 export interface LineItem {
