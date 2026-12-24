@@ -8,6 +8,7 @@ import { useData } from "../lib/app";
 import { fmtDate, fmtDuration, fmtTime, fmtVariance, quotedMinutes } from "../lib/dates";
 import { Field, Icon, InvoiceBadge, JobBadge, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import JobForm from "../components/JobForm";
+import CustomerForm from "../components/CustomerForm";
 import InvoiceForm from "../components/InvoiceForm";
 import EstimateForm from "../components/EstimateForm";
 import { invoiceTotals, isOverdue, lineTotal, money } from "../lib/money";
@@ -31,6 +32,9 @@ export default function JobDetail() {
   const toast = useToast();
   const ask = useConfirm();
   const [editing, setEditing] = useState(false);
+  const [editCustomer, setEditCustomer] = useState(false);
+  const [privateNotes, setPrivateNotes] = useState<string | null>(null);
+  const [privateBusy, setPrivateBusy] = useState(false);
   const [estimating, setEstimating] = useState(false);
   const [invoicing, setInvoicing] = useState(false);
   const [timing, setTiming] = useState(false);
@@ -223,8 +227,13 @@ export default function JobDetail() {
       <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>Customer</div>
         <div>
-          <div className="bold" style={{ fontSize: 18 }}>{customer?.name}</div>
+          {customer ? (
+            <button type="button" className="bold" style={{ fontSize: 18, background: "none", border: 0, padding: 0, color: "var(--brand)", cursor: "pointer", textAlign: "left" }} onClick={() => setEditCustomer(true)}>
+              {customer.name}
+            </button>
+          ) : <div className="bold" style={{ fontSize: 18 }}>Customer</div>}
           <div className="small muted copy">{job.address}</div>
+          {customer && <div className="small muted">Tap the name to edit this customer</div>}
         </div>
         <HouseView address={job.address ?? ""} customerId={job.customer_id} onStreetHref={setStreetHref} />
         <div className="house-actions">
@@ -256,7 +265,31 @@ export default function JobDetail() {
           </select>
           {jobTypes.length === 0 && <span className="small muted">Add types in Settings → Business, such as Diagnostic or Estimate.</span>}
         </label>
-        {job.description && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{job.description}</p>}
+        {job.description && (
+          <div>
+            <div className="small bold">Job notes</div>
+            <p className="small" style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{job.description}</p>
+          </div>
+        )}
+      </div>
+
+      <div className="card stack">
+        <div className="card-title" style={{ margin: 0 }}>Private / Internal notes</div>
+        <div className="small muted">Only your team can see these. They are not shown on quotes, invoices, PDFs, texts, emails, or the customer portal.</div>
+        <textarea className="textarea" rows={3} value={privateNotes ?? job.private_notes ?? ""} onChange={(e) => setPrivateNotes(e.target.value)} placeholder="Gate codes, crew notes, anything the customer should not see" />
+        <button className="btn" disabled={privateBusy || (privateNotes ?? job.private_notes ?? "") === (job.private_notes ?? "")} onClick={async () => {
+          setPrivateBusy(true);
+          try {
+            await store.saveJob({ ...job, private_notes: (privateNotes ?? job.private_notes ?? "").trim() });
+            await refresh();
+            setPrivateNotes(null);
+            toast("Internal notes saved");
+          } catch (e) {
+            toast(errMsg(e, "Could not save internal notes"));
+          } finally {
+            setPrivateBusy(false);
+          }
+        }}>{privateBusy ? "Saving..." : "Save internal notes"}</button>
       </div>
 
       {can("invoices") && <div className="card flush">
@@ -291,6 +324,17 @@ export default function JobDetail() {
       </div>
 
       {editing && <JobForm job={job} onClose={() => setEditing(false)} />}
+      {editCustomer && customer && (
+        <CustomerForm
+          customer={customer}
+          onClose={() => setEditCustomer(false)}
+          onSaved={async (saved) => {
+            if (saved.address && saved.address !== job.address && job.address === (customer.address || job.address)) {
+              try { await store.saveJob({ ...job, address: saved.address }); await refresh(); } catch { /* customer is already saved */ }
+            }
+          }}
+        />
+      )}
       {estimating && <EstimateForm customerId={job.customer_id} title={job.title} jobId={job.id} onClose={() => setEstimating(false)} onSaved={(e) => nav(`/estimates/${e.id}`)} />}
       {invoicing && <InvoiceForm jobId={job.id} customerId={job.customer_id} onClose={() => setInvoicing(false)} onSaved={(i) => nav(`/invoices/${i.id}`)} />}
       {resched && (

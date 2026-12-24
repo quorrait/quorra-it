@@ -7,60 +7,11 @@ import { isManager } from "../lib/access";
 import type { Customer } from "../lib/types";
 import { balanceDue, money } from "../lib/money";
 import JobForm from "../components/JobForm";
+import CustomerForm from "../components/CustomerForm";
 import { portalPreviewUrl, portalUrl } from "../lib/publicLinks";
 import { CustomerText } from "../components/CustomerText";
 import { cancelWhenLabel, openMembership, statusLabel } from "../lib/membership";
 import ReportList from "../components/ReportList";
-
-function CustomerForm({ customer, onClose }: { customer?: Customer; onClose(): void }) {
-  const { store, refresh } = useData();
-  const toast = useToast();
-  const [f, setF] = useState({ name: customer?.name ?? "", phone: customer?.phone ?? "", email: customer?.email ?? "", address: customer?.address ?? "", notes: customer?.notes ?? "", flag: customer?.flag ?? "", flag_note: customer?.flag_note ?? "" });
-  const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f, v: string) => setF({ ...f, [k]: v });
-
-  async function save() {
-    if (!f.name.trim()) return toast("Add a name");
-    if (f.flag && !f.flag_note.trim()) return toast("Add a note about what the problem was");
-    setBusy(true);
-    try {
-      await store.saveCustomer({ id: customer?.id, ...f, flag: f.flag as "" | "caution" | "blocked", flag_note: f.flag ? f.flag_note.trim() : "", name: f.name.trim() });
-      await refresh();
-      toast(customer ? "Customer updated" : "Customer added");
-      onClose();
-    } catch (e) {
-      toast(errMsg(e, "Could not save"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Sheet title={customer ? "Edit customer" : "New customer"} onClose={onClose}>
-      <div className="stack">
-        <Field label="Name"><input className="input" value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
-        <div className="grid2 stack-sm">
-          <Field label="Phone"><input className="input" type="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
-          <Field label="Email"><input className="input" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} /></Field>
-        </div>
-        <Field label="Address"><input className="input" value={f.address} onChange={(e) => set("address", e.target.value)} /></Field>
-        <Field label="Notes"><textarea className="textarea" value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
-        <div className="opt-group">
-          <h4>Flag this customer</h4>
-          <Field label="Status">
-            <select className="select" value={f.flag} onChange={(e) => set("flag", e.target.value)}>
-              <option value="">No flag</option>
-              <option value="caution">Caution (be careful)</option>
-              <option value="blocked">Do not serve (blacklisted)</option>
-            </select>
-          </Field>
-          {f.flag && <Field label="What was the problem? (required)"><textarea className="textarea" rows={3} value={f.flag_note} onChange={(e) => set("flag_note", e.target.value)} placeholder="Example: Bounced a check for invoice #1042 and was rude to the tech." /></Field>}
-        </div>
-        <button className="btn primary block" onClick={save} disabled={busy}>{busy ? "Saving..." : "Save"}</button>
-      </div>
-    </Sheet>
-  );
-}
 
 function FlagSheet({ customer, kind, onClose }: { customer: Customer; kind: "caution" | "blocked"; onClose(): void }) {
   const { store, refresh } = useData();

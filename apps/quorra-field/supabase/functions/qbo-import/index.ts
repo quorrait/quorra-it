@@ -49,7 +49,9 @@ handler(async (req) => {
     const a = c.BillAddr ?? {};
     const address = [a.Line1, [a.City, a.CountrySubDivisionCode, a.PostalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
     const email = c.PrimaryEmailAddr?.Address ?? "";
-    const { data: row } = await db.from("customers").insert({ owner_id: owner, name, phone: c.PrimaryPhone?.FreeFormNumber ?? "", email, address, notes: "", qbo_id: c.Id }).select("id").single();
+    const first = String(c.GivenName ?? "").trim();
+    const last = String(c.FamilyName ?? "").trim();
+    const { data: row } = await db.from("customers").insert({ owner_id: owner, name, first_name: first, last_name: last, phone: c.PrimaryPhone?.FreeFormNumber ?? "", email, address, notes: "", qbo_id: c.Id }).select("id").single();
     if (row) {
       mine.push({ id: row.id as string, name, email, qbo_id: c.Id });
       byQbo.set(c.Id, row.id as string);

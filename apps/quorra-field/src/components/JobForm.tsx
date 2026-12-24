@@ -8,6 +8,7 @@ import type { Job } from "../lib/types";
 import TemplatePicker from "./TemplatePicker";
 import { addDays, fromLocalInput, snapTime, timeOptions, toInputDate, toLocalInput } from "../lib/dates";
 import { ensureChecklist } from "../lib/checklistStore";
+import { takeQuoContactWarning } from "../lib/quoSync";
 
 const NEW = "__new__";
 
@@ -28,12 +29,14 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   const hrs0 = job?.start_at && job.end_at ? Math.max(0.5, (new Date(job.end_at).getTime() - new Date(job.start_at).getTime()) / 3600_000) : 2;
 
   const [customerId, setCustomerId] = useState(job?.customer_id ?? defaultCustomer ?? NEW);
-  const [newName, setNewName] = useState("");
+  const [newFirst, setNewFirst] = useState("");
+  const [newLast, setNewLast] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [title, setTitle] = useState(job?.title ?? defaultTitle ?? "");
   const [jobTypeId, setJobTypeId] = useState(job?.job_type_id ?? "");
   const [description, setDescription] = useState(job?.description ?? "");
+  const [privateNotes, setPrivateNotes] = useState(job?.private_notes ?? "");
   const [address, setAddress] = useState(job?.address ?? customers.find((c) => c.id === defaultCustomer)?.address ?? "");
   const init = toLocalInput(start0.toISOString());
   const [date, setDate] = useState(init.slice(0, 10));
@@ -80,17 +83,20 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   async function save() {
     if (!title.trim()) return toast("Add a job title");
     if (!job && !(await guard(customers.find((x) => x.id === customerId)))) return;
-    if (customerId === NEW && !newName.trim()) return toast("Add the customer's name");
+    if (customerId === NEW && !`${newFirst} ${newLast}`.trim()) return toast("Add the customer's first or last name");
     setBusy(true);
     try {
       let cid = customerId;
       if (cid === NEW) {
-        const c = await store.saveCustomer({ name: newName.trim(), phone: newPhone.trim(), email: newEmail.trim(), address, notes: "" });
+        const c = await store.saveCustomer({ first_name: newFirst.trim(), last_name: newLast.trim(), name: `${newFirst} ${newLast}`.trim(), phone: newPhone.trim(), email: newEmail.trim(), address, notes: "" });
         cid = c.id;
+        const quoWarn = takeQuoContactWarning();
+        if (quoWarn) toast(quoWarn);
       }
+      const newFullName = `${newFirst} ${newLast}`.trim();
       if (later && !job && !fromLead) {
         // Not scheduled yet: keep it as an open lead. Scheduling it from Leads turns it into a work order.
-        const c = customers.find((x) => x.id === cid) ?? { name: newName.trim(), phone: newPhone.trim(), email: newEmail.trim(), address };
+        const c = customers.find((x) => x.id === cid) ?? { name: newFullName, phone: newPhone.trim(), email: newEmail.trim(), address };
         await store.saveRow("leads", { name: c.name, phone: c.phone, email: c.email, address: address || c.address, source: "Added job", service: title.trim(), value_cents: 0, stage: "new", notes: description, customer_id: cid, estimate_id: null, job_id: null, created_at: new Date().toISOString() });
         await refresh(); toast("Saved as an open lead. Schedule it from Leads when ready."); onClose();
         return;
@@ -98,10 +104,12 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
       const startIso = fromLocalInput(startLocal);
       const endIso = new Date(new Date(startIso).getTime() + Number(hours) * 3600_000).toISOString();
       const saved = await store.saveJob({
+        ...(job ?? {}),
         id: job?.id,
         customer_id: cid,
         title: title.trim(),
         description,
+        private_notes: privateNotes,
         address,
         status: job?.status ?? "scheduled",
         start_at: startIso,
@@ -113,7 +121,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
       if (checklistReady && saved.job_type_id) await ensureChecklist(store, saved.id).catch(() => undefined);
       if (!job && !fromLead) {
         // A new job starts as an open lead and moves down the line. If the customer already has a quote, it picks up from there.
-        const c = customers.find((x) => x.id === cid) ?? { name: newName.trim(), phone: newPhone.trim(), email: newEmail.trim(), address };
+        const c = customers.find((x) => x.id === cid) ?? { name: newFullName, phone: newPhone.trim(), email: newEmail.trim(), address };
         const mine = estimates.filter((e) => e.customer_id === cid && !e.job_id && e.status !== "declined").sort((a, b) => (b.issued_at ?? "").localeCompare(a.issued_at ?? ""));
         const est = mine.find((e) => e.status === "approved") ?? mine.find((e) => e.status === "sent");
         const stage = est?.status === "approved" ? "work_order" : est ? "quote_sent" : "new";
@@ -162,7 +170,8 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         </Field>
         {customerId === NEW && (
           <div className="grid2 stack-sm">
-            <Field label="Customer name"><input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Jane Smith" /></Field>
+            <Field label="First name"><input className="input" value={newFirst} onChange={(e) => setNewFirst(e.target.value)} placeholder="Jane" /></Field>
+            <Field label="Last name"><input className="input" value={newLast} onChange={(e) => setNewLast(e.target.value)} placeholder="Smith" /></Field>
             <Field label="Phone"><input className="input" type="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="(916) 555-0100" /></Field>
             <Field label="Email (optional)"><input className="input" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="name@email.com" /></Field>
           </div>
@@ -201,6 +210,9 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         </Field>
         <Field label="Notes">
           <textarea className="textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Access instructions, issue reported by the customer, parts needed" />
+        </Field>
+        <Field label="Private / Internal notes">
+          <textarea className="textarea" value={privateNotes} onChange={(e) => setPrivateNotes(e.target.value)} placeholder="Only your team sees these. Not shown to the customer." />
         </Field>
         <button className="btn primary block" onClick={save} disabled={busy}>{busy ? "Saving..." : job ? "Save changes" : "Schedule job"}</button>
       </div>

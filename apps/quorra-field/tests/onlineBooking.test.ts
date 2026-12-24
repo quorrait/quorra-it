@@ -11,6 +11,7 @@ test("public booking creates a job, not only a lead", () => {
   assert.match(sql, /assigned_to/);
   assert.match(sql, /pick_bookable_tech/);
   assert.match(create, /book_public_job/);
+  assert.match(create, /syncCustomerContactQuietly/);
   assert.match(view, /hide_prices: true/);
   assert.match(page, /Book a visit/);
 });
