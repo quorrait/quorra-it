@@ -170,6 +170,7 @@ function Gate() {
           <Route path="timesheets" element={<Guard path="/timesheets"><PlanGate feature="timesheets"><Timesheets /></PlanGate></Guard>} />
           <Route path="reports" element={<Guard path="/reports"><PlanGate feature="reports"><Reports /></PlanGate></Guard>} />
           <Route path="settings" element={<Guard path="/settings"><Settings /></Guard>} />
+          <Route path="settings/:section" element={<Guard path="/settings"><Settings /></Guard>} />
           <Route path="account" element={<Account />} />
           <Route path="hub" element={<Hub />} />
           <Route path="support" element={<Support />} />

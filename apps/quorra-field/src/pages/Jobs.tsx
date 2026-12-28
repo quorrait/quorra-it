@@ -1,4 +1,3 @@
-import WorkTabs from "../components/WorkTabs";
 import { useSearchLog } from "../lib/activity";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -55,7 +54,6 @@ export default function Jobs() {
 
   return (
     <div className="stack">
-      <WorkTabs />
       <div className="page-head">
         <h1 className="page-title">Jobs</h1>
         <button className="btn primary" onClick={() => setAdding(true)}>{Icon.plus} New job</button>

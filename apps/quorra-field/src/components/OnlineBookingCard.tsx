@@ -82,19 +82,20 @@ export default function OnlineBookingCard() {
             <button type="button" className="btn sm" onClick={() => setHours(hoursOf(business.hours))}>Use open hours</button>
             <button type="button" className="btn sm" onClick={() => setHours({ ...hours, days: DEFAULT_DAYS })}>Weekdays 8 to 5</button>
           </div>
+          <details className="inner-fold"><summary>Hours for each day</summary>
           {hours.days.map((d, i) => (
             <div key={i} className="row wrap" style={{ gap: 10 }}>
               <label className="row" style={{ width: 120 }}><input type="checkbox" checked={d.open} onChange={(e) => day(i, { open: e.target.checked })} /> <b>{DAY[i]}</b></label>
               {d.open ? (<><input className="input" style={{ width: 150 }} type="time" value={d.start} onChange={(e) => day(i, { start: e.target.value })} /><span className="muted">to</span><input className="input" style={{ width: 150 }} type="time" value={d.end} onChange={(e) => day(i, { end: e.target.value })} /></>) : <span className="muted small">Closed</span>}
             </div>
           ))}
+          </details>
           <div className="grid2 stack-sm">
             <Field label="Visit length (minutes)"><input className="input" inputMode="numeric" value={hours.job_minutes} onChange={(e) => setHours({ ...hours, job_minutes: Math.max(15, parseInt(e.target.value.replace(/\D/g, ""), 10) || 0) })} /></Field>
             <Field label="Time zone"><input className="input" value={hours.tz} onChange={(e) => setHours({ ...hours, tz: e.target.value })} /></Field>
           </div>
         </div>
         <div className="row wrap">
-          <button className="btn primary" type="button" onClick={() => void save()}>Save booking settings</button>
           {(live || preview) && <a className="btn" href={live || preview} target="_blank" rel="noopener">Open booking page</a>}
           {live && <button className="btn" type="button" onClick={async () => { try { await navigator.clipboard.writeText(live); toast("Booking link copied"); } catch { toast("Copy failed"); } }}>Copy link</button>}
         </div>

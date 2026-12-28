@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { qboPending } from "../lib/qboSync";
 import { useData } from "../lib/app";
 import { Field, Icon, PasswordInput, Sheet, useToast } from "../components/ui";
@@ -42,7 +42,7 @@ const ITEMS: Item[] = [
 
 /** Every app Quorra Dispatch connects to, as a grid. Tap a card to connect it. */
 export default function Integrations() {
-  const { business, invoices, payments, store, refresh, allows, me } = useData();
+  const { business, invoices, payments, store, refresh, allows, me, can } = useData();
   const toast = useToast();
   const [open, setOpen] = useState<Item | null>(null);
   const [ask, setAsk] = useState(false);
@@ -126,29 +126,33 @@ export default function Integrations() {
   else if (open?.id === "quo") body = <QuoPanel manager={isManager(me.role)} />;
 
   const live = ITEMS.filter((i) => i.live), soon = SHOW_COMING_SOON ? ITEMS.filter((i) => !i.live) : [];
-  const card = (i: Item) => {
+  const row = (i: Item) => {
     const locked = integrationGated(i.id) && !integrationsOk;
     const isConnected = connected(i.id) && !locked;
     return (
-      <button key={i.id} className={integrationCardClass(i.live, isConnected)} disabled={!i.live && !locked} onClick={() => (locked || i.live) && setOpen(i)}>
-        <span className="int-cat">{i.cat}</span>
+      <button key={i.id} type="button" className="int-row" onClick={() => setOpen(i)}>
         <span className="int-logo"><Logo item={i} /></span>
-        <span className="int-name">{i.name}</span>
-        <span className="int-what">{i.what}</span>
-        {locked ? <span className="int-cta">{Icon.lock} Enterprise</span> : i.live ? <span className={`int-cta${isConnected ? " on" : ""}`}>{isConnected ? "Connected" : "Set up"}</span> : <span className="int-cta soon">Coming soon</span>}
+        <span className="grow"><span className="int-name">{i.name}</span><span className="int-what">{i.what}</span></span>
+        {locked ? <span className="int-cta">{Icon.lock} Enterprise</span> : <span className={`int-cta${isConnected ? " on" : ""}`}>{isConnected ? "Connected" : "Set up"}</span>}
       </button>
     );
   };
 
   return (
     <div className="stack">
+      <Link to="/settings/connections" className="back-link">‹ Settings</Link>
       <div className="page-head"><div><h1 className="page-title">Integrations</h1><p className="page-sub">Connect the apps you already use, so you enter things once.</p></div></div>
-      <div className="int-section">Ready to connect</div>
-      <div className="int-grid">{live.map(card)}</div>
-      {soon.length > 0 && <>
-        <div className="int-section">Coming soon</div>
-        <div className="int-grid">{soon.map(card)}</div>
-      </>}
+      <div className="card flush">
+        {live.map(row)}
+        {can("import") && <Link to="/import" className="row-link"><span className="grow"><span className="int-name">Import</span><span className="int-what">Bring in customers and jobs from a file</span></span>›</Link>}
+        {isManager(me.role) && <Link to="/export" className="row-link"><span className="grow"><span className="int-name">Export</span><span className="int-what">Download your data</span></span>›</Link>}
+      </div>
+      {soon.length > 0 && (
+        <details className="card fold fold-row">
+          <summary><span><span className="tt">Coming soon</span><span className="ts">{soon.length} more: {soon.map((i) => i.name).slice(0, 4).join(", ")} and others</span></span></summary>
+          <div className="stack">{soon.map((i) => <div key={i.id} className="small"><b>{i.name}</b> <span className="muted">· {i.what}</span></div>)}</div>
+        </details>
+      )}
       <button className="btn block" style={{ minHeight: 48 }} onClick={() => setAsk(true)}>Request another integration</button>
       {open && body && <Sheet title={open.name} onClose={() => setOpen(null)}>{body}</Sheet>}
       {tap && tapToPayOffer() === "ready" && <Sheet title={Capacitor.getPlatform() === "ios" ? "Tap to Pay on iPhone" : "Tap to Pay"} onClose={() => setTap(false)}><TapToPayOnboarding stripeConnected={Boolean(business.stripe_connected)} address={business.address} canTakePayment={false} canAcceptTerms={isManager(me.role)} onStart={() => setTap(false)} /></Sheet>}
