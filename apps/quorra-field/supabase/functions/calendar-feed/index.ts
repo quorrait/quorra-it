@@ -3,13 +3,16 @@
 // returns only the jobs assigned to that person. Tokens can be reset in the app.
 import { admin, billingActive, HttpError } from "../_shared/util.ts";
 import { buildIcs, type CalEvent } from "../_shared/ics.ts";
-import { clientIp, rateLimit } from "../_shared/limit.ts";
+import { clientIp, rateLimit, sha256Hex } from "../_shared/limit.ts";
 
 Deno.serve(async (req) => {
   const t = new URL(req.url).searchParams.get("t") ?? "";
   const plain = (status: number, body: string) => new Response(body, { status, headers: { "Content-Type": "text/plain" } });
   try {
-    await rateLimit("calendar-feed", clientIp(req), 120, 60 * 60);
+    // Google and Apple fetch subscribed feeds from shared server IPs. Key the
+    // limit on the feed token so one calendar host cannot 429 every business.
+    const key = t ? `feed:${await sha256Hex(t)}` : clientIp(req);
+    await rateLimit("calendar-feed", key, 120, 60 * 60);
   } catch (e) {
     if (e instanceof HttpError) return plain(e.status, e.message);
     throw e;

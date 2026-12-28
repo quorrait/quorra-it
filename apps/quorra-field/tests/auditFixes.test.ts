@@ -66,6 +66,23 @@ test("technician job scope is enforced in the 0089 migration", () => {
   assert.match(sql, /submit_job_checklist/);
   assert.match(sql, /set search_path = public/);
   assert.match(sql, /drop policy if exists "read jobs"/);
+  assert.match(sql, /create or replace function public\.safe_uuid/);
+  assert.match(sql, /can_see_checklist_item\(public\.safe_uuid\(\(storage\.foldername\(name\)\)\[2\]\)\)/);
+  assert.doesNotMatch(sql, /foldername\(name\)\)\[2\]\)::uuid/);
+  assert.match(sql, /team_members_sync_job_assignment/);
+  assert.match(sql, /set assigned_to = new\.name/);
+  assert.match(sql, /prune_request_limits/);
+  assert.match(sql, /interval '24 hours'/);
+});
+
+test("calendar-feed rate-limits by feed token hash, and request_limits rows are pruned", () => {
+  const feed = readFileSync(new URL("../supabase/functions/calendar-feed/index.ts", import.meta.url), "utf8");
+  const limit = readFileSync(new URL("../supabase/functions/_shared/limit.ts", import.meta.url), "utf8");
+  assert.match(feed, /sha256Hex\(t\)/);
+  assert.match(feed, /clientIp\(req\)/);
+  assert.doesNotMatch(feed, /rateLimit\("calendar-feed", clientIp\(req\)/);
+  assert.match(limit, /prune_request_limits/);
+  assert.match(limit, /24 \* 60 \* 60 \* 1000/);
 });
 
 test("token HTML pages set a no-referrer meta tag", () => {

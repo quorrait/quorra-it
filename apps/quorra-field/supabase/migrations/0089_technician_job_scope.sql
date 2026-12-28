@@ -16,6 +16,70 @@
 -- policies are dropped before they are created. Do not run this from the app.
 
 create index if not exists jobs_owner_assigned_to_idx on public.jobs (owner_id, assigned_to);
+create index if not exists request_limits_created_at_idx on public.request_limits (created_at);
+
+-- Jobs store the assignee as team_members.name. A rename must keep that
+-- string in sync or a technician would lose the jobs assigned to them.
+create or replace function public.sync_team_member_job_assignment()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.name is distinct from old.name
+     and btrim(coalesce(old.name, '')) <> '' then
+    update public.jobs
+       set assigned_to = new.name
+     where owner_id = new.owner_id
+       and assigned_to = old.name;
+  end if;
+  return new;
+end $$;
+
+revoke all on function public.sync_team_member_job_assignment() from public, anon, authenticated;
+
+drop trigger if exists team_members_sync_job_assignment on public.team_members;
+create trigger team_members_sync_job_assignment
+  after update of name on public.team_members
+  for each row execute function public.sync_team_member_job_assignment();
+
+-- request_limits is written by public edge functions. Existing migrations do
+-- not enable pg_cron, so the rate-limit helper calls this and also falls
+-- back to a direct delete of rows older than 24 hours.
+create or replace function public.prune_request_limits()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare n integer;
+begin
+  delete from public.request_limits
+   where created_at < now() - interval '24 hours';
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+revoke all on function public.prune_request_limits() from public, anon, authenticated;
+grant execute on function public.prune_request_limits() to service_role;
+
+-- Cast a storage path segment only when it is a UUID. A bad segment returns
+-- null instead of raising, so policy checks on other buckets stay safe.
+create or replace function public.safe_uuid(p_text text) returns uuid
+language plpgsql
+immutable
+set search_path = public
+as $$
+begin
+  if p_text is null or p_text !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return null;
+  end if;
+  return p_text::uuid;
+end $$;
+
+revoke all on function public.safe_uuid(text) from public, anon;
+grant execute on function public.safe_uuid(text) to authenticated;
 
 create or replace function public.my_member_name() returns text
 language sql
@@ -283,7 +347,7 @@ create policy "read job photos" on storage.objects for select to authenticated
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_can_read())
     and (select public.can_any(array['jobs', 'calendar', 'import']))
-    and (select public.can_see_checklist_item(((storage.foldername(name))[2])::uuid))
+    and (select public.can_see_checklist_item(public.safe_uuid((storage.foldername(name))[2])))
   );
 create policy "insert job photos" on storage.objects for insert to authenticated
   with check (
@@ -291,7 +355,7 @@ create policy "insert job photos" on storage.objects for insert to authenticated
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
     and (select public.can_any(array['jobs', 'calendar']))
-    and (select public.can_see_checklist_item(((storage.foldername(name))[2])::uuid))
+    and (select public.can_see_checklist_item(public.safe_uuid((storage.foldername(name))[2])))
   );
 create policy "update job photos" on storage.objects for update to authenticated
   using (
@@ -299,14 +363,14 @@ create policy "update job photos" on storage.objects for update to authenticated
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
     and (select public.can_any(array['jobs', 'calendar']))
-    and (select public.can_see_checklist_item(((storage.foldername(name))[2])::uuid))
+    and (select public.can_see_checklist_item(public.safe_uuid((storage.foldername(name))[2])))
   )
   with check (
     bucket_id = 'job-photos'
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
     and (select public.can_any(array['jobs', 'calendar']))
-    and (select public.can_see_checklist_item(((storage.foldername(name))[2])::uuid))
+    and (select public.can_see_checklist_item(public.safe_uuid((storage.foldername(name))[2])))
   );
 create policy "delete job photos" on storage.objects for delete to authenticated
   using (
@@ -314,7 +378,7 @@ create policy "delete job photos" on storage.objects for delete to authenticated
     and (storage.foldername(name))[1] = (select public.account_id())::text
     and (select public.billing_ok())
     and (select public.can_any(array['jobs', 'calendar']))
-    and (select public.can_see_checklist_item(((storage.foldername(name))[2])::uuid))
+    and (select public.can_see_checklist_item(public.safe_uuid((storage.foldername(name))[2])))
   );
 
 drop policy if exists "read job report pdfs" on storage.objects;
