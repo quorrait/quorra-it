@@ -78,7 +78,7 @@ export default function Import() {
 
       <div className="card stack">
         <div className="card-title" style={{ margin: 0 }}>2. Upload your CSV</div>
-        <input ref={fileRef} type="file" accept=".csv,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
+        <input ref={fileRef} aria-label="Choose a CSV file" type="file" accept=".csv,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
         <p className="small muted">In Excel or Google Sheets: File, Download or Save As, CSV. Column names are matched automatically; you can fix any below.</p>
         {result && <div className="notice">{result}</div>}
       </div>

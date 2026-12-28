@@ -59,7 +59,7 @@ export default function Jobs() {
         <button className="btn primary" onClick={() => setAdding(true)}>{Icon.plus} New job</button>
       </div>
 
-      <input className="input" placeholder="Search jobs, customers, addresses" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input aria-label="Search" className="input" placeholder="Search jobs, customers, addresses" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="chips">
         {([["upcoming", "Upcoming"], ["today", "Today"], ["active", "In progress"], ["done", "Completed"], ["all", "All"]] as [Filter, string][]).map(([k, label]) => (
           <button key={k} className={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>{label}</button>

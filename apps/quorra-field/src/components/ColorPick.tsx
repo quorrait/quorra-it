@@ -8,7 +8,7 @@ export default function ColorPick({ value, onChange, swatches, label }: { value:
   return (
     <div className="row wrap" style={{ alignItems: "center", gap: 10 }}>
       {swatches.map((c) => (
-        <button key={c} type="button" aria-label={c} onClick={() => onChange(c)} style={{ width: 34, height: 34, borderRadius: "50%", background: c, border: !custom && value.toLowerCase() === c.toLowerCase() ? "3px solid var(--ink)" : "3px solid transparent", cursor: "pointer" }} />
+        <button key={c} type="button" className="swatch" aria-label={c} onClick={() => onChange(c)} style={{ width: 34, height: 34, borderRadius: "50%", background: c, border: !custom && value.toLowerCase() === c.toLowerCase() ? "3px solid var(--ink)" : "3px solid transparent", cursor: "pointer" }} />
       ))}
       <label className={`colorring${custom ? " on" : ""}`} aria-label={label} title="Pick any color">
         <span className="dot" style={{ background: custom ? value : "#fff" }}>{custom ? "" : "+"}</span>

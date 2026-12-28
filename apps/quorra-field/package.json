@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "check:layout": "node scripts/layout-check.mjs",
     "test": "tsx --test tests/*.test.ts",
     "build:app": "tsc --noEmit && VITE_BASE=./ VITE_HASH_ROUTER=1 vite build --outDir dist-app --emptyOutDir",
     "cap:sync": "npm run build:app && npx cap sync"

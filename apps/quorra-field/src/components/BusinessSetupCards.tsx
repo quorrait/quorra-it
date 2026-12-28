@@ -74,7 +74,7 @@ export function HoursCard() {
           {h.days.map((d, i) => (
             <div key={i} className="row wrap" style={{ gap: 10 }}>
               <label className="row" style={{ width: 120 }}><input type="checkbox" checked={d.open} onChange={(e) => day(i, { open: e.target.checked })} /> <b>{DAY[i]}</b></label>
-              {d.open && is24(d) ? <span className="small">Open 24 hours</span> : d.open ? (<><input className="input" style={{ width: 150 }} type="time" value={d.start} onChange={(e) => day(i, { start: e.target.value })} /><span className="muted">to</span><input className="input" style={{ width: 150 }} type="time" value={d.end} onChange={(e) => day(i, { end: e.target.value })} /></>) : <span className="muted small">Closed</span>}
+              {d.open && is24(d) ? <span className="small">Open 24 hours</span> : d.open ? (<><input className="input" aria-label="Opens at" style={{ width: 150 }} type="time" value={d.start} onChange={(e) => day(i, { start: e.target.value })} /><span className="muted">to</span><input className="input" aria-label="Closes at" style={{ width: 150 }} type="time" value={d.end} onChange={(e) => day(i, { end: e.target.value })} /></>) : <span className="muted small">Closed</span>}
               {d.open && <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={is24(d)} onChange={(e) => day(i, e.target.checked ? { start: "00:00", end: "23:59" } : { start: "08:00", end: "17:00" })} /> 24 hours</label>}
             </div>
           ))}
