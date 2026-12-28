@@ -66,7 +66,7 @@ export default function Customers() {
         <h1 className="page-title">Customers</h1>
         <button className="btn primary" onClick={() => setEditing("new")}>{Icon.plus} Add</button>
       </div>
-      <input className="input" placeholder="Search customers" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input aria-label="Search" className="input" placeholder="Search customers" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="card flush">
         {rows.length === 0 && <div className="empty">No customers found</div>}
         <div className="list">

@@ -130,7 +130,7 @@ export default function LeadFormCard() {
               <button type="button" className="btn" onClick={() => downloadText("lead-form-starter.html", STARTER_FORM)}>Download a starter file</button>
               {isCustom && <button type="button" className="btn" disabled={saving} onClick={() => pick(LEAD_FORM_TEMPLATES[0])}>Switch back to {LEAD_FORM_TEMPLATES[0].name}</button>}
             </div>
-            <textarea className="textarea" rows={6} value={cfg.custom_html ?? ""} maxLength={MAX_FORM_HTML} onChange={(e) => set({ custom_html: e.target.value })} placeholder="Or paste your HTML here" style={{ fontFamily: "monospace", fontSize: 12 }} />
+            <textarea className="textarea" aria-label="Custom HTML" rows={6} value={cfg.custom_html ?? ""} maxLength={MAX_FORM_HTML} onChange={(e) => set({ custom_html: e.target.value })} placeholder="Or paste your HTML here" style={{ fontFamily: "monospace", fontSize: 12 }} />
           </div>
         </details>
 

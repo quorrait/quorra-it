@@ -8,6 +8,7 @@ import type { PayPeriod } from "../lib/types";
 import { isManager } from "../lib/access";
 import type { TimeEntry } from "../lib/types";
 import { initials } from "./Team";
+import { readableOn } from "../lib/readableInk";
 
 const hrs = (ms: number) => ms / 3600_000;
 const OT_RATE = 1.5;
@@ -121,8 +122,8 @@ export default function Timesheets() {
 
       <div className="card stack">
         <div className="grid2 stack-sm">
-          <select className="select" value={me} onChange={(e) => setWho(e.target.value)}>{active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
-          <select className="select" value={jobId} onChange={(e) => setJobId(e.target.value)} disabled={!!running}>
+          <select className="select" aria-label="Employee" value={me} onChange={(e) => setWho(e.target.value)}>{active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+          <select className="select" aria-label="Job" value={jobId} onChange={(e) => setJobId(e.target.value)} disabled={!!running}>
             <option value="">No job</option>
             {jobs.filter((j) => j.status !== "completed" && j.status !== "canceled").map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
           </select>
@@ -137,7 +138,7 @@ export default function Timesheets() {
 
       <div className="row between">
         <button className="btn sm" onClick={() => setWeek(week - 1)}>‹ Prev</button>
-        <b style={{ textAlign: "center" }}>{fmtDayShort(start)} – {fmtDayShort(addDays(end, -1))}<div className="small muted" style={{ fontWeight: 400 }}>{PERIOD_NAMES[business.pay_period?.type ?? "weekly"].split(" (")[0]} pay period{canEdit && <> · <button type="button" style={{ background: "none", border: 0, padding: 0, color: "var(--brand, #ea580c)", cursor: "pointer", font: "inherit" }} onClick={() => { setPpDraft(business.pay_period ?? {}); setPpOpen(true); }}>Change</button></>}</div></b>
+        <b style={{ textAlign: "center" }}>{fmtDayShort(start)} – {fmtDayShort(addDays(end, -1))}<div className="small muted" style={{ fontWeight: 400 }}>{PERIOD_NAMES[business.pay_period?.type ?? "weekly"].split(" (")[0]} pay period{canEdit && <> · <button type="button" className="link-btn" style={{ background: "none", border: 0, padding: 0, color: "var(--brand, #ea580c)", cursor: "pointer", font: "inherit" }} onClick={() => { setPpDraft(business.pay_period ?? {}); setPpOpen(true); }}>Change</button></>}</div></b>
         <button className="btn sm" onClick={() => setWeek(Math.min(0, week + 1))} disabled={week >= 0}>Next ›</button>
       </div>
 
@@ -150,7 +151,7 @@ export default function Timesheets() {
               if (!mine.length) return null;
               const h = hrs(mine.reduce((s, t) => s + ms(t), 0));
               const ot = Math.min(h, mine.reduce((s, t) => s + otH(t), 0));
-              return <tr key={m.id}><td data-label="Member"><span className="row"><span className="avatar" style={{ background: m.color, width: 26, height: 26, fontSize: 11 }}>{initials(m.name)}</span>{m.name}</span></td><td className="r num" data-label="Hours">{h.toFixed(1)}</td><td className="r num" data-label="Overtime">{ot ? ot.toFixed(1) : "–"}</td><td className="r num" data-label="Labor cost">{money(Math.round((h - ot) * m.hourly_cents + ot * m.hourly_cents * OT_RATE))}</td></tr>;
+              return <tr key={m.id}><td data-label="Member"><span className="row"><span className="avatar" style={{ ...readableOn(m.color), width: 26, height: 26, fontSize: 11 }}>{initials(m.name)}</span>{m.name}</span></td><td className="r num" data-label="Hours">{h.toFixed(1)}</td><td className="r num" data-label="Overtime">{ot ? ot.toFixed(1) : "–"}</td><td className="r num" data-label="Labor cost">{money(Math.round((h - ot) * m.hourly_cents + ot * m.hourly_cents * OT_RATE))}</td></tr>;
             })}
             {inWeek.length === 0 && <tr><td colSpan={4} className="muted">No time logged this week</td></tr>}
           </tbody>

@@ -12,6 +12,7 @@ import { planLabel, seatLimit } from "../lib/plans";
 import { isIOSNative } from "../lib/platform";
 import { hasSupabase } from "../lib/supabase";
 import { DEFAULT_DAYS } from "../components/BusinessSetupCards";
+import { readableOn } from "../lib/readableInk";
 
 const COLORS = ["#f26b21", "#2563eb", "#16a34a", "#9333ea", "#db2777", "#0891b2", "#ca8a04"];
 const ROLES: Role[] = ["Owner", "Manager", "Office", "Sales", "Technician"];
@@ -156,7 +157,7 @@ function MemberForm({ m, invites, reload, onClose }: { m?: TeamMember; invites: 
         {ownHours && days.map((d, i) => (
           <div key={i} className="row wrap" style={{ gap: 10 }}>
             <label className="row" style={{ width: 120 }}><input type="checkbox" checked={d.open} onChange={(e) => day(i, { open: e.target.checked })} /> <b>{DAY[i]}</b></label>
-            {d.open ? (<><input className="input" style={{ width: 150 }} type="time" value={d.start} onChange={(e) => day(i, { start: e.target.value })} /><span className="muted">to</span><input className="input" style={{ width: 150 }} type="time" value={d.end} onChange={(e) => day(i, { end: e.target.value })} /></>) : <span className="muted small">Closed</span>}
+            {d.open ? (<><input className="input" aria-label="Opens at" style={{ width: 150 }} type="time" value={d.start} onChange={(e) => day(i, { start: e.target.value })} /><span className="muted">to</span><input className="input" aria-label="Closes at" style={{ width: 150 }} type="time" value={d.end} onChange={(e) => day(i, { end: e.target.value })} /></>) : <span className="muted small">Closed</span>}
           </div>
         ))}
         {!ownHours && <div className="small muted">Uses the online booking hours, then the business open hours.</div>}
@@ -204,7 +205,7 @@ export default function Team() {
       <div className="card flush"><div className="list">
         {team.map((m) => (
           <div key={m.id} className="list-item" onClick={() => setEdit(m)}>
-            <div className="avatar" style={{ background: m.color }}>{initials(m.name)}</div>
+            <div className="avatar" style={readableOn(m.color)}>{initials(m.name)}</div>
             <div className="grow">
               <div className="title">{m.name} {!m.active && <span className="badge gray">inactive</span>} {m.account_owner ? <span className="badge good">account owner</span> : invites.some((i) => i.team_member_id === m.id && i.status === "accepted") ? <span className="badge good">has login</span> : invites.some((i) => i.team_member_id === m.id && i.status === "pending") ? <span className="badge blue">invited</span> : null}</div>
               <div className="small muted">{m.role}{m.phone ? ` · ${m.phone}` : ""}</div>
