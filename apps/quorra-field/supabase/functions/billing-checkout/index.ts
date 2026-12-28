@@ -5,8 +5,10 @@ import Stripe from "https://esm.sh/stripe@16.12.0?target=denonext";
 import { accountOwner, admin, appUrl, env, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import { monthlyPromoCoupon, normalizeTrialEmail, shouldGrantTrial } from "../_shared/trialOffer.ts";
 import { emailHasOtherSubscription } from "../_shared/trialSchedule.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 handler(async (req) => {
+  await rateLimit("billing-checkout", clientIp(req), 20, 60 * 60);
   const user = await requireUser(req);
   if ((await accountOwner(user.id)) !== user.id) throw new HttpError(403, "Only the account owner can manage billing");
   const body = await req.json().catch(() => ({}));

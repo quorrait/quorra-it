@@ -251,11 +251,15 @@ export default function JobDetail() {
         )}
         <label className="stack" style={{ gap: 6 }}>
           <span className="small bold">Assigned to</span>
-          <select className="select" value={job.assigned_to} onChange={(e) => { void store.saveJob({ ...job, assigned_to: e.target.value }).then(() => refresh()).then(() => toast(e.target.value ? `Assigned to ${e.target.value}` : "Marked unassigned")).catch((err) => toast(errMsg(err, "Could not assign"))); }}>
-            <option value="">Unassigned</option>
-            {team.filter((t) => t.active && t.role !== "Office").map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
-            {job.assigned_to && !team.some((t) => t.name === job.assigned_to && t.active) && <option value={job.assigned_to}>{job.assigned_to}</option>}
-          </select>
+          {me.role === "Technician" ? (
+            <div className="small"><b>{job.assigned_to || "Unassigned"}</b></div>
+          ) : (
+            <select className="select" value={job.assigned_to} onChange={(e) => { void store.saveJob({ ...job, assigned_to: e.target.value }).then(() => refresh()).then(() => toast(e.target.value ? `Assigned to ${e.target.value}` : "Marked unassigned")).catch((err) => toast(errMsg(err, "Could not assign"))); }}>
+              <option value="">Unassigned</option>
+              {team.filter((t) => t.active && t.role !== "Office").map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
+              {job.assigned_to && !team.some((t) => t.name === job.assigned_to && t.active) && <option value={job.assigned_to}>{job.assigned_to}</option>}
+            </select>
+          )}
         </label>
         <label className="stack" style={{ gap: 6 }}>
           <span className="small bold">Job type</span>

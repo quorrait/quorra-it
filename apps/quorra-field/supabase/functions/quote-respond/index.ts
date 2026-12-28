@@ -11,6 +11,7 @@ import { sendEmail, sendSms } from "../_shared/notify.ts";
 import { notifyAccount } from "../_shared/alert.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
 import { getStyle } from "../_shared/templates.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 const KNOWN = [
   "Sorry, that time was just taken. Please pick another.",
@@ -33,6 +34,7 @@ function claimError(error: { message?: string; details?: string; hint?: string }
 
 handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
+  await rateLimit("quote-respond", clientIp(req), 30, 60 * 60);
   const b = await req.json().catch(() => null);
   const t = typeof b?.t === "string" ? b.t : "";
   const action = b?.action;

@@ -6,6 +6,7 @@ import { readOfferedPlanIds } from "../_shared/offeredPlans.ts";
 import { featureOn } from "../_shared/plan.ts";
 import { assemblePortalCheckups, reportFilePath, type PortalChecklistRow, type PortalCheckup, type PortalJob, type PortalReportRow } from "../_shared/portalCheckups.ts";
 import { admin, handler, HttpError, invoiceTotalCents, json, type LineItem } from "../_shared/util.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 type Db = ReturnType<typeof admin>;
 
@@ -130,6 +131,7 @@ async function loadCheckups(db: Db, customerId: string, reports: LoadedReport[])
 }
 
 handler(async (req) => {
+  await rateLimit("portal-view", clientIp(req), 60, 60);
   const t = new URL(req.url).searchParams.get("t") ?? "";
   if (t.length < 16) throw new HttpError(400, "Invalid link");
   const db = admin();

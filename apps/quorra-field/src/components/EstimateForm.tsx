@@ -3,7 +3,7 @@ import { errMsg } from "../lib/errors";
 import { useEffect, useState } from "react";
 import { resizeHousePhoto } from "../lib/housePhoto";
 import { Link } from "react-router-dom";
-import { Field, Sheet, useToast } from "./ui";
+import { Field, Sheet, useConfirm, useToast } from "./ui";
 import { useData } from "../lib/app";
 import type { Estimate, Tier, TierId } from "../lib/types";
 import { TIER_IDS, TIER_LABEL, TIER_SUMMARY, tierLabel, validTiers } from "../lib/tiers";
@@ -33,6 +33,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
 }) {
   const { store, customers, estimates, business, priceItems, jobs, tierTemplates, can, allows, membershipPlans, refresh } = useData();
   const toast = useToast();
+  const ask = useConfirm();
   const [newFirst, setNewFirst] = useState("");
   const [newLast, setNewLast] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -217,7 +218,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
             <div className="chips wrap">
               {TIER_IDS.map((id) => <button key={id} type="button" className={`chip${active === id ? " on" : ""}`} onClick={() => setActive(id)}>{tierName[id] || TIER_LABEL[id]} · {money(invoiceTotals({ items: rowsToItems(tierRows[id]), tax_rate: parseFloat(taxRate) || 0 }).total)}</button>)}
             </div>
-            <button type="button" className="btn sm" onClick={() => { if (!optionLinesFilled || confirm("Replace the current Good, Better, and Best lines with a new suggestion?")) fillTiers(); }}>Re-suggest</button>
+            <button type="button" className="btn sm" onClick={() => { void (async () => { if (!optionLinesFilled || await ask({ title: "Replace these prices?", message: "Replace the current Good, Better, and Best lines with a new suggestion?", confirmLabel: "Replace lines", cancelLabel: "Keep current lines" })) fillTiers(); })(); }}>Re-suggest</button>
             {hint && <div className={`notice${hintWarn ? " warn" : ""}`}>{hint}{stale ? " The address changed. Tap Re-suggest to update prices." : ""}</div>}
             {can("templates") && <Link to="/templates" className="small" style={{ color: "var(--brand)" }}>Edit Good / Better / Best templates</Link>}
             <Field label={`${TIER_LABEL[active]} name`}>

@@ -1,12 +1,19 @@
 // Subscribable calendar feed (iCalendar). Deploy with --no-verify-jwt: phones fetch it without logging in.
 // The unguessable token in the URL is the credential. A business token returns every job; a team member's token
 // returns only the jobs assigned to that person. Tokens can be reset in the app.
-import { admin, billingActive } from "../_shared/util.ts";
+import { admin, billingActive, HttpError } from "../_shared/util.ts";
 import { buildIcs, type CalEvent } from "../_shared/ics.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 Deno.serve(async (req) => {
   const t = new URL(req.url).searchParams.get("t") ?? "";
   const plain = (status: number, body: string) => new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+  try {
+    await rateLimit("calendar-feed", clientIp(req), 120, 60 * 60);
+  } catch (e) {
+    if (e instanceof HttpError) return plain(e.status, e.message);
+    throw e;
+  }
   if (t.length < 16) return plain(400, "Invalid calendar link");
 
   const db = admin();
