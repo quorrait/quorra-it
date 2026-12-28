@@ -5,9 +5,10 @@ function channel(v: number): number {
 }
 
 function parse(hex: string | null | undefined): [number, number, number] | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec((hex ?? "").trim());
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
+  let h = (hex ?? "").trim().replace(/^#/, "");
+  if (/^[0-9a-f]{3}$/i.test(h)) h = h.split("").map((c) => c + c).join("");
+  if (!/^[0-9a-f]{6}$/i.test(h)) return null;
+  const n = parseInt(h, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 

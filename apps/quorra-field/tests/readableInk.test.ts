@@ -8,6 +8,8 @@ test("readableInk picks the text color with better contrast", () => {
   assert.equal(readableInk("#f2c94c"), "#0f1720");
   assert.equal(readableInk("#ffffff"), "#0f1720");
   assert.equal(readableInk("nonsense"), "#ffffff");
+  assert.equal(readableInk("#fff"), "#0f1720");
+  assert.equal(readableInk("#000"), "#ffffff");
 });
 
 test("readableOn keeps good colors and darkens mid-tones until text reads at 4.5:1", () => {

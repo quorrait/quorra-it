@@ -783,10 +783,8 @@ input, textarea, select, [contenteditable] { caret-color: auto; }
 .swatch { position: relative; }
 .swatch::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
 @media (max-width: 767px) {
-  a.small, .sec-tab { position: relative; }
-  a.small::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+  :is(div, section, li, footer, td) > a.small { display: inline-flex; align-items: center; min-height: 44px; }
   .sec-tab { min-height: 44px; }
-  label.row:has(> input[type="checkbox"]), label.row:has(> input[type="radio"]) { min-height: 44px; }
   input[type="file"] { min-height: 44px; }
 }
 @media (max-width: 767px) { .pubfoot a { display: inline-flex; align-items: center; min-height: 44px; } }
@@ -797,5 +795,6 @@ input, textarea, select, [contenteditable] { caret-color: auto; }
   .btn.sm { min-width: 44px; }
   .chip { min-height: 44px !important; }
   input[type="color"] { min-height: 44px; }
-  label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  label.row:has(> input[type="checkbox"]), label.row:has(> input[type="radio"]),
+  label.check-row:has(> input[type="checkbox"]), label.check-row:has(> input[type="radio"]) { min-height: 44px; align-items: center; }
 }

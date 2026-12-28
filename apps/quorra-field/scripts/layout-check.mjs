@@ -15,18 +15,19 @@
  *         BASE_URL=http://localhost:5173 npm run check:layout
  *         npm run check:layout -- --json out.json --shots shots/
  * Exits 1 when anything is found. Needs Playwright + Chromium
- * (set CHROMIUM_PATH to override the browser binary).
+ * (set CHROMIUM_PATH to a Chromium binary, or run npx playwright-core install chromium).
+ * The app has no dark theme yet; set THEMES=light,dark to also run a dark pass once it does.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 function loadPlaywright() {
-  for (const name of ["playwright", "playwright-core", "/opt/node-tools/node_modules/playwright"]) {
+  for (const name of ["playwright-core", "playwright"]) {
     try { return require(name); } catch { /* try next */ }
   }
-  console.error("Playwright is not installed. Run: npm i -D playwright-core (and have Chromium available).");
+  console.error("Playwright is not installed. Run npm install (playwright-core is a devDependency).");
   process.exit(2);
 }
 
@@ -50,12 +51,14 @@ const STATIC_ROUTES = [
 const DETAIL_PATTERNS = [/^\/jobs\/[^/]+$/, /^\/jobs\/[^/]+\/checklist$/, /^\/invoices\/[^/]+$/, /^\/estimates\/[^/]+$/];
 
 let server = null;
+const stopServer = () => { try { if (server) process.kill(-server.pid); } catch { /* already gone */ } };
 let base = process.env.BASE_URL;
 async function ensureServer() {
   if (base) return;
   const port = 5190 + Math.floor(Math.random() * 50);
   base = `http://localhost:${port}`;
-  server = spawn("npx", ["vite", "--port", String(port), "--strictPort"], { stdio: "ignore" });
+  // call vite directly (not through npx) and detach so the whole group can be killed
+  server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--port", String(port), "--strictPort"], { stdio: "ignore", detached: true });
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(base)).ok) return; } catch { /* wait */ }
     await new Promise((r) => setTimeout(r, 500));
@@ -283,10 +286,10 @@ function pageChecks({ minPad, minTap, phone, thorough }) {
 async function main() {
   const { chromium } = loadPlaywright();
   await ensureServer();
-  const exe = process.env.CHROMIUM_PATH || (existsSync("/opt/pw-browsers/chromium") ? undefined : undefined);
+  const exe = process.env.CHROMIUM_PATH;
   const browser = await chromium.launch({ ...(exe ? { executablePath: exe } : {}), args: ["--no-sandbox"] });
   const findings = [];
-  const themes = (process.env.THEMES || "light,dark").split(",");
+  const themes = (process.env.THEMES || "light").split(",");
   const detailSeen = new Set();
   let detailRoutes = null;
 
@@ -332,7 +335,7 @@ async function main() {
     }
   }
   await browser.close();
-  server?.kill();
+  stopServer();
 
   // collapse duplicates across viewports/themes for readable output
   const grouped = new Map();
@@ -355,4 +358,4 @@ async function main() {
   process.exit(rows.length ? 1 : 0);
 }
 
-main().catch((e) => { server?.kill(); console.error(e); process.exit(2); });
+main().catch((e) => { stopServer(); console.error(e); process.exit(2); });
