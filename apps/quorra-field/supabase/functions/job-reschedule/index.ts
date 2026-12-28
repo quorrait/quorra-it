@@ -7,6 +7,7 @@ import { normHours } from "../_shared/schedule.ts";
 import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { emailHtml } from "../_shared/emailTemplate.ts";
 import { getStyle } from "../_shared/templates.ts";
+import { assertTechnicianJob } from "../_shared/jobAccess.ts";
 
 handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
@@ -19,6 +20,7 @@ handler(async (req) => {
   await assertBilling(owner);
   const { data: job } = await db.from("jobs").select("id,title,customer_id,start_at,assigned_to").eq("id", b.job_id).eq("owner_id", owner).maybeSingle();
   if (!job) throw new HttpError(404, "Job not found");
+  await assertTechnicianJob(user, owner, job);
   const { error } = await db.from("jobs").update({ start_at: start.toISOString(), end_at: end.toISOString(), reminder_sent_at: null, customer_reminded_at: null, team_reminded_at: null }).eq("id", job.id);
   if (error) throw error;
   await syncJobToGoogle(owner, job.id);

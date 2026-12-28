@@ -1,76 +1,123 @@
-# Public endpoints: customers, phones and Stripe call these without signing in.
-[functions.portal-view]
+# Every Edge Function has an explicit verify_jwt value so a CLI redeploy
+# cannot flip a public endpoint back to the default (JWT required).
+# Values match live production.
+#
+# Public: customers, phones, Stripe, OAuth redirects, and cron call these
+# without a user JWT. Each function still checks its own token, signature,
+# or secret.
+# Signed-in: the gateway requires a valid user JWT before the function runs.
+
+[functions.account-lifecycle]
 verify_jwt = false
-[functions.portal-report]
-verify_jwt = false
-[functions.portal-pay]
-verify_jwt = false
-[functions.membership-checkout]
-verify_jwt = false
-[functions.membership-portal]
-verify_jwt = false
-[functions.manage-plan]
-verify_jwt = false
-[functions.membership-manage]
+[functions.billing-card]
 verify_jwt = true
-[functions.quote-view]
+[functions.billing-change]
+verify_jwt = true
+[functions.billing-checkout]
 verify_jwt = false
-[functions.quote-respond]
-verify_jwt = false
-[functions.lead-intake]
-verify_jwt = false
-[functions.book-view]
+[functions.billing-history]
+verify_jwt = true
+[functions.billing-portal]
+verify_jwt = true
+[functions.billing-webhook]
 verify_jwt = false
 [functions.book-create]
 verify_jwt = false
-[functions.gcal-callback]
+[functions.book-view]
 verify_jwt = false
 [functions.calendar-feed]
 verify_jwt = false
-[functions.stripe-webhook]
-verify_jwt = false
-[functions.billing-webhook]
-verify_jwt = false
-[functions.qbo-callback]
-verify_jwt = false
+[functions.cancel-feedback]
+verify_jwt = true
 [functions.contact-request]
 verify_jwt = false
-[functions.send-reminders]
-verify_jwt = false
+[functions.create-checkout]
+verify_jwt = true
+[functions.delete-account]
+verify_jwt = true
 [functions.export-data]
 verify_jwt = true
-[functions.account-lifecycle]
-verify_jwt = false
-[functions.login]
-verify_jwt = false
-
-# Tap to Pay. The phone is signed in. Stripe itself calls stripe-webhook, not these.
-[functions.terminal-connection-token]
-verify_jwt = true
-[functions.terminal-payment-intent]
-verify_jwt = true
-
-# Signed-in staff. The Google key stays on the server.
-[functions.house-view]
-verify_jwt = true
-
-# Contractor logo and accent on the connected Stripe account. Signed in. Backfill is platform-admin only.
-[functions.stripe-connect-branding]
-verify_jwt = true
-
-# Quo texting. The phone is signed in. quo-connect is owner/manager only; send-customer-text is any teammate.
-[functions.quo-connect]
-verify_jwt = true
-[functions.send-customer-text]
-verify_jwt = true
-
-# Quo contact names. Signed in. Sync runs after a customer save; backfill is owner/manager.
-[functions.quo-sync-contact]
-verify_jwt = true
-
 [functions.gcal-auth-url]
 verify_jwt = true
 [functions.gcal-calendars]
 verify_jwt = true
+[functions.gcal-callback]
+verify_jwt = false
 [functions.gcal-sync]
+verify_jwt = true
+[functions.house-view]
+verify_jwt = true
+[functions.hub]
+verify_jwt = true
+[functions.integration-request]
+verify_jwt = true
+[functions.job-assigned]
+verify_jwt = true
+[functions.job-reschedule]
+verify_jwt = true
+[functions.lead-intake]
+verify_jwt = false
+[functions.login]
+verify_jwt = false
+[functions.manage-plan]
+verify_jwt = false
+[functions.membership-checkout]
+verify_jwt = false
+[functions.membership-manage]
+verify_jwt = true
+[functions.membership-portal]
+verify_jwt = false
+[functions.portal-pay]
+verify_jwt = false
+[functions.portal-report]
+verify_jwt = false
+[functions.portal-view]
+verify_jwt = false
+[functions.qbo-accounts]
+verify_jwt = true
+[functions.qbo-auth-url]
+verify_jwt = true
+[functions.qbo-callback]
+verify_jwt = false
+[functions.qbo-import]
+verify_jwt = true
+[functions.qbo-sync-invoice]
+verify_jwt = true
+[functions.quo-connect]
+verify_jwt = true
+[functions.quo-sync-contact]
+verify_jwt = true
+[functions.quote-respond]
+verify_jwt = false
+[functions.quote-view]
+verify_jwt = false
+[functions.send-customer-text]
+verify_jwt = true
+[functions.send-document]
+verify_jwt = true
+[functions.send-invite]
+verify_jwt = true
+[functions.send-nudge]
+verify_jwt = true
+[functions.send-push]
+verify_jwt = true
+[functions.send-reminders]
+verify_jwt = false
+[functions.send-test-email]
+verify_jwt = true
+[functions.signup-checkout]
+verify_jwt = false
+[functions.signup-complete]
+verify_jwt = false
+[functions.stripe-connect-branding]
+verify_jwt = true
+[functions.stripe-connect-link]
+verify_jwt = true
+[functions.stripe-webhook]
+verify_jwt = false
+[functions.support-request]
+verify_jwt = true
+[functions.terminal-connection-token]
+verify_jwt = true
+[functions.terminal-payment-intent]
 verify_jwt = true

@@ -5,6 +5,7 @@ import { explicitAccent } from "../_shared/brandAccent.ts";
 import { reportFilePath } from "../_shared/portalCheckups.ts";
 import { buildVisitReportPdf, pdfDownloadName, visitPdfModel } from "../_shared/visitReportPdf.ts";
 import { admin, corsHeaders, handler, HttpError } from "../_shared/util.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -35,6 +36,7 @@ function pdfResponse(bytes: Uint8Array, title: string): Response {
 handler(async (req) => {
   if (req.method !== "GET") return htmlPage("This link is not valid.", 405);
   try {
+    await rateLimit("portal-report", clientIp(req), 60, 60);
     const url = new URL(req.url);
     const t = url.searchParams.get("t") ?? "";
     const id = url.searchParams.get("id") ?? "";

@@ -2,11 +2,13 @@
 // A business is identified by its public lead_key (not secret, but unguessable) and the caller can only ever add a "new" lead.
 import { admin, billingActive, handler, HttpError, json } from "../_shared/util.ts";
 import { notifyAccount } from "../_shared/alert.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 const clip = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
+  await rateLimit("lead-intake", clientIp(req), 20, 60 * 60);
   const b = await req.json().catch(() => null);
   if (!b || typeof b !== "object") throw new HttpError(400, "Invalid request");
 

@@ -7,8 +7,10 @@ import { futureOfferedSlots, readOfferedSlots } from "../_shared/offerSlots.ts";
 import { publicOfferedPlan, readOfferedPlanIds, type OfferedPlanRow } from "../_shared/offeredPlans.ts";
 import { availableSlots, hideTakenSlots, normHours } from "../_shared/schedule.ts";
 import { admin, appUrl, handler, HttpError, invoiceTotalCents, json, lineCents, type LineItem } from "../_shared/util.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 handler(async (req) => {
+  await rateLimit("quote-view", clientIp(req), 60, 60);
   const t = new URL(req.url).searchParams.get("t") ?? "";
   if (t.length < 16) throw new HttpError(400, "Invalid link");
   const db = admin();

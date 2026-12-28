@@ -1,6 +1,7 @@
 // A job was just saved with a new assignee. Tell that person's login, not the whole business.
 import { admin, accountOwner, assertBilling, handler, HttpError, json, requireUser } from "../_shared/util.ts";
 import { notifyAccount } from "../_shared/alert.ts";
+import { assertTechnicianJob } from "../_shared/jobAccess.ts";
 
 handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
@@ -13,6 +14,7 @@ handler(async (req) => {
   await assertBilling(owner);
   const { data: job } = await db.from("jobs").select("id,title,assigned_to,customer_id").eq("id", jobId).eq("owner_id", owner).maybeSingle();
   if (!job) throw new HttpError(404, "Job not found");
+  await assertTechnicianJob(user, owner, job);
   const name = String(job.assigned_to ?? "").trim();
   if (!name) return json({ ok: true, skipped: true });
   const { data: members } = await db.from("team_members").select("id").eq("owner_id", owner).eq("name", name).limit(1);

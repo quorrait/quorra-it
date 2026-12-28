@@ -27,6 +27,9 @@ const APP_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+// Contractor websites iframe the lead form. The Settings preview does too.
+const LEAD_FORM_CSP = APP_CSP.replace("frame-ancestors 'none'", "frame-ancestors *");
+
 // Marketing HTML uses inline scripts (pricing toggle, reel controls, the demo
 // video's context-menu handler), a style block, Google Fonts, and same-origin
 // video. 'unsafe-inline' is required for those scripts; a hash would turn it off.
@@ -48,6 +51,12 @@ const MARKETING_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment
 
 export function isAppPath(pathname) {
   return pathname === "/app" || pathname.startsWith("/app/") || pathname === "/test" || pathname.startsWith("/test/");
+}
+
+/** The public Request service form. Contractors embed this page on their own sites. */
+export function isLeadFormPath(pathname) {
+  const path = String(pathname || "").replace(/\/+$/, "") || "/";
+  return /(?:^|\/)lead(?:\.html)?$/i.test(path);
 }
 
 const PORTAL_SLUG_PATH = /^\/p\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i;
@@ -92,20 +101,29 @@ export function shouldNoindex(pathname, requestUrl) {
 }
 
 /** HSTS and nosniff on every response. The app CSP on /app and /test.
+ *  App pages send Referrer-Policy: no-referrer so quote, portal, booking,
+ *  report, and manage tokens in the URL are not leaked on the next request.
  *  Marketing pages get their own CSP, frame denial, and permissions policy.
+ *  The lead form stays frameable so a contractor can embed it.
  *  Pages does not apply _headers to responses this worker returns, so the
  *  noindex rules in the root _headers file are repeated here. */
 export function applySecurityHeaders(response, pathname, requestUrl) {
   const headers = new Headers(response.headers);
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (shouldNoindex(pathname, requestUrl)) headers.set("X-Robots-Tag", "noindex");
   if (isAppPath(pathname)) {
-    headers.set("Content-Security-Policy", APP_CSP);
-    headers.set("X-Frame-Options", "DENY");
+    headers.set("Referrer-Policy", "no-referrer");
     headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(self \"https://js.stripe.com\")");
+    if (isLeadFormPath(pathname)) {
+      headers.set("Content-Security-Policy", LEAD_FORM_CSP);
+      headers.delete("X-Frame-Options");
+    } else {
+      headers.set("Content-Security-Policy", APP_CSP);
+      headers.set("X-Frame-Options", "DENY");
+    }
   } else {
+    headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     headers.set("Content-Security-Policy", MARKETING_CSP);
     headers.set("X-Frame-Options", "DENY");
     headers.set("Permissions-Policy", MARKETING_PERMISSIONS);

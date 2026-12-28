@@ -22,7 +22,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
   onClose(): void;
   onSaved?(j: Job): void;
 }) {
-  const { store, customers, team, estimates, refresh, jobTypes, docTemplates, checklistReady } = useData();
+  const { store, customers, team, estimates, refresh, jobTypes, docTemplates, checklistReady, me } = useData();
   const toast = useToast();
 
   const start0 = job?.start_at ? new Date(job.start_at) : defaultStart ?? (() => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return d; })();
@@ -55,7 +55,8 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
     setTime(`${String(sh).padStart(2, "0")}:${String(sm).padStart(2, "0")}`);
     setHours(String(+((eh * 60 + em - sh * 60 - sm) / 60).toFixed(2)));
   }
-  const [assigned, setAssigned] = useState(job?.assigned_to ?? "");
+  const techLocked = me.role === "Technician";
+  const [assigned, setAssigned] = useState(job?.assigned_to ?? (techLocked ? me.name : ""));
   const [busy, setBusy] = useState(false);
 
   function pickType(id: string) {
@@ -114,7 +115,7 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         status: job?.status ?? "scheduled",
         start_at: startIso,
         end_at: endIso,
-        assigned_to: assigned.trim(),
+        assigned_to: techLocked ? me.name : assigned.trim(),
         ...((checklistReady || jobTypes.length > 0) ? { job_type_id: jobTypeId || null } : {}),
         ...(job?.unscheduled ? { unscheduled: false } : {}),
       });
@@ -202,8 +203,8 @@ export default function JobForm({ job, defaultStart, defaultCustomer, defaultTit
         {!allDay && <DurationField value={hours} onChange={setHours} />}
         {allDay && <div className="small muted">Starts at {time} and runs {hours} hours. Uncheck to set a shorter job, or use a longer duration for multi-day work.</div>}
         <Field label="Assigned to">
-          <select className="select" value={assigned} onChange={(e) => setAssigned(e.target.value)}>
-            <option value="">Unassigned</option>
+          <select className="select" value={techLocked ? me.name : assigned} onChange={(e) => setAssigned(e.target.value)} disabled={techLocked}>
+            {!techLocked && <option value="">Unassigned</option>}
             {team.filter((t) => t.active && t.role !== "Office").map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
             {assigned && !team.some((t) => t.name === assigned && t.active) && <option value={assigned}>{assigned}</option>}
           </select>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySecurityHeaders, isAppPath, manageHtmlWithBase, portalManageSlug, shouldNoindex } from "../../../scripts/quorradispatch-worker.js";
+import { applySecurityHeaders, isAppPath, isLeadFormPath, manageHtmlWithBase, portalManageSlug, shouldNoindex } from "../../../scripts/quorradispatch-worker.js";
 import { missingCheckoutSession } from "../supabase/functions/_shared/stripeError.ts";
 
 function headersFor(path: string) {
@@ -19,7 +19,7 @@ test("the app keeps its CSP, and marketing pages get fonts, video, and frame pro
     assert.equal(headers.get("X-Frame-Options"), "DENY");
     assert.equal(headers.get("X-Content-Type-Options"), "nosniff");
     assert.match(headers.get("Strict-Transport-Security") ?? "", /max-age=31536000/);
-    assert.equal(headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+    assert.equal(headers.get("Referrer-Policy"), "no-referrer");
     assert.match(headers.get("Permissions-Policy") ?? "", /camera=\(\)/);
   }
 
@@ -77,6 +77,27 @@ test("a short manage link is the manage page, with app assets and the app policy
   const headers = applySecurityHeaders(new Response("ok", { status: 200 }), "/app/manage", "https://quorradispatch.com/p/sierra-valley");
   assert.match(headers.headers.get("Content-Security-Policy") ?? "", /vlwsrrbofnnatctezsmn\.supabase\.co/);
   assert.equal(headers.headers.get("X-Robots-Tag"), "noindex");
+  assert.equal(headers.headers.get("Referrer-Policy"), "no-referrer");
+});
+
+test("token pages hide the referrer, and the embeddable lead form can be framed", () => {
+  for (const path of ["/app/quote.html", "/app/portal.html", "/app/book.html", "/app/manage.html", "/test/quote"]) {
+    const headers = headersFor(path);
+    assert.equal(headers.get("Referrer-Policy"), "no-referrer");
+    assert.equal(headers.get("X-Content-Type-Options"), "nosniff");
+    assert.equal(headers.get("X-Frame-Options"), "DENY");
+    assert.match(headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
+    assert.match(headers.get("Content-Security-Policy") ?? "", /js\.stripe\.com/);
+  }
+
+  for (const path of ["/app/lead.html", "/app/lead", "/test/lead.html"]) {
+    assert.equal(isLeadFormPath(path), true);
+    const headers = headersFor(path);
+    assert.equal(headers.get("Referrer-Policy"), "no-referrer");
+    assert.equal(headers.get("X-Frame-Options"), null);
+    assert.match(headers.get("Content-Security-Policy") ?? "", /frame-ancestors \*/);
+    assert.doesNotMatch(headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
+  }
 });
 
 test("an unknown checkout session is the Stripe missing-resource error", () => {

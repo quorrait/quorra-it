@@ -4,8 +4,10 @@ import { assertChecklistClear } from "../_shared/checklistGate.ts";
 import { checkoutBrandFromAccount, createBrandedCheckout } from "../_shared/connectBranding.ts";
 import { admin, appUrl, env, handler, HttpError, invoiceTotalCents, json } from "../_shared/util.ts";
 import { checkoutPaidUrl, portalPayReturn } from "../_shared/safeUrl.ts";
+import { clientIp, rateLimit } from "../_shared/limit.ts";
 
 handler(async (req) => {
+  await rateLimit("portal-pay", clientIp(req), 20, 60 * 60);
   const { t, invoice_id, return_to } = await req.json().catch(() => ({}));
   if (!t || String(t).length < 16 || !invoice_id) throw new HttpError(400, "Invalid request");
   const db = admin();

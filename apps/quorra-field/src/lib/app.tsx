@@ -565,6 +565,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const featureOverrideKey = (featureOverrides ?? []).join(",");
   const allows = (f: GatedFeature) => featureAllowed(planId, f, featureOverrides);
   const visibleJobs = me.role === "Technician" ? jobs.filter((j) => j.assigned_to === me.name) : jobs;
+  const visibleJobIds = new Set(visibleJobs.map((j) => j.id));
+  const visibleChecklists = me.role === "Technician" ? jobChecklists.filter((c) => visibleJobIds.has(c.job_id)) : jobChecklists;
+  const visibleReports = me.role === "Technician" ? jobReports.filter((r) => visibleJobIds.has(r.job_id)) : jobReports;
 
   // First time QuickBooks is linked: bring their existing customers, invoices and payments in, so the earnings numbers are right.
   const qboImporting = useRef(false);
@@ -648,8 +651,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       jobTypes,
       checklistTemplates,
       checklistTemplateItems,
-      jobChecklists,
-      jobReports,
+      jobChecklists: visibleChecklists,
+      jobReports: visibleReports,
       checklistReady,
       refresh,
       resetDemo() {
@@ -658,7 +661,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       customerById: (id) => customers.find((c) => c.id === id),
     }),
-    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, jobTypes, checklistTemplates, checklistTemplateItems, jobChecklists, jobReports, checklistReady, refresh, me.id, me.role, me.name, visibleJobs],
+    [store, subscription, phase, locked, planId, activeLogins, loginFlags, demoOff, setLoginActive, loading, roleReady, billingReady, billingError, paymentFailed, pastDueNotice, error, business, customers, jobs, invoices, payments, priceItems, estimates, leads, plans, membershipPlans, membershipRules, memberships, membershipPayments, team, timeEntries, purchaseOrders, docTemplates, tierTemplates, jobTypes, checklistTemplates, checklistTemplateItems, jobChecklists, jobReports, checklistReady, refresh, me.id, me.role, me.name, visibleJobs, visibleChecklists, visibleReports],
   );
 
   if (loginOff) {
