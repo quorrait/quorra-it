@@ -1,4 +1,3 @@
-import { takeTourTab } from "../lib/tourBus";
 import { useHubAdmin } from "../lib/hub";
 import EmailTemplatesCard from "../components/EmailTemplatesCard";
 import RoleAccessCard from "../components/RoleAccessCard";
@@ -10,10 +9,13 @@ import { HoursCard, NotifyCard, VendorsCard } from "../components/BusinessSetupC
 import InvoiceLayoutCard from "../components/InvoiceLayoutCard";
 import InvoiceNumberCard from "../components/InvoiceNumberCard";
 import { STATE_NAMES } from "../lib/priceGuide";
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { SECTIONS } from "../lib/navSections";
+import FoldRow from "../components/FoldRow";
 import { useAuth, useData } from "../lib/app";
 import { sidebarRoleLine } from "../lib/accessGate";
+import { isManager } from "../lib/access";
 import { Field, Icon, Sheet, Spinner, useToast, useConfirm } from "../components/ui";
 import { friendlyManageUrl, portalSlugError, suggestPortalSlug, validPortalSlug } from "../../supabase/functions/_shared/managePlan";
 import { leadFormUrl } from "../lib/publicLinks";
@@ -34,34 +36,28 @@ import { tapToPayOffer, tapToPayProductName } from "../lib/tapToPay";
 
 export function More() {
   const { email, signOut } = useAuth();
-  const { can, allows, me, viewAs, team, store, roleReady } = useData();
+  const { can, me, viewAs, team, store, roleReady } = useData();
   const hubAdmin = useHubAdmin();
+  const first = (id: string) => SECTIONS.find((x) => x.id === id)!.tabs.find((t) => can(t.f))?.to;
+  const tiles = [
+    { to: first("sales"), title: "Sales", sub: "Leads, estimates, price book and templates", icon: Icon.send },
+    { to: first("invoicing"), title: "Invoicing", sub: "Invoices, service plans, memberships and purchase orders", icon: Icon.invoice },
+    { to: first("team"), title: "Team", sub: "People, timesheets and reports", icon: Icon.users },
+    { to: can("settings") ? "/settings" : undefined, title: "Settings", sub: "Business, booking, documents and account", icon: Icon.gear },
+  ].filter((t) => t.to);
   return (
     <div className="stack">
-      <h1 className="page-title">More</h1>
+      <h1 className="page-title">Menu</h1>
       {store.mode === "demo" && !isIOSNative() && <a className="btn block" href={PUBLIC_SITE_URL}>‹ Back to website</a>}
+      <div className="tiles big">
+        {tiles.map((t) => (
+          <Link key={t.title} to={t.to!} className="tile"><span className="ti">{t.icon}</span><div><div className="tt">{t.title}</div><div className="ts">{t.sub}</div></div></Link>
+        ))}
+      </div>
       <div className="card flush">
-        <div className="list">
-          {can("leads") && <Link to="/leads" className="list-item">{Icon.users}<div className="grow title">Leads</div>›</Link>}
-          {can("estimates") && <Link to="/estimates" className="list-item">{Icon.invoice}<div className="grow title">Estimates</div>›</Link>}
-          {can("pricebook") && <Link to="/pricebook" className="list-item">{Icon.card}<div className="grow title">Price book</div>›</Link>}
-          {can("templates") && <Link to="/templates" className="list-item">{Icon.invoice}<div className="grow title">Templates</div>›</Link>}
-          {can("plans") && <Link to="/service-plans" className="list-item">{Icon.cal}<div className="grow title">Service plans</div>{!allows("service_plans") && Icon.lock}›</Link>}
-          {can("plans") && <Link to="/memberships" className="list-item">{Icon.card}<div className="grow title">Memberships</div>{!allows("memberships") && Icon.lock}›</Link>}
-          {can("purchase_orders") && <Link to="/purchase-orders" className="list-item">{Icon.jobs}<div className="grow title">Purchase orders</div>{!allows("purchase_orders") && Icon.lock}›</Link>}
-          {can("customers") && <Link to="/customers" className="list-item">{Icon.users}<div className="grow title">Customers</div>›</Link>}
-          {can("team") && <Link to="/team" className="list-item">{Icon.users}<div className="grow title">Team</div>›</Link>}
-          {can("timesheets") && <Link to="/timesheets" className="list-item">{Icon.cal}<div className="grow title">Timesheets</div>{!allows("timesheets") && Icon.lock}›</Link>}
-          {can("reports") && <Link to="/reports" className="list-item">{Icon.invoice}<div className="grow title">Reports</div>{!allows("reports") && Icon.lock}›</Link>}
-          {can("import") && <Link to="/import" className="list-item">{Icon.send}<div className="grow title">Import</div>›</Link>}
-          <Link to="/account" className="list-item">{Icon.lock}<div className="grow title">Account and password</div>›</Link>
-          {can("settings") && <Link to="/settings" className="list-item">{Icon.gear}<div className="grow title">Settings</div>›</Link>}
-          {can("settings") && <Link to="/integrations" className="list-item">{Icon.plug}<div className="grow title">Integrations</div>›</Link>}
-          {tapToPayOffer() === "ready" && <Link to="/tap-to-pay" className="list-item">{Icon.card}<div className="grow title">{tapToPayProductName()}</div>›</Link>}
-          {can("billing") && <Link to="/billing" className="list-item">{Icon.card}<div className="grow title">Billing</div>›</Link>}
-          <Link to="/support" className="list-item">{Icon.headset}<div className="grow title">Support</div>›</Link>
-          {hubAdmin && <Link to="/hub" className="list-item">{Icon.gear}<div className="grow title">Hub</div>›</Link>}
-        </div>
+        <Link to="/support" className="row-link"><span className="ti-sm">{Icon.headset}</span><div className="grow"><div className="tt">Help and support</div><div className="ts">Questions, ideas and the app tour</div></div>›</Link>
+        {tapToPayOffer() === "ready" && <Link to="/tap-to-pay" className="row-link">{Icon.card}<div className="grow"><div className="tt">{tapToPayProductName()}</div></div>›</Link>}
+        {hubAdmin && <Link to="/hub" className="row-link">{Icon.gear}<div className="grow"><div className="tt">Hub</div></div>›</Link>}
       </div>
       <div className="card stack">
         <div><div className="bold">{me.name}</div><div className="small muted">{sidebarRoleLine(roleReady, me.role, email ?? "")}</div></div>
@@ -80,8 +76,19 @@ export default function Settings() {
   return <SaveAllProvider><SettingsInner /></SaveAllProvider>;
 }
 
+type SectionId = "business" | "booking" | "documents" | "connections" | "team" | "account";
+const SECTION_LIST: { id: SectionId; title: string; sub: string; icon: ReactNode }[] = [
+  { id: "business", title: "Business", sub: "Details · Job types · Open hours", icon: Icon.home },
+  { id: "booking", title: "Booking and leads", sub: "Online booking · Website lead form", icon: Icon.cal },
+  { id: "documents", title: "Documents and emails", sub: "Invoice look · Numbering · Vendors · Emails", icon: Icon.invoice },
+  { id: "connections", title: "Connections", sub: "Integrations · Import · Export", icon: Icon.plug },
+  { id: "team", title: "Team and access", sub: "Who sees what · Activity log · Alerts", icon: Icon.users },
+  { id: "account", title: "Account", sub: "Billing · Sign-in · Support", icon: Icon.lock },
+];
+
 function SettingsInner() {
-  const { loading, store, business, refresh, resetDemo, me, allows } = useData();
+  const { loading, store, business, refresh, resetDemo, me, allows, can } = useData();
+  const logoInput = useRef<HTMLInputElement>(null);
   const { signOut, email } = useAuth();
   const [delOpen, setDelOpen] = useState(false);
   const toast = useToast();
@@ -91,13 +98,7 @@ function SettingsInner() {
   const [slug, setSlug] = useState(business.portal_slug ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [demoForm, setDemoForm] = useState(false);
-  type SettingsTab = "business" | "documents" | "emails" | "schedule" | "access" | "log" | "account";
-  const [tab, setTab] = useState<SettingsTab>((takeTourTab() as SettingsTab | null) ?? "business");
-  useEffect(() => {
-    const on = (e: Event) => { const t = (e as CustomEvent<string | null>).detail; if (t) setTab(t as SettingsTab); };
-    window.addEventListener("qd-settings-tab", on);
-    return () => window.removeEventListener("qd-settings-tab", on);
-  }, []);
+  const section = (useParams().section ?? "") as SectionId | "";
   const nav = useNavigate();
 
 
@@ -181,33 +182,48 @@ function SettingsInner() {
     }
   }
 
+  const info = SECTION_LIST.find((t) => t.id === section);
+  if (section && !info) return <Navigate to="/settings" replace />;
   return (
     <div className="stack">
-      <h1 className="page-title">Settings</h1>
-      <div className="chips" style={{ flexWrap: "wrap" }}>
-        {([["business", "Business"], ["documents", "Documents"], ["emails", "Emails"], ["schedule", "Schedule and alerts"], ...(hasSupabase && me.isOwner ? [["access", "Access"], ["log", "Log"]] : []), ["account", "Account"]] as [typeof tab, string][]).map(([k, l]) => (
-          <button key={k} className={`chip${tab === k ? " on" : ""}`} style={{ minHeight: 40 }} onClick={() => setTab(k)}>{l}</button>
-        ))}
-      </div>
-
-      {tab === "business" && tapToPayOffer() === "ready" && (
+      {info && <Link to="/settings" className="back-link">‹ Settings</Link>}
+      <h1 className="page-title">{info ? info.title : "Settings"}</h1>
+      {!section && (
+        <div className="tiles">
+          {SECTION_LIST.filter((t) => t.id !== "connections" || can("settings")).map((t) => (
+            <Link key={t.id} to={`/settings/${t.id}`} className="tile"><span className="ti">{t.icon}</span><div><div className="tt">{t.title}</div><div className="ts">{t.sub}</div></div></Link>
+          ))}
+        </div>
+      )}
+      {section === "business" && tapToPayOffer() === "ready" && (
         <div className="card stack">
           <div className="card-title" style={{ margin: 0 }}>{tapToPayProductName()}</div>
           <p className="small muted" style={{ margin: 0 }}>Enable {tapToPayProductName()}, accept Apple's terms on iPhone, and review how a customer pays.</p>
           <Link to="/tap-to-pay" className="btn block">Open {tapToPayProductName()}</Link>
         </div>
       )}
-      {tab === "business" && <JobTypesCard />}
-      {tab === "business" && <div className="card stack">
-        <div className="card-title" style={{ margin: 0 }}>Business</div>
-        <Field label="Logo (shows on invoices, estimates, and the pages customers open)">
-          <div className="row">
+      {section === "business" && <div className="card stack">
+        <Field label="Logo (shows on invoices, estimates and customer pages)">
+          <div className="row wrap">
             {business.logo && <img src={business.logo} alt="Logo" style={{ height: 48, maxWidth: 140, objectFit: "contain" }} />}
-            <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadLogo(file); }} />
+            <input ref={logoInput} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadLogo(file); e.target.value = ""; }} />
+            <button className="btn" style={{ width: "auto", flex: "none" }} type="button" onClick={() => logoInput.current?.click()}>{business.logo ? "Change logo" : "Upload logo"}</button>
             {business.logo && <button className="btn sm danger" onClick={() => run("logo", async () => { await store.saveBusiness({ logo: null }); }, "Logo removed")}>Remove</button>}
           </div>
         </Field>
         <Field label="Business name"><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <div className="grid2 stack-sm">
+          <Field label="Phone"><input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field label="Email"><input className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+        </div>
+          <Field label="Default sales tax %">
+            <input className="input" inputMode="decimal" value={f.tax_rate} onChange={(e) => setF({ ...f, tax_rate: e.target.value })} />
+            {draftTax === 0 && <div className="small muted" style={{ marginTop: 4 }}>No sales tax. New estimates and invoices start at 0%. You can still set a rate on one estimate or invoice.{STATE_TAX[f.state.toUpperCase()] > 0 ? ` ${STATE_NAMES[f.state.toUpperCase()] ?? f.state}'s base rate is ${STATE_TAX[f.state.toUpperCase()]}% if you charge sales tax — type it here to use it.` : ""}</div>}
+          </Field>
+      </div>}
+      {section === "business" && <details className="card fold fold-row">
+        <summary><span><span className="tt">More business details</span><span className="ts">Short link, address, business number, state and review links</span></span></summary>
+        <div className="stack">
         <Field label="Short link for Manage my plan">
           <input className="input" value={slug} onChange={(e) => onSlug(e.target.value)} placeholder={suggestion || "sierra-valley"} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={40} aria-label="Short link" />
         </Field>
@@ -218,18 +234,10 @@ function SettingsInner() {
           <button className="btn sm" type="button" onClick={async () => { const url = friendlyManageUrl(PUBLIC_SITE_URL, business.portal_slug); try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast("Copy failed"); } }}>Copy short link</button>
         )}
         {!hasSupabase && <div className="small muted">On a live account this is the link you put on your website. The demo keeps it on this device.</div>}
-        <div className="grid2 stack-sm">
-          <Field label="Phone"><input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-          <Field label="Email"><input className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-        </div>
         <Field label="Business address (printed on invoices)"><textarea className="textarea" rows={2} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="123 Main St, Roseville, CA 95678" /></Field>
         <div className="grid2 stack-sm">
           <Field label="Business number"><input className="input" type="tel" value={f.text_number} onChange={(e) => setF({ ...f, text_number: e.target.value })} placeholder="(916) 555-0100" />
             <div className="small muted" style={{ marginTop: 4 }}>The number you text customers from. It shows on the send screen. Sending from it automatically comes later.</div></Field>
-          <Field label="Default sales tax %">
-            <input className="input" inputMode="decimal" value={f.tax_rate} onChange={(e) => setF({ ...f, tax_rate: e.target.value })} />
-            {draftTax === 0 && <div className="small muted" style={{ marginTop: 4 }}>No sales tax. New estimates and invoices start at 0%. You can still set a rate on one estimate or invoice.{STATE_TAX[f.state.toUpperCase()] > 0 ? ` ${STATE_NAMES[f.state.toUpperCase()] ?? f.state}'s base rate is ${STATE_TAX[f.state.toUpperCase()]}% if you charge sales tax — type it here to use it.` : ""}</div>}
-          </Field>
           <Field label="State you work in (for the price guide)">
             <select className="select" value={f.state} onChange={(e) => { const ns = e.target.value; const next = taxRateAfterStateChange(f.tax_rate, f.state, ns); setF({ ...f, state: ns, tax_rate: next === draftTax ? f.tax_rate : String(next) }); }}>
               <option value="">Not set</option>
@@ -241,19 +249,28 @@ function SettingsInner() {
         <div className="small muted" style={{ marginTop: -6 }}>In Google Business Profile, choose "Ask for reviews" and copy the link here.</div>
         <Field label="Yelp review link (optional)"><input className="input" inputMode="url" value={f.yelp_url} onChange={(e) => setF({ ...f, yelp_url: e.target.value })} placeholder="https://www.yelp.com/writeareview/biz/your-business" /></Field>
         <div className="small muted" style={{ marginTop: -6 }}>Open your Yelp business page and copy the "Write a review" link. Both links go out together when you ask for a review.</div>
-      </div>}
-
-
-      {tab === "schedule" && <>{allows("booking_rules") ? <HoursCard /> : <UpgradePrompt feature="booking_rules" title="Open hours and booking rules" />}<OnlineBookingCard /><VisitCloseoutCard /><NotifyCard /></>}
-      {tab === "emails" && <EmailTemplatesCard />}
-      {tab === "documents" && <>{allows("custom_layout") ? <InvoiceLayoutCard /> : <UpgradePrompt feature="custom_layout" title="Invoice layout" />}<InvoiceNumberCard />{allows("purchase_orders") ? <VendorsCard /> : <UpgradePrompt feature="purchase_orders" title="Vendors" />}{allows("custom_layout") ? <LeadFormCard /> : <UpgradePrompt feature="custom_layout" title="Lead form design" />}</>}
-
-      {tab === "access" && hasSupabase && me.isOwner && <RoleAccessCard />}
-      {tab === "log" && hasSupabase && me.isOwner && <ActivityLog />}
-
-      {tab === "account" && <>
+        </div>
+      </details>}
+      {section === "business" && <FoldRow title="Job types" hint="The services you offer and their checklists"><JobTypesCard /></FoldRow>}
+      {section === "business" && <FoldRow title="Open hours" hint="When you work and book">{allows("booking_rules") ? <HoursCard /> : <UpgradePrompt feature="booking_rules" title="Open hours and booking rules" />}</FoldRow>}
+      {section === "business" && <FoldRow title="End of every job" hint="Questions asked when a job is completed"><VisitCloseoutCard /></FoldRow>}
+      {section === "booking" && <><OnlineBookingCard />{allows("custom_layout") ? <LeadFormCard /> : <UpgradePrompt feature="custom_layout" title="Lead form design" />}</>}
+      {section === "documents" && <>{allows("custom_layout") ? <InvoiceLayoutCard /> : <UpgradePrompt feature="custom_layout" title="Invoice layout" />}<InvoiceNumberCard />{allows("purchase_orders") ? <VendorsCard /> : <UpgradePrompt feature="purchase_orders" title="Vendors" />}<FoldRow title="Emails" hint="How customer emails look and what they say"><EmailTemplatesCard /></FoldRow></>}
+      {section === "connections" && (
+        <div className="card flush">
+          {can("settings") && <Link to="/integrations" className="row-link">{Icon.plug}<div className="grow"><div className="tt">Integrations</div><div className="ts">Stripe, QuickBooks, calendars and Quo</div></div>›</Link>}
+          {can("import") && <Link to="/import" className="row-link">{Icon.send}<div className="grow"><div className="tt">Import</div><div className="ts">Bring in customers and jobs from a file</div></div>›</Link>}
+          {isManager(me.role) && <Link to="/export" className="row-link">{Icon.send}<div className="grow"><div className="tt">Export</div><div className="ts">Download your data</div></div>›</Link>}
+        </div>
+      )}
+      {section === "team" && <>{hasSupabase && me.isOwner && <FoldRow title="Who sees what" hint="Choose what each role can open"><RoleAccessCard /></FoldRow>}{hasSupabase && me.isOwner && <FoldRow title="Activity log" hint="Recent changes by your team"><ActivityLog /></FoldRow>}<FoldRow title="Alerts and reminders" hint="Who gets notified, and when"><NotifyCard /></FoldRow></>}
+      {section === "account" && <>
+      <div className="card flush">
+          {can("billing") && <Link to="/billing" className="row-link">{Icon.card}<div className="grow"><div className="tt">Billing</div><div className="ts">Your plan, payment method and invoices from us</div></div>›</Link>}
+          <Link to="/support" className="row-link">{Icon.headset}<div className="grow"><div className="tt">Support</div><div className="ts">Questions, ideas and the app tour</div></div>›</Link>
+        </div>
       <div className="card stack">
-        <div className="card-title" style={{ margin: 0 }}>Account</div>
+        <div className="card-title" style={{ margin: 0 }}>Sign-in and account</div>
         <div className="small muted">{APP_NAME} · signed in as {email}{store.mode === "demo" && " · demo mode"}</div>
         <div className="row wrap" style={{ gap: 14 }}>
           <a className="small" href={PUBLIC_TERMS_URL} target="_blank" rel="noopener">Terms</a>

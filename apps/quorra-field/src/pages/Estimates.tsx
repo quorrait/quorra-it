@@ -1,5 +1,4 @@
 import SearchBox, { searchHit } from "../components/SearchBox";
-import WorkTabs from "../components/WorkTabs";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useData } from "../lib/app";
@@ -44,21 +43,17 @@ export default function Estimates() {
 
   return (
     <div className="stack">
-      <WorkTabs />
       <div className="page-head">
         <h1 className="page-title">Estimates</h1>
         <button className="btn primary" onClick={() => setAdding(true)}>{Icon.plus} New estimate</button>
       </div>
 
-      <div className="kpi-grid">
-        <div className="kpi"><div className="lbl">Waiting on customer</div><div className="val num">{moneyShort(openValue)}</div><div className="sub">{estimates.filter((e) => e.status === "sent").length} sent</div></div>
-        <div className="kpi"><div className="lbl">Approved</div><div className="val num">{moneyShort(won.reduce((s, e) => s + total(e), 0))}</div><div className="sub">{won.length} estimates</div></div>
-        <div className="kpi"><div className="lbl">Acceptance rate</div><div className="val">{winRate === null ? "-" : `${winRate}%`}</div><div className="sub">approved vs declined</div></div>
-        <div className="kpi"><div className="lbl">Drafts</div><div className="val">{estimates.filter((e) => e.status === "draft").length}</div><div className="sub">not sent yet</div></div>
-      </div>
+      <p className="caption-line">
+        <b>{estimates.filter((e) => e.status === "sent").length} waiting</b> · {moneyShort(openValue)} · {won.length} approved ({moneyShort(won.reduce((s, e) => s + total(e), 0))}) · {winRate === null ? "no acceptance rate yet" : `${winRate}% accepted`} · {estimates.filter((e) => e.status === "draft").length} drafts
+      </p>
 
       <SearchBox value={q} onChange={setQ} placeholder="Search by customer, address, job type, number or amount" />
-      <div className="chips">
+      <div className="chips wrap">
         {([["all", "All"], ["draft", "Draft"], ["sent", "Sent"], ["approved", "Approved"], ["declined", "Declined"]] as [Filter, string][]).map(([k, label]) => (
           <button key={k} className={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>{label}</button>
         ))}
@@ -68,7 +63,7 @@ export default function Estimates() {
         {rows.length === 0 && <div className="empty">No estimates match this filter</div>}
         <div className="list">
           {rows.map((e) => (
-            <div key={e.id} className="list-item" onClick={() => nav(`/estimates/${e.id}`)}>
+            <div key={e.id} className="list-item" style={{ minHeight: 76, padding: "16px 18px" }} onClick={() => nav(`/estimates/${e.id}`)}>
               <div className="grow">
                 <div className="title">#{e.number} · {e.title}</div>
                 <div className="small muted">{customerById(e.customer_id)?.name} · {fmtDate(e.issued_at)}</div>

@@ -1,7 +1,7 @@
 import SearchBox, { searchHit } from "../components/SearchBox";
-import WorkTabs from "../components/WorkTabs";
 import { FlagBanner } from "../components/FlagBanner";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import KebabMenu, { type KebabItem } from "../components/KebabMenu";
 import { Link, useNavigate } from "react-router-dom";
 import { useData } from "../lib/app";
 import { supabase, hasSupabase } from "../lib/supabase";
@@ -87,7 +87,7 @@ export default function Leads() {
   const [tab, setTab] = useState<Tab>("pipeline");
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<Lead | "new" | null>(null);
-  const [over, setOver] = useState<LeadStage | null>(null);
+  const [stage, setStage] = useState<LeadStage>("new");
   const [quote, setQuote] = useState<{ lead: Lead; customerId: string; fromButton: boolean } | null>(null);
   const [schedule, setSchedule] = useState<{ lead: Lead; customerId: string } | null>(null);
   const [decline, setDecline] = useState<Lead | null>(null);
@@ -148,78 +148,85 @@ export default function Leads() {
   const declined = leads.filter((l) => l.stage === "declined" && hit(l));
   const sum = (a: Lead[]) => a.reduce((s, l) => s + l.value_cents, 0);
   const won = work.length + completed.length;
+  const stageRows = membersFirst(pipeline.filter((l) => l.stage === stage), isMember);
   const rate = won + declined.length ? Math.round((won / (won + declined.length)) * 100) : null;
 
-  const actions = (l: Lead) => {
+  /** Each lead gets one main button. Everything else lives in its three-dot menu. */
+  const actions = (l: Lead): { main: ReactNode; items: KebabItem[] } => {
     const est = estimates.find((e) => e.id === l.estimate_id);
-    const btn = (label: string, fn: () => void, primary = false) => (
-      <button className={`btn sm${primary ? " primary" : ""}`} onClick={(e) => { e.stopPropagation(); fn(); }}>{label}</button>
+    const btn = (label: string, fn: () => void) => (
+      <button className="btn sm primary" style={{ minHeight: 44, padding: "0 18px" }} onClick={(e) => { e.stopPropagation(); fn(); }}>{label}</button>
     );
+    const items: KebabItem[] = [];
+    let main: ReactNode = null;
     switch (l.stage) {
-      case "new": return <>{btn("Mark contacted", () => void move(l, "contacted"), true)}{btn("Decline", () => void move(l, "declined"))}</>;
-      case "contacted": return <>{btn("Send quote →", () => void move(l, "send_quote"), true)}{btn("Decline", () => void move(l, "declined"))}</>;
-      case "send_quote": return <>{est ? btn("Open quote", () => nav(`/estimates/${est.id}`), true) : btn("Build quote", () => void move(l, "send_quote"), true)}{btn("Decline", () => void move(l, "declined"))}</>;
-      case "quote_sent": return <>{est?.status === "approved" && !est.job_id && <span className="badge good" style={{ whiteSpace: "normal", textAlign: "left", display: "block", lineHeight: 1.3 }}>Accepted, waiting for them to pick a time</span>}{est?.status === "approved" && !est.job_id && hasSupabase && btn(est.schedule_nudges ? `Nudge again (${est.schedule_nudges} sent)` : "Nudge to schedule", () => void nudge(est.id))}{est?.status === "approved" ? btn("Schedule", () => void move(l, "work_order"), true) : btn("Mark accepted", async () => { if (est) await store.saveRow("estimates", { ...est, status: "approved" }); await refresh(); void move(l, "work_order"); }, true)}{btn("Declined", () => void move(l, "declined"))}{est && btn("View quote", () => nav(`/estimates/${est.id}`))}</>;
-      default: return null;
+      case "new": main = btn("Mark contacted", () => void move(l, "contacted")); break;
+      case "contacted": main = btn("Send quote →", () => void move(l, "send_quote")); break;
+      case "send_quote": main = est ? btn("Open quote", () => nav(`/estimates/${est.id}`)) : btn("Build quote", () => void move(l, "send_quote")); break;
+      case "quote_sent":
+        main = est?.status === "approved"
+          ? btn("Schedule", () => void move(l, "work_order"))
+          : btn("Mark accepted", async () => { if (est) await store.saveRow("estimates", { ...est, status: "approved" }); await refresh(); void move(l, "work_order"); });
+        if (est) items.push({ label: "View quote", onClick: () => nav(`/estimates/${est.id}`) });
+        if (est?.status === "approved" && !est.job_id && hasSupabase) items.push({ label: est.schedule_nudges ? `Nudge again (${est.schedule_nudges} sent)` : "Nudge to schedule", onClick: () => void nudge(est.id) });
+        break;
+      default: return { main: null, items };
     }
+    items.push({ label: "", heading: "Move to", onClick: () => {} });
+    for (const st of PIPELINE) if (st !== l.stage) items.push({ label: STAGE_LABEL[st], onClick: () => void move(l, st) });
+    items.push({ label: "Decline", danger: true, onClick: () => void move(l, "declined") });
+    return { main, items };
   };
 
   return (
     <div className="stack">
-      <WorkTabs />
       <div className="page-head">
         <div><h1 className="page-title">Leads</h1><p className="page-sub">New requests, quotes out, and accepted work.</p></div>
         <button className="btn primary" onClick={() => setEdit("new")}>{Icon.plus} New lead</button>
       </div>
 
-      <div className="kpi-grid">
-        <div className="kpi"><div className="lbl">Open leads</div><div className="val num">{moneyShort(sum(pipeline))}</div><div className="sub">{pipeline.length} leads</div></div>
-        <div className="kpi"><div className="lbl">New to follow up</div><div className="val">{leads.filter((l) => l.stage === "new").length}</div><div className="sub">not contacted yet</div></div>
-        <div className="kpi"><div className="lbl">Work orders</div><div className="val num">{moneyShort(sum(work))}</div><div className="sub">{work.length} accepted</div></div>
-        <div className="kpi"><div className="lbl">Close rate</div><div className="val">{rate === null ? "-" : `${rate}%`}</div><div className="sub">accepted vs declined</div></div>
-      </div>
+      <p className="caption-line">
+        <b>{pipeline.length} open</b> · {moneyShort(sum(pipeline))} · {leads.filter((l) => l.stage === "new").length} need a follow-up{rate === null ? "" : ` · ${rate}% close rate`}
+      </p>
 
-      <SearchBox value={q} onChange={setQ} placeholder="Search by name, phone, address, job type or amount" />
-      <div className="chips">
-        <button className={`chip${tab === "pipeline" ? " on" : ""}`} onClick={() => setTab("pipeline")}>Open leads ({pipeline.length})</button>
-        <button className={`chip${tab === "work" ? " on" : ""}`} onClick={() => setTab("work")}>Work orders ({work.length})</button>
-        <button className={`chip${tab === "completed" ? " on" : ""}`} onClick={() => setTab("completed")}>Completed ({completed.length})</button>
-        <button className={`chip${tab === "declined" ? " on" : ""}`} onClick={() => setTab("declined")}>Declined ({declined.length})</button>
+      <div className="toolbar-row">
+        <div className="toolbar-search"><SearchBox value={q} onChange={setQ} placeholder="Search leads" /></div>
+        <div className="chips wrap">
+          <button className={`chip${tab === "pipeline" ? " on" : ""}`} onClick={() => setTab("pipeline")}>Open ({pipeline.length})</button>
+          <button className={`chip${tab === "work" ? " on" : ""}`} onClick={() => setTab("work")}>Work orders ({work.length})</button>
+          <button className={`chip${tab === "completed" ? " on" : ""}`} onClick={() => setTab("completed")}>Completed ({completed.length})</button>
+          <button className={`chip${tab === "declined" ? " on" : ""}`} onClick={() => setTab("declined")}>Declined ({declined.length})</button>
+        </div>
       </div>
 
       {tab === "pipeline" && (
-        <div className="pipe pipe4">
-          {PIPELINE.map((stage) => {
-            const col = membersFirst(pipeline.filter((l) => l.stage === stage), isMember);
-            return (
-              <div key={stage} className={`pipe-col${over === stage ? " over" : ""}`}
-                onDragOver={(e) => { e.preventDefault(); setOver(stage); }} onDragLeave={() => setOver(null)}
-                onDrop={(e) => { e.preventDefault(); setOver(null); const l = leads.find((x) => x.id === e.dataTransfer.getData("text/plain")); if (l) void move(l, stage); }}>
-                <div className="pipe-head"><b>{STAGE_LABEL[stage]}</b><span className="small muted">{col.length} · {moneyShort(sum(col))}</span></div>
-                {col.map((l) => (
-                  <div key={l.id} className={`lead${isMember(l) ? " member-job" : ""}`} draggable={window.matchMedia("(pointer: fine)").matches}
-                    onPointerDown={(e) => {
-                      if (e.pointerType === "mouse") return;
-                      const el = e.currentTarget;
-                      const timer = window.setTimeout(() => { el.draggable = true; el.style.touchAction = "none"; }, 450);
-                      const stop = () => { window.clearTimeout(timer); el.removeEventListener("pointerup", stop); el.removeEventListener("pointercancel", stop); };
-                      el.addEventListener("pointerup", stop);
-                      el.addEventListener("pointercancel", stop);
-                    }}
-                    onDragStart={(e) => e.dataTransfer.setData("text/plain", l.id)}
-                    onDragEnd={(e) => { e.currentTarget.draggable = window.matchMedia("(pointer: fine)").matches; e.currentTarget.style.touchAction = ""; }}
-                    onClick={() => setEdit(l)}>
-                    <div className="card-badges"><span className="bold">{l.name}</span><MemberMark customerId={l.customer_id} />{l.source === "Website form" && <span className="badge blue">Web</span>}{isMember(l) && (l.stage === "quote_sent" || Boolean(estimates.find((e) => e.id === l.estimate_id)?.schedule_note)) && <span className="badge good">Member request</span>}</div>
-                    <div className="small muted">{l.service || "No details"}</div>
-                    <div className="row between" style={{ marginTop: 6 }}><span className="small muted">{fmtDate(l.created_at)}</span><span className="bold num">{l.value_cents ? moneyShort(l.value_cents) : ""}</span></div>
-                    <div className="row wrap" style={{ marginTop: 8 }}>{actions(l)}</div>
+        <>
+          <div className="chips wrap">
+            {PIPELINE.map((st) => {
+              const n = pipeline.filter((l) => l.stage === st).length;
+              return <button key={st} className={`chip${stage === st ? " on" : ""}`} onClick={() => setStage(st)}>{STAGE_LABEL[st]} ({n})</button>;
+            })}
+          </div>
+          <div className="card flush">
+            {stageRows.length === 0 && <div className="empty">No leads in {STAGE_LABEL[stage]}</div>}
+            <div className="list">
+              {stageRows.map((l) => {
+                const act = actions(l);
+                const est = estimates.find((e) => e.id === l.estimate_id);
+                return (
+                  <div key={l.id} className={`list-item lead-row${isMember(l) ? " member-job" : ""}`} onClick={() => setEdit(l)}>
+                    <div className="grow">
+                      <div className="card-badges"><span className="bold">{l.name}</span><MemberMark customerId={l.customer_id} />{l.source === "Website form" && <span className="badge blue">Web</span>}{isMember(l) && (l.stage === "quote_sent" || Boolean(est?.schedule_note)) && <span className="badge good">Member request</span>}</div>
+                      <div className="small muted">{l.service || "No details"} · {fmtDate(l.created_at)}{l.value_cents ? ` · ${moneyShort(l.value_cents)}` : ""}</div>
+                      {l.stage === "quote_sent" && est?.status === "approved" && !est.job_id && <div className="small" style={{ color: "#067647", marginTop: 4 }}>Accepted, waiting for them to pick a time</div>}
+                    </div>
+                    <div className="lead-actions">{act.main}<KebabMenu items={act.items} label={`More actions for ${l.name}`} /></div>
                   </div>
-                ))}
-                {col.length === 0 && <div className="small muted" style={{ textAlign: "center", padding: 16 }}>No leads</div>}
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
       )}
 
       {tab === "work" && (

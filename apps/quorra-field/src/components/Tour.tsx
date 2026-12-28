@@ -2,9 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useNavigate } from "react-router-dom";
 import { useAuth, useData } from "../lib/app";
 import type { Feature } from "../lib/access";
-import { setTourTab } from "../lib/tourBus";
 
-interface Step { to: string; f?: Feature; owner?: boolean; tab?: string; chip?: string; title: string; text: string }
+interface Step { to: string; f?: Feature; owner?: boolean; title: string; text: string }
 const STEPS: Step[] = [
   { to: "/", title: "Welcome to Quorra Dispatch", text: "This is your home screen: what you earned today, this week and this month, plus your calendar. Here is a quick tour." },
   { to: "/leads", f: "leads", title: "Leads", text: "New requests from your website form land here. Move each one forward: contact, quote, accept, schedule." },
@@ -12,12 +11,11 @@ const STEPS: Step[] = [
   { to: "/jobs", f: "jobs", title: "Jobs", text: "Every scheduled visit lives here. Assign your crew, track the work and send on-my-way texts." },
   { to: "/invoices", f: "invoices", title: "Invoices and payments", text: "Turn a finished job into an invoice and take card, cash or check. Card payments go straight to your Stripe account." },
   { to: "/integrations", f: "settings", title: "Integrations", text: "Connect QuickBooks and Stripe so invoices and payments sync on their own." },
-  { to: "/settings", f: "settings", tab: "business", chip: "Business", title: "Settings: Business", text: "Your business name, logo, phone, address and tax rate. They show on every estimate, invoice and email." },
-  { to: "/settings", f: "settings", tab: "documents", chip: "Documents", title: "Settings: Documents", text: "Pick your invoice layout, turn the name or logo on and off, set where invoice numbers start, and choose your website lead form." },
-  { to: "/settings", f: "settings", tab: "emails", chip: "Emails", title: "Settings: Emails", text: "Choose how your emails look and edit the wording for reminders, quotes, invoices and nudges. They are sent as your business, with a live preview." },
-  { to: "/settings", f: "settings", tab: "schedule", chip: "Schedule and alerts", title: "Settings: Schedule and alerts", text: "Set the hours customers can book, including open 24/7, and how long before a visit you and your customer get reminders." },
-  { to: "/settings", f: "settings", owner: true, tab: "access", chip: "Access", title: "Settings: Access", text: "Choose what each role can see, so your crew only gets the screens they need." },
-  { to: "/settings", f: "settings", tab: "account", chip: "Account", title: "Settings: Account", text: "Your login, password and security. You can retake this tour any time from Support." },
+  { to: "/settings/business", f: "settings", title: "Settings: Business", text: "Your business name, logo, phone, address, tax rate, job types and open hours. They show on every estimate, invoice and email." },
+  { to: "/settings/booking", f: "settings", title: "Settings: Booking and leads", text: "Turn on online booking, choose which services and people customers can book, and set up the lead form for your website." },
+  { to: "/settings/documents", f: "settings", title: "Settings: Documents and emails", text: "Pick your invoice layout, set where invoice numbers start, and edit the wording of your quotes, invoices and reminders." },
+  { to: "/settings/team", f: "settings", owner: true, title: "Settings: Team and access", text: "Choose what each role can see, review the activity log, and set who gets alerts." },
+  { to: "/settings/account", f: "settings", title: "Settings: Account", text: "Your billing, login, password and support. You can retake this tour any time from Support." },
   { to: "/support", title: "Support", text: "Stuck or have an idea? Send us a message from the Support page, any time." },
 ];
 
@@ -26,14 +24,10 @@ export const resetTour = (email: string | null) => { try { localStorage.removeIt
 
 const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getBoundingClientRect().width > 0;
 function findTarget(s: Step): HTMLElement | null {
-  if (s.chip) {
-    const c = Array.from(document.querySelectorAll<HTMLElement>(".chips .chip")).find((x) => x.textContent?.trim().startsWith(s.chip!));
-    if (visible(c ?? null)) return c!;
-  }
-  const side = document.querySelector(`.side a[href$="#${s.to}"]`);
-  if (visible(side)) return side;
-  const tab = document.querySelector(`.tabbar a[href$="#${s.to}"]`);
-  if (visible(tab)) return tab;
+  const seg = "/" + s.to.split("/")[1];
+  const on = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel)).find((el) => visible(el) && (el.dataset.routes ?? "").split(" ").includes(seg)) ?? null;
+  const direct = on(".side a[data-routes]") ?? on(".tabbar a[data-routes]");
+  if (direct) return direct;
   const more = document.querySelector('.tabbar a[href$="#/more"]');
   return visible(more) ? more : null;
 }
@@ -76,8 +70,8 @@ export default function Tour() {
   if (i < 0 || !steps[i]) return null;
   const s = steps[i];
   const last = i === steps.length - 1;
-  const end = () => { try { localStorage.setItem(key(email), "1"); } catch { /* ignore */ } setTourTab(null); setI(-1); nav("/"); };
-  const go = (n: number) => { const t = steps[n]; setI(n); nav(t.to); setTourTab(t.tab ?? null); };
+  const end = () => { try { localStorage.setItem(key(email), "1"); } catch { /* ignore */ } setI(-1); nav("/"); };
+  const go = (n: number) => { const t = steps[n]; setI(n); nav(t.to); };
   const desktop = typeof window !== "undefined" && window.innerWidth >= 900;
   const style: React.CSSProperties = {};
   if (desktop && box) {

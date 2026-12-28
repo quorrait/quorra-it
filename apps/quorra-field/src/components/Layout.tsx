@@ -3,7 +3,8 @@ import AnnouncementBanner from "./AnnouncementBanner";
 import TapToPayAwareness from "./TapToPayAwareness";
 import FreeTimeNotice from "./FreeTimeNotice";
 import Tour from "./Tour";
-import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
+import SectionTabs from "./SectionTabs";
+import { NavLink, Outlet, useNavigate, useLocation, Link } from "react-router-dom";
 import { useEffect } from "react";
 import { applyStatusBar } from "../lib/native";
 import { Icon, useConfirm } from "./ui";
@@ -19,6 +20,7 @@ import { isManager, type Feature } from "../lib/access";
 import { showNavItem, sidebarRoleLine } from "../lib/accessGate";
 import type { GatedFeature } from "../lib/plans";
 import type { ReactNode } from "react";
+import { SECTIONS, SETTINGS_ROUTES, routeHit } from "../lib/navSections";
 
 interface NavItem { to: string; label: string; icon: ReactNode; end?: boolean; f?: Feature; gate?: GatedFeature; manager?: boolean }
 
@@ -43,40 +45,20 @@ function AppBarBrand({ loading, name, logo }: { loading: boolean; name: string; 
   );
 }
 
-const LINKS: NavItem[] = [
-  { to: "/", label: "Home", icon: Icon.home, end: true },
-  { f: "calendar", to: "/calendar", label: "Calendar", icon: Icon.cal },
-  { f: "jobs", to: "/jobs", label: "Jobs", icon: Icon.jobs },
-  { f: "invoices", to: "/invoices", label: "Invoices", icon: Icon.invoice },
-];
+/** Menu entries. "routes" lists every screen that belongs to the entry, so it stays highlighted on each of them. */
+interface MenuItem extends NavItem { routes: string[]; any?: Feature[] }
 
-export const GROUPS: { title: string; links: NavItem[] }[] = [
-  { title: "", links: LINKS.slice(0, 2) },
-  { title: "Sales", links: [
-    { f: "leads", to: "/leads", label: "Leads", icon: Icon.users, end: false },
-    { f: "estimates", to: "/estimates", label: "Estimates", icon: Icon.invoice, end: false },
-    { f: "pricebook", to: "/pricebook", label: "Price book", icon: Icon.card, end: false },
-    { f: "templates", to: "/templates", label: "Templates", icon: Icon.invoice, end: false },
-  ] },
-  { title: "Work", links: [
-    LINKS[2], LINKS[3],
-    { f: "plans", gate: "service_plans", to: "/service-plans", label: "Service plans", icon: Icon.cal, end: false },
-    { f: "plans", gate: "memberships", to: "/memberships", label: "Memberships", icon: Icon.card, end: false },
-    { f: "purchase_orders", gate: "purchase_orders", to: "/purchase-orders", label: "Purchase orders", icon: Icon.jobs, end: false },
-  ] },
-  { title: "Manage", links: [
-    { f: "customers", to: "/customers", label: "Customers", icon: Icon.users, end: false },
-    { f: "team", to: "/team", label: "Team", icon: Icon.users, end: false },
-    { f: "timesheets", gate: "timesheets", to: "/timesheets", label: "Timesheets", icon: Icon.cal, end: false },
-    { f: "reports", gate: "reports", to: "/reports", label: "Reports", icon: Icon.invoice, end: false },
-    { f: "import", to: "/import", label: "Import", icon: Icon.send, end: false },
-    { f: "settings", to: "/integrations", label: "Integrations", icon: Icon.plug, end: false },
-    { f: "settings", to: "/settings", label: "Settings", icon: Icon.gear, end: false },
-    { f: "billing", to: "/billing", label: "Billing", icon: Icon.card, end: false },
-    { to: "/export", label: "Export", icon: Icon.send, end: false, manager: true },
-    { to: "/support", label: "Support", icon: Icon.headset, end: false },
-  ] },
+const MENU: MenuItem[] = [
+  { to: "/", label: "Home", icon: Icon.home, end: true, routes: ["/"] },
+  { f: "calendar", to: "/calendar", label: "Calendar", icon: Icon.cal, routes: ["/calendar"] },
+  { f: "jobs", to: "/jobs", label: "Jobs", icon: Icon.jobs, routes: ["/jobs"] },
+  { f: "customers", to: "/customers", label: "Customers", icon: Icon.users, routes: ["/customers"] },
+  { to: "/leads", label: "Sales", icon: Icon.send, routes: SECTIONS[0].tabs.map((t) => t.to), any: SECTIONS[0].tabs.map((t) => t.f) },
+  { to: "/invoices", label: "Invoicing", icon: Icon.invoice, routes: SECTIONS[1].tabs.map((t) => t.to), any: SECTIONS[1].tabs.map((t) => t.f) },
+  { to: "/team", label: "Team", icon: Icon.cal, routes: SECTIONS[2].tabs.map((t) => t.to), any: SECTIONS[2].tabs.map((t) => t.f) },
 ];
+const SETTINGS_ITEM: MenuItem = { f: "settings", to: "/settings", label: "Settings", icon: Icon.gear, routes: SETTINGS_ROUTES };
+const PHONE_TABS = MENU.slice(0, 4);
 
 export default function Layout() {
   const { store, business, error, can, allows, me, viewAs, team, leads, locked, loading, roleReady, phase, subscription, paymentFailed, billingReady, billingError, refresh } = useData();
@@ -117,7 +99,18 @@ export default function Layout() {
     feature: l.f,
     allowed: l.f ? can(l.f) : true,
   });
-  const planLocked = (l: NavItem) => Boolean(l.gate && !allows(l.gate));
+  const planLocked = (_l: NavItem) => false;
+  const { pathname } = useLocation();
+  /** A section shows when the person can open at least one of its screens; it opens on the first one they can. */
+  const resolve = (m: MenuItem): MenuItem | null => {
+    if (!m.any) return mine(m) ? m : null;
+    const first = SECTIONS.flatMap((s) => s.tabs).filter((t) => m.routes.includes(t.to) && mine({ ...m, f: t.f })).map((t) => t.to)[0];
+    return first ? { ...m, to: first } : null;
+  };
+  const active = (m: MenuItem) => m.routes.some((r) => (r === "/" ? pathname === "/" : routeHit(pathname, r)));
+  const items = MENU.map(resolve).filter((m): m is MenuItem => Boolean(m));
+  const settingsItem = resolve(SETTINGS_ITEM);
+  const phoneItems = PHONE_TABS.map(resolve).filter((m): m is MenuItem => Boolean(m));
   return (
     <div className="shell">
       <aside className="side">
@@ -125,21 +118,21 @@ export default function Layout() {
           <img className="logo-mark side-logo" src={`${import.meta.env.BASE_URL}logo-mark-v2.png`} alt="" />
           {APP_NAME}
         </div>
-        {GROUPS.map((g) => ({ ...g, links: g.links.filter(mine) })).filter((g) => g.links.length).map((g) => (
-          <div key={g.title}>
-            {g.title && <div className="nav-sec">{g.title}</div>}
-            {g.links.map((l) => (
-              <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => `side-link${isActive ? " active" : ""}${planLocked(l) ? " locked" : ""}`}>
-                {l.icon}
-                {l.label}
-                {l.to === "/leads" && newLeads > 0 && <span className="nav-badge">{newLeads}</span>}
-                {planLocked(l) && <span className="nav-lock" title={isIOSNative() ? "Unavailable" : "Upgrade"}>{Icon.lock}</span>}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+        <div className="side-nav">
+          {items.map((l) => (
+            <Link key={l.label} to={l.to} data-routes={l.routes.join(" ")} aria-current={active(l) ? "page" : undefined} className={`side-link${active(l) ? " active" : ""}`}>
+              {l.icon}
+              {l.label}
+              {l.label === "Sales" && newLeads > 0 && <span className="nav-badge">{newLeads}</span>}
+            </Link>
+          ))}
+        </div>
+        <div className="side-bottom">
+          {settingsItem && <Link to={settingsItem.to} data-routes={settingsItem.routes.join(" ")} aria-current={active(settingsItem) ? "page" : undefined} className={`side-link${active(settingsItem) ? " active" : ""}`}>{settingsItem.icon}{settingsItem.label}</Link>}
+          {!settingsItem && <Link to="/support" data-routes="/support /account" className={`side-link${pathname === "/support" || pathname === "/account" ? " active" : ""}`}>{Icon.headset}Help and support</Link>}
         {hubAdmin && <NavLink to="/hub" className={({ isActive }) => `side-link${isActive ? " active" : ""}`}>{Icon.gear}Hub</NavLink>}
         {store.mode === "demo" && !isIOSNative() && <a className="side-link" href={PUBLIC_SITE_URL}>‹ Back to website</a>}
+        </div>
         <div className="side-foot">
           <div style={{ color: "#fff", fontWeight: 800, fontSize: 14 }}>{me.name}</div>
           <div>{sidebarRoleLine(roleReady, me.role, me.email)}</div>
@@ -165,6 +158,7 @@ export default function Layout() {
           {paymentFailed && subscription?.status === "past_due" && !isIOSNative() && <div className="error-banner">Payment failed. You have {graceDaysLeft(subscription?.past_due_since ?? null)} days of full access left, then 30 days to view and export, then the account is deleted. <Link to="/billing">Update billing</Link>.</div>}
           {phase === "reviewer" && subscription?.status === "past_due" && !isIOSNative() && <div className="error-banner">You can view and export your data until {reviewerEndsAt(subscription?.past_due_since ?? null).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}. Then the account and its data will be deleted. Pay to restore full access. <Link to="/billing">Update billing</Link>{isManager(me.role) && <> · <Link to="/export">Export</Link></>}.</div>}
           {error && <div className="error-banner">{error}</div>}
+          <SectionTabs />
           <Outlet />
           <FreeTimeNotice />
           <TapToPayAwareness />
@@ -174,16 +168,16 @@ export default function Layout() {
       </div>
 
       <nav className="tabbar" aria-label="Main">
-        {LINKS.filter(mine).map((l) => (
-          <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => `tab${isActive ? " active" : ""}`}>
+        {phoneItems.map((l) => (
+          <Link key={l.label} to={l.to} data-routes={l.routes.join(" ")} className={`tab${active(l) ? " active" : ""}`}>
             {l.icon}
             {l.label}
-          </NavLink>
+          </Link>
         ))}
         {!locked && (
           <NavLink to="/more" className={({ isActive }) => `tab${isActive ? " active" : ""}`}>
             {Icon.more}
-            More
+            Menu
           </NavLink>
         )}
       </nav>

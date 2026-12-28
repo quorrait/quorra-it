@@ -27,7 +27,7 @@ export function SaveAllProvider({ children }: { children: ReactNode }) {
       <button className="btn primary" disabled={!dirty || busy} onClick={() => void saveAll()}>{busy ? "Saving..." : "Save changes"}</button>
     </div>
   );
-  return <Ctx.Provider value={set}>{bar("top")}{children}{bar("bottom")}</Ctx.Provider>;
+  return <Ctx.Provider value={set}>{dirty && bar("top")}{children}</Ctx.Provider>;
 }
 
 /** Registers a card's dirty state and save function with the page's Save button. */
