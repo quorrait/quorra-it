@@ -45,8 +45,12 @@ update public.customers c
 set
   first_name = s.first_name,
   last_name = s.last_name
-from public.split_customer_name(c.name) s
-where c.first_name = '' and c.last_name = '';
+from (
+  select cu.id as cid, p.first_name, p.last_name
+  from public.customers cu
+  cross join lateral public.split_customer_name(cu.name) p
+) s
+where s.cid = c.id and c.first_name = '' and c.last_name = '';
 
 -- Keep name, first_name, and last_name in step. A save that only sends name
 -- still fills the parts. A save that sends the parts rewrites name.
