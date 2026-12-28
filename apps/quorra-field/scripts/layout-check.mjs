@@ -51,7 +51,7 @@ const STATIC_ROUTES = [
 const DETAIL_PATTERNS = [/^\/jobs\/[^/]+$/, /^\/jobs\/[^/]+\/checklist$/, /^\/invoices\/[^/]+$/, /^\/estimates\/[^/]+$/];
 
 let server = null;
-const stopServer = () => { try { if (server) process.kill(-server.pid); } catch { /* already gone */ } };
+const stopServer = () => { try { if (server) { if (process.platform === "win32") server.kill(); else process.kill(-server.pid); } } catch { /* already gone */ } };
 let base = process.env.BASE_URL;
 async function ensureServer() {
   if (base) return;
