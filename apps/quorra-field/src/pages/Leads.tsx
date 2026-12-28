@@ -87,7 +87,7 @@ export default function Leads() {
   const [tab, setTab] = useState<Tab>("pipeline");
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<Lead | "new" | null>(null);
-  const [stage, setStage] = useState<LeadStage>("new");
+  const [picked, setPicked] = useState<LeadStage | null>(null);
   const [quote, setQuote] = useState<{ lead: Lead; customerId: string; fromButton: boolean } | null>(null);
   const [schedule, setSchedule] = useState<{ lead: Lead; customerId: string } | null>(null);
   const [decline, setDecline] = useState<Lead | null>(null);
@@ -148,6 +148,8 @@ export default function Leads() {
   const declined = leads.filter((l) => l.stage === "declined" && hit(l));
   const sum = (a: Lead[]) => a.reduce((s, l) => s + l.value_cents, 0);
   const won = work.length + completed.length;
+  // Open on the first stage that has leads, unless one was picked.
+  const stage: LeadStage = picked ?? PIPELINE.find((st) => pipeline.some((l) => l.stage === st)) ?? "new";
   const stageRows = membersFirst(pipeline.filter((l) => l.stage === stage), isMember);
   const rate = won + declined.length ? Math.round((won / (won + declined.length)) * 100) : null;
 
@@ -204,7 +206,7 @@ export default function Leads() {
           <div className="chips wrap">
             {PIPELINE.map((st) => {
               const n = pipeline.filter((l) => l.stage === st).length;
-              return <button key={st} className={`chip${stage === st ? " on" : ""}`} onClick={() => setStage(st)}>{STAGE_LABEL[st]} ({n})</button>;
+              return <button key={st} className={`chip${stage === st ? " on" : ""}`} onClick={() => setPicked(st)}>{STAGE_LABEL[st]} ({n})</button>;
             })}
           </div>
           <div className="card flush">

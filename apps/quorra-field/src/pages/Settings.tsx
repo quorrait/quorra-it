@@ -56,6 +56,8 @@ export function More() {
       </div>
       <div className="card flush">
         <Link to="/support" className="row-link"><span className="ti-sm">{Icon.headset}</span><div className="grow"><div className="tt">Help and support</div><div className="ts">Questions, ideas and the app tour</div></div>›</Link>
+        {!can("settings") && can("import") && <Link to="/import" className="row-link">{Icon.send}<div className="grow"><div className="tt">Import</div><div className="ts">Bring in customers and jobs from a file</div></div>›</Link>}
+        {!can("settings") && <Link to="/account" className="row-link">{Icon.lock}<div className="grow"><div className="tt">Account and password</div><div className="ts">Sign-in and password</div></div>›</Link>}
         {tapToPayOffer() === "ready" && <Link to="/tap-to-pay" className="row-link">{Icon.card}<div className="grow"><div className="tt">{tapToPayProductName()}</div></div>›</Link>}
         {hubAdmin && <Link to="/hub" className="row-link">{Icon.gear}<div className="grow"><div className="tt">Hub</div></div>›</Link>}
       </div>

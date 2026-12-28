@@ -129,7 +129,9 @@ export default function Layout() {
         </div>
         <div className="side-bottom">
           {settingsItem && <Link to={settingsItem.to} data-routes={settingsItem.routes.join(" ")} aria-current={active(settingsItem) ? "page" : undefined} className={`side-link${active(settingsItem) ? " active" : ""}`}>{settingsItem.icon}{settingsItem.label}</Link>}
-          {!settingsItem && <Link to="/support" data-routes="/support /account" className={`side-link${pathname === "/support" || pathname === "/account" ? " active" : ""}`}>{Icon.headset}Help and support</Link>}
+          {!settingsItem && can("import") && <Link to="/import" data-routes="/import" className={`side-link${pathname === "/import" ? " active" : ""}`}>{Icon.send}Import</Link>}
+          {!settingsItem && <Link to="/account" data-routes="/account" className={`side-link${pathname === "/account" ? " active" : ""}`}>{Icon.lock}Account and password</Link>}
+          {!settingsItem && <Link to="/support" data-routes="/support" className={`side-link${pathname === "/support" ? " active" : ""}`}>{Icon.headset}Help and support</Link>}
         {hubAdmin && <NavLink to="/hub" className={({ isActive }) => `side-link${isActive ? " active" : ""}`}>{Icon.gear}Hub</NavLink>}
         {store.mode === "demo" && !isIOSNative() && <a className="side-link" href={PUBLIC_SITE_URL}>‹ Back to website</a>}
         </div>
