@@ -6,6 +6,7 @@ import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { notifyAccount } from "../_shared/alert.ts";
 import { admin, billingActive, handler, HttpError, json } from "../_shared/util.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
+import { syncCustomerContactQuietly } from "../_shared/quoSyncRun.ts";
 
 const clip = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
@@ -67,7 +68,7 @@ handler(async (req) => {
     throw new HttpError(500, "Server error");
   }
 
-  const { data: job } = await db.from("jobs").select("id,title,assigned_to,start_at").eq("id", jobId).maybeSingle();
+  const { data: job } = await db.from("jobs").select("id,title,assigned_to,start_at,customer_id").eq("id", jobId).maybeSingle();
   const when = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(start));
   await notifyAccount(db, biz.owner_id, {
     title: `Booked: ${job?.title ?? "Visit"} for ${name}`,
@@ -75,5 +76,9 @@ handler(async (req) => {
     link: job?.id ? `/jobs/${job.id}` : "/jobs",
   });
   if (job?.id) await syncJobToGoogle(biz.owner_id, job.id);
+  // Booking already succeeded. A Quo miss is logged and queued, not returned to the customer.
+  if (typeof job?.customer_id === "string" && job.customer_id) {
+    try { await syncCustomerContactQuietly(biz.owner_id, job.customer_id); } catch (e) { console.error("quo contact booking", e); }
+  }
   return json({ ok: true, scheduled_for: start, assigned_to: job?.assigned_to ?? "", job_id: job?.id ?? jobId });
 });

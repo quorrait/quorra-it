@@ -102,6 +102,8 @@ handler(async (req) => {
   if (!custId) {
     const created = await qbo(conn, "POST", "customer", {
       DisplayName: cust.name,
+      GivenName: cust.first_name || undefined,
+      FamilyName: cust.last_name || undefined,
       PrimaryEmailAddr: cust.email ? { Address: cust.email } : undefined,
       PrimaryPhone: cust.phone ? { FreeFormNumber: cust.phone } : undefined,
       BillAddr: cust.address ? { Line1: cust.address } : undefined,

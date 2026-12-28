@@ -6,6 +6,7 @@ import { Icon, Sheet, useToast } from "./ui";
 import { useData } from "../lib/app";
 import type { Customer, Invoice, PayMethod } from "../lib/types";
 import { money } from "../lib/money";
+import { fromDateInput, toInputDate } from "../lib/dates";
 import { TAP_TO_PAY_ADMIN_MESSAGE, canAcceptTapToPayTerms, tapToPayBlocker, tapToPayDeviceBlocker, tapToPayMessage, tapToPayOffer, tapToPayProductName } from "../lib/tapToPay";
 import { cancelTapToPay, collectTapToPay, phoneHasNfc, tapToPayTermsLinked } from "../lib/terminalPay";
 import { TapToPayOnboarding } from "./TapToPayOnboarding";
@@ -96,16 +97,18 @@ export function ManualPaySheet({ invoice, balance, onClose }: { invoice: Invoice
   const toast = useToast();
   const [method, setMethod] = useState<PayMethod>("cash");
   const [amount, setAmount] = useState((balance / 100).toFixed(2));
+  const [paidOn, setPaidOn] = useState(toInputDate(new Date()));
   const [busy, setBusy] = useState(false);
 
   async function save() {
     const cents = Math.round(parseFloat(amount) * 100);
     if (!cents || cents <= 0) return toast("Enter an amount");
     if (cents > balance) return toast(`That's more than the ${money(balance)} due`);
+    if (!paidOn) return toast("Pick the payment date");
     setBusy(true);
     try {
       if (invoice.status === "draft") await store.saveInvoice({ ...invoice, status: "sent" });
-      await store.recordPayment({ invoice_id: invoice.id, amount_cents: cents, method });
+      await store.recordPayment({ invoice_id: invoice.id, amount_cents: cents, method, paid_at: fromDateInput(paidOn) });
       if (cents === balance && invoice.job_id) {
         // Paid in full: the job is done and the work order leaves the list (the database does this too).
         // A required checklist or a required end-of-job answer keeps the job open.
@@ -137,6 +140,10 @@ export function ManualPaySheet({ invoice, balance, onClose }: { invoice: Invoice
         <label className="field">
           <span>Amount received (balance due {money(balance)})</span>
           <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Payment date</span>
+          <input className="input" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
         </label>
         <div className="sheet-actions">
           <button className="btn good block" onClick={save} disabled={busy}>{busy ? "Saving..." : "Mark paid"}</button>

@@ -37,7 +37,7 @@ const ITEMS: Item[] = [
   { id: "gusto", name: "Gusto", what: "Send timesheets to payroll.", color: "#f45d48", mark: "g", live: false, slug: "gusto", cat: "Payroll" },
   { id: "mailchimp", name: "Mailchimp", what: "Add customers to email campaigns.", color: "#ffe01b", mark: "M", live: false, slug: "mailchimp", cat: "Marketing" },
   { id: "sheets", name: "Google Sheets", what: "Export customers, jobs and invoices automatically.", color: "#0f9d58", mark: "Sh", live: false, slug: "googlesheets", cat: "Reporting" },
-  { id: "quo", name: "Quo", what: "Text customers from your Quo business number.", color: "#5B4DFF", mark: "Q", live: true, cat: "Texting" },
+  { id: "quo", name: "Quo", what: "Text customers from your Quo number and keep their contacts in sync.", color: "#5B4DFF", mark: "Q", live: true, cat: "Texting" },
 ];
 
 /** Every app Quorra Dispatch connects to, as a grid. Tap a card to connect it. */
@@ -199,7 +199,7 @@ function QuoPanel({ manager }: { manager: boolean }) {
 
   return (
     <div className="stack">
-      <p className="small muted">Texts you start ask whether to use this phone or your Quo number. Reminders, booking confirmations, nudges and reschedule texts use the Quo number when it is connected.</p>
+      <p className="small muted">Texts you start ask whether to use this phone or your Quo number. Reminders, booking confirmations, nudges and reschedule texts use the Quo number when it is connected. Adding or editing a customer also creates or updates that person in Quo.</p>
       {problem && <div className="error-banner" style={{ margin: 0 }}>{problem}</div>}
       {status?.connected && status.phoneNumber && !numbers && (
         <div className="stack">
@@ -207,7 +207,7 @@ function QuoPanel({ manager }: { manager: boolean }) {
           <div>Sending from <b>{status.phoneNumber}</b></div>
           <div className="card stack" style={{ background: "#f8fafc" }}>
             <div className="bold">Customer names in Quo</div>
-            <p className="small muted" style={{ margin: 0 }}>Adding or editing a customer updates their name, phone and email on the matching Quo contact. This sends people already in Quorra.</p>
+            <p className="small muted" style={{ margin: 0 }}>Adding or editing a customer updates their first name, last name, phone and email on the matching Quo contact. This sends people already in Quorra.</p>
             {(pendingSync > 0 || failedSync > 0) && <p className="small muted" style={{ margin: 0 }}>{pendingSync > 0 ? `${pendingSync} still waiting to update in Quo. ` : ""}{failedSync > 0 ? `${failedSync} could not be updated. Saving them again tries once more.` : ""}</p>}
             <button className="btn" disabled={busy === "quo-sync"} onClick={() => void run("quo-sync", async () => {
               let cursor: string | null = null;

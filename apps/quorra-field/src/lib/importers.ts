@@ -1,5 +1,6 @@
 import type { Store } from "./store";
 import type { Customer, Invoice, Job, LeadStage, PriceCategory, Role } from "./types";
+import { splitCustomerName } from "./customerName";
 
 export type EntityKey = "customers" | "price_items" | "leads" | "jobs" | "team" | "invoices";
 
@@ -45,7 +46,7 @@ const findCustomer = (ctx: Ctx, name: string) => ctx.customers.find((c) => norm(
 async function ensureCustomer(ctx: Ctx, name: string, extra: Partial<Customer> = {}) {
   let c = findCustomer(ctx, name);
   if (!c) {
-    c = await ctx.store.saveCustomer({ name: name.trim(), phone: extra.phone ?? "", email: extra.email ?? "", address: extra.address ?? "", notes: "" });
+    c = await ctx.store.saveCustomer({ name: name.trim(), ...splitCustomerName(name), phone: extra.phone ?? "", email: extra.email ?? "", address: extra.address ?? "", notes: "" });
     ctx.customers.push(c);
   }
   return c;
@@ -70,7 +71,7 @@ export const ENTITIES: Entity[] = [
     build(r, ctx) {
       if (!r.name?.trim()) return { error: "Missing name" };
       const dup = ctx.customers.some((c) => (r.email && c.email && c.email.toLowerCase() === r.email.toLowerCase()) || norm(c.name) === norm(r.name));
-      return { value: { name: r.name.trim(), phone: r.phone ?? "", email: r.email ?? "", address: r.address ?? "", notes: r.notes ?? "" }, dup };
+      return { value: { name: r.name.trim(), ...splitCustomerName(r.name), phone: r.phone ?? "", email: r.email ?? "", address: r.address ?? "", notes: r.notes ?? "" }, dup };
     },
     async save(v, ctx) { const c = await ctx.store.saveCustomer(v as never); ctx.customers.push(c); },
   },

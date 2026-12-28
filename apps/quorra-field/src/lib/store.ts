@@ -20,7 +20,7 @@ export interface Store {
   saveInvoice(i: New<Invoice>): Promise<Invoice>;
 
   listPayments(): Promise<Payment[]>;
-  recordPayment(p: { invoice_id: string; amount_cents: number; method: PayMethod }): Promise<Payment>;
+  recordPayment(p: { invoice_id: string; amount_cents: number; method: PayMethod; paid_at?: string }): Promise<Payment>;
 
   /** Generic access for the newer collections (estimates, leads, team, ...). */
   listRows<K extends CollectionName>(name: K): Promise<Collections[K][]>;

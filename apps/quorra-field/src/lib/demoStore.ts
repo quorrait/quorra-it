@@ -6,6 +6,7 @@ import { type Store, uid } from "./store";
 import { addDays, startOfDay } from "./dates";
 import { invoiceTotals, amountPaid } from "./money";
 import { checklistBlockMessage, closeoutBlockMessage, closeoutQuestions, jobBuildsReport } from "./checklist";
+import { normalizeCustomerNames, splitCustomerName } from "./customerName";
 
 const KEY = "quorra-field-demo-v7";
 
@@ -46,7 +47,7 @@ function seed(): DB {
     ["Blue Door Bakery", "(916) 555-0133", "hello@bluedoorbakery.example.com", "310 Lincoln Way, Auburn, CA"],
     ["Dave Okafor", "(916) 555-0188", "dave.okafor@example.com", "63 Twelve Bridges Dr, Lincoln, CA"],
     ["Carol Jennings", "(916) 555-0151", "carol.j@example.com", "804 Granite Dr, Granite Bay, CA"],
-  ].map(([name, phone, email, address]) => ({ id: uid(), name, phone, email, address, notes: "" }));
+  ].map(([name, phone, email, address]) => ({ id: uid(), name, ...splitCustomerName(name), phone, email, address, notes: "" }));
 
   const catalog: { title: string; items: LineItem[]; hrs: number }[] = [
     { title: "AC not cooling - diagnostic + repair", hrs: 2, items: [{ description: "Diagnostic visit", qty: 1, unit_cents: 12900 }, { description: "Capacitor replacement", qty: 1, unit_cents: 18500 }, { description: "Labor (hrs)", qty: 1.5, unit_cents: 12500 }] },
@@ -98,6 +99,7 @@ function seed(): DB {
         customer_id: c.id,
         title: t.title,
         description: "",
+        private_notes: "",
         address: c.address,
         status,
         start_at: start.toISOString(),
@@ -378,7 +380,7 @@ export function createDemoStore(): Store {
       return wait([...db.customers].sort((a, b) => a.name.localeCompare(b.name)));
     },
     async saveCustomer(c) {
-      const out = upsert(db.customers, c);
+      const out = upsert(db.customers, normalizeCustomerNames(c));
       save();
       return wait(out);
     },
@@ -440,7 +442,7 @@ export function createDemoStore(): Store {
         });
         if (blocked) throw new Error(blocked);
       }
-      const pay: Payment = { id: uid(), paid_at: new Date().toISOString(), ...p };
+      const pay: Payment = { id: uid(), invoice_id: p.invoice_id, amount_cents: p.amount_cents, method: p.method, paid_at: p.paid_at || new Date().toISOString() };
       db.payments.push(pay);
       if (inv && amountPaid(inv.id, db.payments) >= invoiceTotals(inv).total) {
         inv.status = "paid";

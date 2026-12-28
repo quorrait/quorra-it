@@ -33,7 +33,8 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
 }) {
   const { store, customers, estimates, business, priceItems, jobs, tierTemplates, can, allows, membershipPlans, refresh } = useData();
   const toast = useToast();
-  const [newName, setNewName] = useState("");
+  const [newFirst, setNewFirst] = useState("");
+  const [newLast, setNewLast] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [cust, setCust] = useState(estimate?.customer_id ?? customerId ?? customers[0]?.id ?? "");
   const { member, apply, ruleKey } = useMemberPricing(cust);
@@ -125,7 +126,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
   async function save() {
     if (!cust) return toast("Pick a customer");
     if (!estimate && !(await guard(customers.find((x) => x.id === cust)))) return;
-    if (cust === "__new__" && !newName.trim()) return toast("Add the customer's name");
+    if (cust === "__new__" && !`${newFirst} ${newLast}`.trim()) return toast("Add the customer's first or last name");
     if (!title.trim()) return toast("Give the estimate a title");
     if (!tierOn && items.length === 0) return toast("Add at least one line item");
     if (tierOn && TIER_IDS.some((id) => rowsToItems(tierRows[id]).length === 0)) return toast("Each option needs at least one line item");
@@ -134,7 +135,7 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
     setBusy(true);
     try {
       let cid = cust;
-      if (cid === "__new__") cid = (await store.saveCustomer({ name: newName.trim(), phone: newPhone.trim(), email: "", address: "", notes: "" })).id;
+      if (cid === "__new__") cid = (await store.saveCustomer({ first_name: newFirst.trim(), last_name: newLast.trim(), name: `${newFirst} ${newLast}`.trim(), phone: newPhone.trim(), email: "", address: "", notes: "" })).id;
       const tiers = tierOn ? TIER_IDS.map((id) => ({ id, name: tierName[id].trim() || TIER_LABEL[id], summary: tierNote[id].trim(), items: rowsToItems(tierRows[id]), ...(tierImage[id] ? { image: tierImage[id] } : {}) })) : null;
       // Until the tech sends one option, the estimate list shows the recommended price.
       // A quote already sent keeps the price the customer has.
@@ -195,7 +196,8 @@ export default function EstimateForm({ estimate, customerId, title: defaultTitle
         )}
         {!estimate && cust === "__new__" && (
           <div className="grid2 stack-sm">
-            <Field label="Customer name"><input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Jane Smith" /></Field>
+            <Field label="First name"><input className="input" value={newFirst} onChange={(e) => setNewFirst(e.target.value)} placeholder="Jane" /></Field>
+            <Field label="Last name"><input className="input" value={newLast} onChange={(e) => setNewLast(e.target.value)} placeholder="Smith" /></Field>
             <Field label="Phone"><input className="input" type="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="(916) 555-0100" /></Field>
           </div>
         )}
