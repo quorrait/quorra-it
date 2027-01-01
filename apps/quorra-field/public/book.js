@@ -8,6 +8,7 @@
   var bar = document.getElementById("bar");
   var bizEl = document.getElementById("biz");
   var phoneEl = document.getElementById("phone");
+  var ALLOWED_TYPES = { "image/jpeg": 1, "image/png": 1, "image/webp": 1, "image/heic": 1, "application/pdf": 1 };
 
   var state = {
     tz: "America/Los_Angeles",
@@ -28,11 +29,13 @@
     day: "",
     slot: null,
     files: [],
+    fileError: "",
     form: { name: "", phone: "", address: "", email: "", notes: "" },
     stop: null,
     done: null,
     error: "",
     loading: false,
+    slotsStale: false,
   };
 
   function rememberDetails() {
@@ -70,6 +73,19 @@
       return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
     });
   }
+  function isStreetAddress(value) {
+    var text = String(value || "").trim();
+    if (!text) return false;
+    if (/^\d{5}(?:-\d{4})?$/.test(text)) return false;
+    if (/^[\d\s,.-]+$/.test(text)) return false;
+    return /[A-Za-z]/.test(text);
+  }
+  function fileAllowed(file) {
+    var type = String(file.type || "").toLowerCase();
+    var name = String(file.name || "").toLowerCase();
+    if (ALLOWED_TYPES[type]) return true;
+    return /\.(jpe?g|png|webp|heic|heif|pdf)$/.test(name);
+  }
   function steps() {
     var list = [];
     if (state.hasZip) list.push("zip");
@@ -85,6 +101,12 @@
     var pct = state.done ? 100 : Math.round(((state.step + 1) / n) * 100);
     bar.style.width = pct + "%";
     backBtn.hidden = !!state.done || (state.step === 0 && !state.stop);
+  }
+  function focusHeading() {
+    var heading = app.querySelector("h1");
+    if (!heading) return;
+    heading.setAttribute("tabindex", "-1");
+    heading.focus();
   }
   function setBrand(b) {
     var incoming = b || {};
@@ -108,12 +130,15 @@
   function showError(text) {
     state.error = text || "";
     var box = document.getElementById("out");
-    if (box) { box.className = "msg err"; box.textContent = state.error; }
+    if (box) { box.className = "msg err"; box.setAttribute("role", "alert"); box.textContent = state.error; }
   }
   function callButton(label) {
     var shown = phoneDisplay(state.business.phone);
     if (!shown) return "";
     return '<a class="call" href="' + esc(telHref(state.business.phone)) + '">' + esc(label.replace("%s", shown)) + "</a>";
+  }
+  function stopAnswerSelected() {
+    return state.screening.some(function (q) { return q.stop_on && state.answers[q.id] === q.stop_on; });
   }
 
   function renderStop() {
@@ -122,6 +147,7 @@
     var body = state.stop.message;
     var action = state.stop.kind === "zip" ? "Call or text %s" : "Call %s now";
     app.innerHTML = '<div class="stop"><h1>' + esc(title) + "</h1><p class=\"lead\">" + esc(body) + "</p>" + callButton(action) + "</div>";
+    focusHeading();
   }
 
   function renderDone() {
@@ -143,6 +169,7 @@
       "</div>" +
       (phone ? '<p class="lead">Need to change anything? Call or text <a class="phone" href="' + esc(telHref(d.business_phone || state.business.phone)) + '">' + esc(phone) + "</a>.</p>" : "") +
       "</div>";
+    focusHeading();
   }
 
   function renderZip() {
@@ -151,11 +178,10 @@
       '<p class="lead">We will check that we serve your area.</p>' +
       '<label>ZIP code<input class="zip" id="zip" inputmode="numeric" autocomplete="postal-code" maxlength="10" value="' + esc(state.zip) + '" /></label>' +
       '<button class="go" id="go" type="button">Check availability →</button>' +
-      '<div id="out" class="msg" role="status"></div>';
-    var input = document.getElementById("zip");
-    input.focus();
+      '<div id="out" class="msg" role="alert"></div>';
+    focusHeading();
     document.getElementById("go").onclick = checkZip;
-    input.addEventListener("keydown", function (e) { if (e.key === "Enter") checkZip(); });
+    document.getElementById("zip").addEventListener("keydown", function (e) { if (e.key === "Enter") checkZip(); });
   }
 
   function checkZip() {
@@ -187,18 +213,18 @@
 
   function renderService() {
     var cards = state.services.map(function (s) {
-      var on = state.service && state.service.id === s.id ? " on" : "";
+      var on = state.service && state.service.id === s.id;
       var price = s.booking_price_label ? '<span class="price">' + esc(s.booking_price_label) + "</span>" : "";
       var mins = s.duration_minutes || state.jobMinutes;
       var desc = s.booking_description ? '<p class="desc">' + esc(s.booking_description) + "</p>" : "";
-      return '<button class="svc' + on + '" type="button" data-id="' + esc(s.id) + '"><span class="svc-name">' + esc(s.name) + '</span><span class="svc-meta"><span>' + mins + " min</span>" + price + "</span>" + desc + "</button>";
+      return '<button class="svc' + (on ? " on" : "") + '" type="button" data-id="' + esc(s.id) + '" aria-pressed="' + (on ? "true" : "false") + '"><span class="svc-name">' + esc(s.name) + '</span><span class="svc-meta"><span>' + mins + " min</span>" + price + "</span>" + desc + "</button>";
     }).join("");
     app.innerHTML =
       "<h1>What do you need?</h1>" +
       '<p class="lead">Pick a service to see open times.</p>' +
       '<div class="stack">' + (cards || "<p class=\"lead\">No services are open for booking.</p>") + "</div>" +
       '<button class="go" id="go" type="button"' + (state.service ? "" : " disabled") + ">Continue →</button>" +
-      '<div id="out" class="msg" role="status"></div>';
+      '<div id="out" class="msg" role="alert"></div>';
     Array.prototype.forEach.call(app.querySelectorAll(".svc"), function (btn) {
       btn.onclick = function () {
         var id = btn.getAttribute("data-id");
@@ -206,13 +232,14 @@
         render();
       };
     });
-    document.getElementById("go").onclick = loadSlots;
+    document.getElementById("go").onclick = function () { loadSlots(false); };
+    focusHeading();
   }
 
   function demoSlots() {
     var out = [];
     var start = new Date();
-    start.setDate(start.getDate() + (state.nextDayOnly ? 1 : 1));
+    start.setDate(start.getDate() + 1);
     start.setHours(8, 0, 0, 0);
     for (var d = 0; d < 5; d++) {
       var day = new Date(start.getTime() + d * 86400000);
@@ -240,41 +267,51 @@
     return hr + ":00 " + (h >= 12 ? "PM" : "AM");
   }
 
-  function loadSlots() {
+  function loadSlots(stayOnTime) {
     if (!state.service) return showError("Please pick a service.");
     if (demo) {
       state.slots = demoSlots();
       state.day = "";
       state.slot = null;
-      state.step += 1;
+      state.slotsStale = false;
+      if (!stayOnTime) state.step += 1;
       return render();
     }
     var url = API + "/book-view?k=" + encodeURIComponent(key) + "&slots=1&job_type_id=" + encodeURIComponent(state.service.id);
     if (state.zip) url += "&zip=" + encodeURIComponent(state.zip);
     fetch(url, { headers: headers() })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Could not load times"); return j; }); })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || "Could not load times"), j); return j; }); })
       .then(function (d) {
         state.slots = d.slots || [];
         state.tz = d.tz || state.tz;
         state.day = "";
         state.slot = null;
-        state.step += 1;
+        state.slotsStale = false;
+        if (!stayOnTime) state.step += 1;
         render();
       })
-      .catch(function (e) { showError(e.message || "Could not load times"); });
+      .catch(function (e) {
+        if (e.code === "out_of_area") {
+          state.stop = { kind: "zip", message: e.out_of_area_message || e.message || state.outOfArea };
+          render();
+          return;
+        }
+        showError(e.message || "Could not load times");
+      });
   }
 
   function renderScreening() {
     var html = "<h1>A couple of quick questions</h1><p class=\"lead\">This helps us send the right person.</p>";
-    state.screening.forEach(function (q) {
+    state.screening.forEach(function (q, i) {
       var ans = state.answers[q.id] || "";
-      html += '<div class="q"><p>' + esc(q.question) + '</p><div class="yn">' +
-        '<button class="pill' + (ans === "yes" ? " on" : "") + '" type="button" data-id="' + esc(q.id) + '" data-ans="yes">Yes</button>' +
-        '<button class="pill' + (ans === "no" ? " on" : "") + '" type="button" data-id="' + esc(q.id) + '" data-ans="no">No</button>' +
+      var qid = "q-" + i;
+      html += '<div class="q"><p id="' + qid + '">' + esc(q.question) + '</p><div class="yn" role="group" aria-labelledby="' + qid + '">' +
+        '<button class="pill' + (ans === "yes" ? " on" : "") + '" type="button" data-id="' + esc(q.id) + '" data-ans="yes" aria-pressed="' + (ans === "yes" ? "true" : "false") + '">Yes</button>' +
+        '<button class="pill' + (ans === "no" ? " on" : "") + '" type="button" data-id="' + esc(q.id) + '" data-ans="no" aria-pressed="' + (ans === "no" ? "true" : "false") + '">No</button>' +
         "</div></div>";
     });
-    var ready = state.screening.every(function (q) { return state.answers[q.id] === "yes" || state.answers[q.id] === "no"; });
-    html += '<button class="go" id="go" type="button"' + (ready ? "" : " disabled") + ">Continue →</button><div id=\"out\" class=\"msg\" role=\"status\"></div>";
+    var ready = state.screening.every(function (q) { return state.answers[q.id] === "yes" || state.answers[q.id] === "no"; }) && !stopAnswerSelected();
+    html += '<button class="go" id="go" type="button"' + (ready ? "" : " disabled") + ">Continue →</button><div id=\"out\" class=\"msg\" role=\"alert\"></div>";
     app.innerHTML = html;
     Array.prototype.forEach.call(app.querySelectorAll(".pill"), function (btn) {
       btn.onclick = function () {
@@ -289,7 +326,8 @@
       };
     });
     var go = document.getElementById("go");
-    if (go) go.onclick = function () { state.step += 1; render(); };
+    if (go) go.onclick = function () { if (!stopAnswerSelected()) { state.step += 1; render(); } };
+    focusHeading();
   }
 
   function dayKey(iso) {
@@ -314,18 +352,19 @@
     var dayBtns = days.map(function (d) {
       var sample = state.slots.filter(function (s) { return dayKey(s.start) === d; })[0];
       var lab = dayLabel(sample.start);
-      return '<button class="day' + (state.day === d ? " on" : "") + '" type="button" data-day="' + d + '"><small>' + esc(lab.dow) + "</small>" + esc(lab.day) + "</button>";
+      var on = state.day === d;
+      return '<button class="day' + (on ? " on" : "") + '" type="button" data-day="' + d + '" aria-pressed="' + (on ? "true" : "false") + '"><small>' + esc(lab.dow) + "</small>" + esc(lab.day) + "</button>";
     }).join("");
     var slots = state.slots.filter(function (s) { return dayKey(s.start) === state.day; }).map(function (s) {
-      var on = state.slot && state.slot.start === s.start ? " on" : "";
-      return '<button class="slot' + on + '" type="button" data-start="' + esc(s.start) + '">' + esc(s.label) + "</button>";
+      var on = state.slot && state.slot.start === s.start;
+      return '<button class="slot' + (on ? " on" : "") + '" type="button" data-start="' + esc(s.start) + '" aria-pressed="' + (on ? "true" : "false") + '">' + esc(s.label) + "</button>";
     }).join("");
     app.innerHTML =
       "<h1>Pick a day and time</h1>" +
       '<p class="lead">' + (state.windowMinutes > 0 ? "Choose an arrival window that works for you." : "Choose an open time.") + "</p>" +
       (days.length ? '<div class="days">' + dayBtns + '</div><div class="stack" style="margin-top:12px">' + slots + "</div>" : '<p class="lead">No open times right now. Please call us.</p>') +
       '<button class="go" id="go" type="button"' + (state.slot ? "" : " disabled") + ">Continue →</button>" +
-      '<div id="out" class="msg" role="status"></div>';
+      '<div id="out" class="msg" role="alert"></div>';
     Array.prototype.forEach.call(app.querySelectorAll(".day"), function (btn) {
       btn.onclick = function () { state.day = btn.getAttribute("data-day"); state.slot = null; render(); };
     });
@@ -337,6 +376,7 @@
       };
     });
     document.getElementById("go").onclick = function () { if (state.slot) { state.step += 1; render(); } };
+    focusHeading();
   }
 
   function summaryText() {
@@ -348,55 +388,78 @@
     return (state.service ? state.service.name : "Visit") + (when ? " · " + when : "");
   }
 
+  function goToTimeStep() {
+    rememberDetails();
+    var list = steps();
+    state.step = list.indexOf("time");
+    if (state.slotsStale) {
+      state.slots = [];
+      loadSlots(true);
+      return;
+    }
+    render();
+  }
+
   function renderDetails() {
     var chips = state.files.map(function (f, i) {
       return '<div class="chip"><span>' + esc(f.name) + '</span><button type="button" data-i="' + i + '" aria-label="Remove file">×</button></div>';
     }).join("");
+    var zipBadge = state.zip ? '<div class="zip-badge">ZIP ' + esc(state.zip) + "</div>" : "";
+    var fileErr = state.fileError ? '<div class="msg err" role="alert">' + esc(state.fileError) + "</div>" : "";
     app.innerHTML =
       '<div class="summary"><div>' + esc(summaryText()) + '</div><button type="button" id="change">Change</button></div>' +
       "<h1>Your details</h1>" +
+      zipBadge +
       '<div class="fields">' +
       '<label>Your name<input id="name" autocomplete="name" value="' + esc(state.form.name) + '" /></label>' +
       '<label>Phone number<input id="phoneIn" type="tel" autocomplete="tel" value="' + esc(state.form.phone) + '" /></label>' +
-      '<label>Street address<input id="address" autocomplete="street-address" value="' + esc(state.form.address || state.zip) + '" /></label>' +
+      '<label>Street address<input id="address" autocomplete="street-address" value="' + esc(state.form.address) + '" /></label>' +
       '<label>Email <span style="font-weight:500;color:#64748b">(optional)</span><input id="email" type="email" autocomplete="email" value="' + esc(state.form.email) + '" /></label>' +
       '<label>Short note <span style="font-weight:500;color:#64748b">(optional)</span><textarea id="notes" placeholder="Anything that will help us prepare">' + esc(state.form.notes) + "</textarea></label>" +
       '<button class="attach" id="attach" type="button">+ Add a photo or written quote (optional)</button>' +
       '<input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf,.heic,.pdf" hidden multiple />' +
       '<div class="chips" id="chips">' + chips + "</div>" +
+      fileErr +
       '<div class="hp" aria-hidden="true"><label>Leave blank<input id="hp" tabindex="-1" autocomplete="off" /></label></div>' +
       "</div>" +
       '<button class="go" id="go" type="button">Book my visit</button>' +
-      '<div id="out" class="msg" role="status"></div>' +
+      '<div id="out" class="msg" role="alert"></div>' +
       '<p class="hint">We will confirm this visit on our schedule.</p>';
-    document.getElementById("change").onclick = function () {
-      rememberDetails();
-      var list = steps();
-      state.step = list.indexOf("time");
-      render();
-    };
+    document.getElementById("change").onclick = goToTimeStep;
     document.getElementById("attach").onclick = function () { document.getElementById("file").click(); };
     document.getElementById("file").onchange = function (e) {
       rememberDetails();
       var picked = Array.prototype.slice.call(e.target.files || []);
+      var skipped = 0;
+      var tooBig = false;
+      var badType = false;
       picked.forEach(function (file) {
-        if (state.files.length >= 3) return;
-        if (file.size > 10 * 1024 * 1024) { showError("Each file must be 10 MB or smaller."); return; }
+        if (state.files.length >= 3) { skipped += 1; return; }
+        if (file.size > 10 * 1024 * 1024) { tooBig = true; return; }
+        if (!fileAllowed(file)) { badType = true; return; }
         state.files.push(file);
       });
+      if (skipped) state.fileError = "You can attach up to 3 files. Extra files were skipped.";
+      else if (tooBig) state.fileError = "Each file must be 10 MB or smaller.";
+      else if (badType) state.fileError = "Please attach a photo or PDF.";
+      else state.fileError = "";
       renderDetails();
     };
     Array.prototype.forEach.call(app.querySelectorAll(".chip button"), function (btn) {
       btn.onclick = function () {
         rememberDetails();
         state.files.splice(Number(btn.getAttribute("data-i")), 1);
+        state.fileError = "";
         renderDetails();
       };
     });
     document.getElementById("go").onclick = submit;
+    if (state.error) showError(state.error);
+    focusHeading();
   }
 
   function submit() {
+    rememberDetails();
     var name = document.getElementById("name").value.trim();
     var phone = document.getElementById("phoneIn").value.trim();
     var address = document.getElementById("address").value.trim();
@@ -405,7 +468,7 @@
     var hp = document.getElementById("hp").value;
     if (!name) return showError("Please enter your name.");
     if (!phone) return showError("Please enter a phone number.");
-    if (!address) return showError("Please enter the street address.");
+    if (!isStreetAddress(address)) return showError("Please enter the street address.");
     if (state.zip && address.indexOf(state.zip) < 0) address = address + ", " + state.zip;
     if (demo) {
       var start = state.slot.start;
@@ -438,15 +501,24 @@
       return { id: q.id, question: q.question, answer: state.answers[q.id] || "" };
     });
     body.append("intake_answers", JSON.stringify(answers));
+    body.append("screening_answers", JSON.stringify(answers));
     state.files.forEach(function (file) { body.append("files", file, file.name); });
     fetch(API + "/book-create", { method: "POST", headers: headers(), body: body })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || "Could not book"), j); return j; }); })
-      .then(function (j) { state.done = j; render(); })
+      .then(function (j) { state.done = j; state.error = ""; render(); })
       .catch(function (e) {
         if (e.code === "screening_stopped") {
           state.stop = { kind: "screen", message: e.stop_message || e.message };
           render();
           return;
+        }
+        if (e.code === "out_of_area") {
+          state.stop = { kind: "zip", message: e.out_of_area_message || e.message || state.outOfArea };
+          render();
+          return;
+        }
+        if (e.code === "slot_taken" || e.code === "daily_limit_reached" || /just taken|fully booked/i.test(e.message || "")) {
+          state.slotsStale = true;
         }
         showError(e.message || "Could not book");
         go.disabled = false;
@@ -461,12 +533,29 @@
     if (step === "zip") return renderZip();
     if (step === "service") return renderService();
     if (step === "screening") return renderScreening();
-    if (step === "time") return renderTime();
+    if (step === "time") {
+      if (state.slotsStale) {
+        state.slots = [];
+        loadSlots(true);
+        return;
+      }
+      return renderTime();
+    }
     return renderDetails();
   }
 
   backBtn.onclick = function () {
-    if (state.stop) { state.stop = null; render(); return; }
+    rememberDetails();
+    if (state.stop) {
+      if (state.stop.kind === "screen") {
+        state.screening.forEach(function (q) {
+          if (q.stop_on && state.answers[q.id] === q.stop_on) delete state.answers[q.id];
+        });
+      }
+      state.stop = null;
+      render();
+      return;
+    }
     if (state.step > 0) { state.step -= 1; render(); }
   };
 
@@ -509,5 +598,5 @@
   fetch(API + "/book-view?k=" + encodeURIComponent(key), { headers: headers() })
     .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Could not load booking"); return j; }); })
     .then(applyConfig)
-    .catch(function (e) { app.innerHTML = '<p class="msg err">' + esc(e.message || "Could not load booking") + "</p>"; });
+    .catch(function (e) { app.innerHTML = '<p class="msg err" role="alert">' + esc(e.message || "Could not load booking") + "</p>"; });
 })();

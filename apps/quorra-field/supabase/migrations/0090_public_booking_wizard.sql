@@ -34,7 +34,7 @@ alter table public.leads
   add column if not exists intake_answers jsonb not null default '[]'::jsonb;
 
 comment on column public.jobs.attachments is
-  'Public booking uploads: [{ path, name, content_type, size }]. Files live in the private booking-uploads bucket.';
+  'Public booking uploads: [{ path, name, content_type, size }]. Files live in the private booking-uploads bucket at {owner_id}/{job_id}/...';
 comment on column public.jobs.intake_answers is
   'Public booking answers: [{ id, question, answer }].';
 comment on column public.jobs.arrival_window_end is
@@ -58,14 +58,17 @@ on conflict (id) do update
       file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;
 
--- Owners and team members can read files under their account folder.
--- Public and anon users cannot list or read. book-create uploads with the service role.
+-- Files live at {owner_id}/{job_id}/{uuid}-{safeName}. Owners, office, and
+-- managers can read every upload on the account. A technician can read only
+-- uploads for a job they can see. Public and anon users cannot list or read.
+-- book-create uploads with the service role.
 drop policy if exists "read booking uploads" on storage.objects;
 create policy "read booking uploads"
   on storage.objects for select to authenticated
   using (
     bucket_id = 'booking-uploads'
     and public.safe_uuid((storage.foldername(name))[1]) = (select public.account_id())
+    and public.can_see_job_id(public.safe_uuid((storage.foldername(name))[2]))
   );
 
 -- ---------- book_public_job: keep the old signature working via defaults ----------

@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  addressZipMismatch,
   arrivalWindowMinutes,
+  decodeBookingBase64,
   formatWindowLabel,
+  isStreetAddress,
   normalizeAllowedZips,
+  normalizeScreeningAnswers,
   normalizeZip,
   presentSlots,
   screeningStop,
+  sniffUploadType,
   zipIsAllowed,
 } from "../src/lib/bookingRules.ts";
 import { listOpenSlots, type BookableTech } from "../src/lib/techAvailability.ts";
@@ -134,6 +139,13 @@ test("booking wizard migration, silent customer submit, and shared helpers stay 
   assert.match(sql, /p_duration_minutes integer default null/);
   assert.match(sql, /daily_limit_reached/);
   assert.match(sql, /safe_uuid/);
+  assert.match(sql, /can_see_job_id/);
+  assert.match(create, /sniffUploadType\(file\.bytes\)/);
+  assert.match(create, /decodeBookingBase64/);
+  assert.match(create, /413/);
+  assert.match(js, /rememberDetails\(\)/);
+  assert.match(js, /role="alert"/);
+  assert.match(js, /aria-pressed/);
   assert.match(create, /notifyAccount/);
   assert.doesNotMatch(create, /sendSms/);
   assert.doesNotMatch(create, /sendEmail/);
@@ -150,4 +162,67 @@ test("booking wizard migration, silent customer submit, and shared helpers stay 
     srcRules.replace("supabase/functions/_shared/bookingRules.ts", "src/lib/bookingRules.ts"),
     edgeRules,
   );
+});
+
+test("magic-byte sniffing rejects files that do not match an allowed signature", () => {
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]);
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
+  const fakePdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x31, 0x2e]);
+  const text = Uint8Array.from([0x68, 0x65, 0x6c, 0x6c, 0x6f]);
+  assert.equal(sniffUploadType(jpeg), "image/jpeg");
+  assert.equal(sniffUploadType(png), "image/png");
+  assert.equal(sniffUploadType(pdf), "application/pdf");
+  assert.equal(sniffUploadType(fakePdf), "");
+  assert.equal(sniffUploadType(text), "");
+});
+
+test("a ZIP inside the street address must match the allowlist", () => {
+  assert.equal(isStreetAddress("93401"), false);
+  assert.equal(isStreetAddress("123 Main St"), true);
+  assert.equal(addressZipMismatch("123 Main St, 90210", ["93401", "93405"]), true);
+  assert.equal(addressZipMismatch("123 Main St, 93401", ["93401", "93405"]), false);
+  assert.equal(addressZipMismatch("123 Main St", ["93401"]), false);
+});
+
+test("malformed base64 is rejected instead of throwing a server error", () => {
+  assert.throws(() => decodeBookingBase64("%%%not-base64%%%"), /Malformed file data/);
+  assert.throws(() => decodeBookingBase64(""), /Malformed file data/);
+  const ok = decodeBookingBase64("JVBERi0=");
+  assert.equal(ok[0], 0x25);
+});
+
+test("screening answers are deduped by id and normalized before stop checks", () => {
+  const questions = [
+    { id: "leak", question: "Is water actively leaking?", stop_on: "yes" as const, stop_message: "Call now." },
+  ];
+  const stored = normalizeScreeningAnswers(questions, [
+    { id: "leak", question: "old", answer: "YES" },
+    { id: "leak", question: "Is water actively leaking?", answer: "No" },
+  ]);
+  assert.deepEqual(stored, [{ id: "leak", question: "Is water actively leaking?", answer: "no" }]);
+  assert.equal(screeningStop(questions, stored).stopped, false);
+  const stopped = screeningStop(questions, [
+    { id: "leak", answer: "no" },
+    { id: "leak", answer: "YES" },
+  ]);
+  assert.equal(stopped.stopped, true);
+});
+
+test("arrival windows align to the earliest open slot when business hours are closed", () => {
+  const closedSunday = hours.days.map((d, i) => i === 0 ? { open: false, start: "08:00", end: "17:00" } : d);
+  const presented = presentSlots({
+    starts: [
+      "2026-12-20T18:00:00.000Z", // Sunday 10:00 AM PT
+      "2026-12-20T18:30:00.000Z",
+      "2026-12-20T20:00:00.000Z", // Sunday 12:00 PM PT
+    ],
+    tz: TZ,
+    jobMinutes: 120,
+    arrivalWindowMinutes: 120,
+    days: closedSunday,
+  });
+  assert.equal(presented.length, 2);
+  assert.equal(presented[0].label, "10:00 AM – 12:00 PM");
+  assert.equal(presented[1].label, "12:00 – 2:00 PM");
 });

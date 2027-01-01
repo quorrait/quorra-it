@@ -3,6 +3,8 @@
 
 export const BOOKING_UPLOAD_MAX_FILES = 3;
 export const BOOKING_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export const BOOKING_JSON_MAX_BYTES = 45 * 1024 * 1024;
+export const BOOKING_MULTIPART_MAX_BYTES = 32 * 1024 * 1024;
 export const BOOKING_UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "application/pdf"] as const;
 
 export interface ScreeningQuestion {
@@ -64,6 +66,32 @@ export function zipIsAllowed(zip: unknown, allowedZips: unknown): boolean {
   return ZIP_RE.test(got) && allowed.includes(got);
 }
 
+export function zipsInAddress(address: unknown): string[] {
+  const found = String(address ?? "").match(/\b\d{5}\b/g) ?? [];
+  return [...new Set(found)];
+}
+
+export function addressZipMismatch(address: unknown, allowedZips: unknown): boolean {
+  if (!zipGateActive(allowedZips)) return false;
+  return zipsInAddress(address).some((zip) => !zipIsAllowed(zip, allowedZips));
+}
+
+export function isStreetAddress(value: unknown): boolean {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
+  if (/^\d{5}(?:-\d{4})?$/.test(text)) return false;
+  if (/^[\d\s,.-]+$/.test(text)) return false;
+  return /[A-Za-z]/.test(text);
+}
+
+export function withZipAddress(address: unknown, zip: unknown): string {
+  const street = String(address ?? "").trim();
+  const code = normalizeZip(zip);
+  if (!street) return ZIP_RE.test(code) ? code : "";
+  if (ZIP_RE.test(code) && !street.includes(code)) return `${street}, ${code}`;
+  return street;
+}
+
 export function defaultOutOfAreaMessage(phone?: string | null): string {
   const shown = formatPhoneDisplay(phone);
   if (shown) return `Sorry, we don't currently service that ZIP code. Please call or text ${shown} and we'll see how we can help.`;
@@ -98,24 +126,38 @@ export function normalizeYesNo(value: unknown): "yes" | "no" | "" {
   return "";
 }
 
-export function screeningStop(
-  questions: unknown,
-  answers: unknown,
-): { stopped: boolean; message: string; question?: ScreeningQuestion } {
+export function normalizeScreeningAnswers(questions: unknown, answers: unknown): IntakeAnswer[] {
   const list = normalizeScreeningQuestions(questions);
-  const given = new Map<string, string>();
+  const given = new Map<string, IntakeAnswer>();
   if (Array.isArray(answers)) {
     for (const raw of answers) {
       if (!raw || typeof raw !== "object") continue;
       const row = raw as Record<string, unknown>;
       const id = String(row.id ?? "").trim();
-      if (id) given.set(id, normalizeYesNo(row.answer));
+      if (!id) continue;
+      const question = String(row.question ?? "").trim();
+      given.set(id, { id, question, answer: normalizeYesNo(row.answer) });
     }
   } else if (answers && typeof answers === "object") {
     for (const [id, value] of Object.entries(answers as Record<string, unknown>)) {
-      given.set(id, normalizeYesNo(value));
+      const key = id.trim();
+      if (!key) continue;
+      given.set(key, { id: key, question: "", answer: normalizeYesNo(value) });
     }
   }
+  if (!list.length) return [...given.values()];
+  return list.map((q) => {
+    const hit = given.get(q.id);
+    return { id: q.id, question: q.question, answer: hit?.answer ?? "" };
+  });
+}
+
+export function screeningStop(
+  questions: unknown,
+  answers: unknown,
+): { stopped: boolean; message: string; question?: ScreeningQuestion } {
+  const list = normalizeScreeningQuestions(questions);
+  const given = new Map(normalizeScreeningAnswers(list, answers).map((row) => [row.id, row.answer]));
   for (const q of list) {
     const answer = given.get(q.id) ?? "";
     if (q.stop_on && answer === q.stop_on) {
@@ -132,17 +174,10 @@ export function screeningStop(
 export function screeningAnswersComplete(questions: unknown, answers: unknown): boolean {
   const list = normalizeScreeningQuestions(questions);
   if (!list.length) return true;
-  const stop = screeningStop(list, answers);
+  const normalized = normalizeScreeningAnswers(list, answers);
+  const stop = screeningStop(list, normalized);
   if (stop.stopped) return false;
-  const given = new Map<string, string>();
-  if (Array.isArray(answers)) {
-    for (const raw of answers) {
-      if (!raw || typeof raw !== "object") continue;
-      const row = raw as Record<string, unknown>;
-      given.set(String(row.id ?? "").trim(), normalizeYesNo(row.answer));
-    }
-  }
-  return list.every((q) => given.get(q.id) === "yes" || given.get(q.id) === "no");
+  return normalized.every((row) => row.answer === "yes" || row.answer === "no");
 }
 
 export function digitsPhone(value: unknown): string {
@@ -252,18 +287,39 @@ export function presentSlots(opts: {
     });
   }
 
+  const daySlots = new Map<string, number[]>();
+  for (const start of opts.starts) {
+    const s = new Date(start).getTime();
+    if (!Number.isFinite(s)) continue;
+    const key = zonedDateKey(s, opts.tz);
+    const list = daySlots.get(key) ?? [];
+    list.push(s);
+    daySlots.set(key, list);
+  }
+
   const groups = new Map<string, { start: string; windowStart: number; windowEnd: number }>();
   for (const start of opts.starts) {
     const s = new Date(start).getTime();
     if (!Number.isFinite(s)) continue;
     const p = parts(s, opts.tz);
     const weekday = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
-    const span = dayOpenMinutes(opts.days, weekday) ?? { open: 8 * 60, close: 17 * 60 };
+    const dayKey = zonedDateKey(s, opts.tz);
+    const sameDay = daySlots.get(dayKey) ?? [s];
+    const earliest = Math.min(...sameDay.map((ts) => {
+      const part = parts(ts, opts.tz);
+      return part.hour * 60 + part.minute;
+    }));
+    const latest = Math.max(...sameDay.map((ts) => {
+      const part = parts(ts, opts.tz);
+      return part.hour * 60 + part.minute;
+    }));
+    const business = dayOpenMinutes(opts.days, weekday);
+    const span = business ?? { open: earliest, close: Math.min(1440, latest + windowMin) };
     const slotMin = p.hour * 60 + p.minute;
     const offset = Math.max(0, slotMin - span.open);
     const windowOpenMin = span.open + Math.floor(offset / windowMin) * windowMin;
     const windowCloseMin = Math.min(windowOpenMin + windowMin, span.close);
-    const key = `${zonedDateKey(s, opts.tz)}:${windowOpenMin}`;
+    const key = `${dayKey}:${windowOpenMin}`;
     if (groups.has(key)) continue;
     const windowStart = zonedWallTime(p.year, p.month, p.day, windowOpenMin, opts.tz);
     const windowEnd = zonedWallTime(p.year, p.month, p.day, windowCloseMin, opts.tz);
@@ -314,17 +370,35 @@ export function uploadTypeAllowed(contentType: unknown, fileName: unknown): bool
   return (BOOKING_UPLOAD_TYPES as readonly string[]).includes(normalizeUploadType(contentType, fileName));
 }
 
-export function sniffUploadType(bytes: Uint8Array, declared: string): string {
+export function sniffUploadType(bytes: Uint8Array): string {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
   if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
-  if (bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return "application/pdf";
+  if (bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d) return "application/pdf";
   if (bytes.length >= 12) {
     const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
     const ftyp = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
     if (ftyp === "ftyp" && /heic|heif|mif1|msf1|heix/.test(brand)) return "image/heic";
   }
-  return declared;
+  return "";
+}
+
+export function decodeBookingBase64(data: unknown): Uint8Array {
+  if (typeof data !== "string" || !data.trim()) throw new Error("Malformed file data");
+  const clean = (data.includes(",") ? data.slice(data.indexOf(",") + 1) : data).replace(/\s/g, "");
+  if (!clean || /[^A-Za-z0-9+/=]/.test(clean)) throw new Error("Malformed file data");
+  try {
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    throw new Error("Malformed file data");
+  }
+}
+
+export function bookingBodyLimit(contentType: unknown): number {
+  return String(contentType ?? "").includes("multipart/form-data") ? BOOKING_MULTIPART_MAX_BYTES : BOOKING_JSON_MAX_BYTES;
 }
 
 export function serviceDurationMinutes(typeMinutes: unknown, fallback: number): number {
