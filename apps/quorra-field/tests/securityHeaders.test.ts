@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySecurityHeaders, isAppPath, isLeadFormPath, manageHtmlWithBase, portalManageSlug, shouldNoindex } from "../../../scripts/quorradispatch-worker.js";
+import { applySecurityHeaders, isAppPath, isBookFormPath, isLeadFormPath, manageHtmlWithBase, portalManageSlug, shouldNoindex } from "../../../scripts/quorradispatch-worker.js";
 import { missingCheckoutSession } from "../supabase/functions/_shared/stripeError.ts";
 
 function headersFor(path: string) {
@@ -81,7 +81,7 @@ test("a short manage link is the manage page, with app assets and the app policy
 });
 
 test("token pages hide the referrer, and the embeddable lead form can be framed", () => {
-  for (const path of ["/app/quote.html", "/app/portal.html", "/app/book.html", "/app/manage.html", "/test/quote"]) {
+  for (const path of ["/app/quote.html", "/app/portal.html", "/app/manage.html", "/test/quote"]) {
     const headers = headersFor(path);
     assert.equal(headers.get("Referrer-Policy"), "no-referrer");
     assert.equal(headers.get("X-Content-Type-Options"), "nosniff");
@@ -92,6 +92,15 @@ test("token pages hide the referrer, and the embeddable lead form can be framed"
 
   for (const path of ["/app/lead.html", "/app/lead", "/test/lead.html"]) {
     assert.equal(isLeadFormPath(path), true);
+    const headers = headersFor(path);
+    assert.equal(headers.get("Referrer-Policy"), "no-referrer");
+    assert.equal(headers.get("X-Frame-Options"), null);
+    assert.match(headers.get("Content-Security-Policy") ?? "", /frame-ancestors \*/);
+    assert.doesNotMatch(headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
+  }
+
+  for (const path of ["/app/book.html", "/app/book", "/test/book.html"]) {
+    assert.equal(isBookFormPath(path), true);
     const headers = headersFor(path);
     assert.equal(headers.get("Referrer-Policy"), "no-referrer");
     assert.equal(headers.get("X-Frame-Options"), null);

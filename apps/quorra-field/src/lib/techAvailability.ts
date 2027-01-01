@@ -21,11 +21,24 @@ export interface BusyJob {
   status?: string | null;
 }
 
+export interface ScreeningQuestion {
+  id: string;
+  question: string;
+  stop_on?: "yes" | "no" | null;
+  stop_message?: string;
+}
+
 export interface OnlineBooking {
   enabled?: boolean;
   job_type_ids?: string[];
   member_ids?: string[];
   hours?: Hours | null;
+  allowed_zips?: string[];
+  out_of_area_message?: string;
+  screening_questions?: ScreeningQuestion[];
+  next_working_day_only?: boolean;
+  arrival_window_minutes?: number;
+  daily_limit?: number | null;
 }
 
 const DEFAULT_DAYS: DayHours[] = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ open: d >= 1 && d <= 5, start: "08:00", end: "17:00" }));
@@ -171,6 +184,8 @@ export function pickTech(free: BookableTech[], jobs: BusyJob[], start: number, t
   return scored[0]?.t ?? null;
 }
 
+const dayKey = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
 export function listOpenSlots(opts: {
   hours: Hours | null | undefined;
   techs: BookableTech[];
@@ -178,6 +193,9 @@ export function listOpenSlots(opts: {
   excludeJobId?: string;
   jobMinutes?: number;
   now?: number;
+  nextWorkingDayOnly?: boolean;
+  dailyLimit?: number | null;
+  onlineBookedByDay?: Record<string, number>;
 }): { slots: string[]; tz: string; job_minutes: number } {
   const h = normHours(opts.hours);
   if (opts.jobMinutes && opts.jobMinutes > 0) h.job_minutes = opts.jobMinutes;
@@ -186,10 +204,14 @@ export function listOpenSlots(opts: {
   const today = parts(now, h.tz);
   const out: string[] = [];
   if (!techs.length) return { slots: out, tz: h.tz, job_minutes: h.job_minutes };
+  const dailyLimit = opts.dailyLimit != null && Number.isFinite(opts.dailyLimit) ? Math.floor(opts.dailyLimit) : null;
   for (let i = 0; i <= h.max_days; i++) {
+    if (opts.nextWorkingDayOnly && i === 0) continue;
     const day = new Date(Date.UTC(today.year, today.month - 1, today.day + i));
     const y = day.getUTCFullYear(), m = day.getUTCMonth() + 1, d = day.getUTCDate();
     const weekday = day.getUTCDay();
+    const key = dayKey(y, m, d);
+    if (dailyLimit != null && dailyLimit >= 0 && (opts.onlineBookedByDay?.[key] ?? 0) >= dailyLimit) continue;
     const openDays = techs.map((t) => dayHoursFor(t, h, weekday)).filter((dh) => dh?.open);
     if (!openDays.length) continue;
     const open = Math.min(...openDays.map((dh) => mins(dh.start)));
@@ -197,7 +219,9 @@ export function listOpenSlots(opts: {
     for (let t = open; t + h.job_minutes <= close; t += 30) {
       const s = zonedToUtc(y, m, d, Math.floor(t / 60), t % 60, h.tz);
       const e = s + h.job_minutes * 60000;
-      if (s < now + h.notice_hours * 3600_000) continue;
+      if (opts.nextWorkingDayOnly) {
+        if (s < now) continue;
+      } else if (s < now + h.notice_hours * 3600_000) continue;
       if (!freeTechsAt({ techs, jobs: opts.jobs, start: s, end: e, hours: h, excludeJobId: opts.excludeJobId }).length) continue;
       out.push(new Date(s).toISOString());
     }

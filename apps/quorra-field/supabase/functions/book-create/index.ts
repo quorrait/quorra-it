@@ -1,20 +1,113 @@
 // Public: a customer books a diagnostic or estimate. Creates a scheduled job assigned to a free bookable tech.
-// Deploy with --no-verify-jwt.
+// Deploy with --no-verify-jwt. Does not text or email the customer.
 import { featureOn } from "../_shared/plan.ts";
 import { availableSlots, normHours } from "../_shared/schedule.ts";
+import { bookingHours } from "../_shared/techAvailability.ts";
 import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { notifyAccount } from "../_shared/alert.ts";
 import { admin, billingActive, handler, HttpError, json } from "../_shared/util.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
 import { syncCustomerContactQuietly } from "../_shared/quoSyncRun.ts";
+import {
+  BOOKING_UPLOAD_MAX_BYTES,
+  BOOKING_UPLOAD_MAX_FILES,
+  arrivalWindowMinutes,
+  dailyLimitValue,
+  formatDateLabel,
+  formatPhoneDisplay,
+  formatWindowLabel,
+  isSameZonedDay,
+  normalizeAllowedZips,
+  normalizeScreeningQuestions,
+  normalizeUploadType,
+  normalizeZip,
+  outOfAreaMessage,
+  presentSlots,
+  sanitizeUploadName,
+  screeningAnswersComplete,
+  screeningStop,
+  serviceDurationMinutes,
+  sniffUploadType,
+  uploadTypeAllowed,
+  zipGateActive,
+  zipIsAllowed,
+  type IntakeAnswer,
+} from "../_shared/bookingRules.ts";
 
 const clip = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+interface UploadFile {
+  name: string;
+  content_type: string;
+  bytes: Uint8Array;
+}
+
+function decodeBase64(data: string): Uint8Array {
+  const clean = data.includes(",") ? data.slice(data.indexOf(",") + 1) : data;
+  const bin = atob(clean.replace(/\s/g, ""));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function readBody(req: Request): Promise<{ fields: Record<string, unknown>; files: UploadFile[] }> {
+  const type = req.headers.get("content-type") || "";
+  if (type.includes("multipart/form-data")) {
+    const form = await req.formData();
+    const fields: Record<string, unknown> = {};
+    for (const [key, value] of form.entries()) {
+      if (typeof value === "string") fields[key] = value;
+    }
+    if (typeof fields.intake_answers === "string") {
+      try { fields.intake_answers = JSON.parse(fields.intake_answers); } catch { fields.intake_answers = []; }
+    }
+    const files: UploadFile[] = [];
+    for (const value of form.getAll("files").concat(form.getAll("file"))) {
+      if (typeof value === "string") continue;
+      const buf = new Uint8Array(await value.arrayBuffer());
+      files.push({ name: value.name || "upload", content_type: value.type || "", bytes: buf });
+    }
+    return { fields, files };
+  }
+  const b = await req.json().catch(() => null);
+  if (!b || typeof b !== "object") throw new HttpError(400, "Invalid request");
+  const fields = b as Record<string, unknown>;
+  const files: UploadFile[] = [];
+  if (Array.isArray(fields.attachments)) {
+    for (const raw of fields.attachments) {
+      if (!raw || typeof raw !== "object") continue;
+      const row = raw as Record<string, unknown>;
+      const data = typeof row.data === "string" ? row.data : "";
+      if (!data) continue;
+      files.push({
+        name: clip(row.name, 120) || "upload",
+        content_type: clip(row.content_type, 80),
+        bytes: decodeBase64(data),
+      });
+    }
+  }
+  return { fields, files };
+}
+
+function parseAnswers(value: unknown): IntakeAnswer[] {
+  if (!Array.isArray(value)) return [];
+  const out: IntakeAnswer[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const id = clip(row.id, 80);
+    const question = clip(row.question, 240);
+    const answer = clip(row.answer, 40).toLowerCase();
+    if (!id || !question) continue;
+    out.push({ id, question, answer });
+  }
+  return out;
+}
 
 handler(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST only");
   await rateLimit("book-create", clientIp(req), 20, 3600);
-  const b = await req.json().catch(() => null);
-  if (!b || typeof b !== "object") throw new HttpError(400, "Invalid request");
+  const { fields: b, files } = await readBody(req);
   if (clip(b.hp, 50)) return json({ ok: true });
 
   const key = clip(b.k, 64);
@@ -25,60 +118,182 @@ handler(async (req) => {
   const notes = clip(b.notes, 2000);
   const typeId = clip(b.job_type_id, 40);
   const startIso = clip(b.start, 40);
+  const zip = normalizeZip(b.zip);
+  const windowEndIso = clip(b.arrival_window_end, 40);
   if (!key) throw new HttpError(400, "Missing booking key");
   if (!name) throw new HttpError(400, "Please enter your name");
-  if (!phone && !email) throw new HttpError(400, "Please enter a phone number or email");
+  if (!phone) throw new HttpError(400, "Please enter a phone number");
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Please enter a valid email address");
+  if (!address) throw new HttpError(400, "Please enter the street address");
   if (!typeId) throw new HttpError(400, "Please pick a service");
   const startMs = Date.parse(startIso);
   if (!Number.isFinite(startMs)) throw new HttpError(400, "Please pick a time");
+  if (files.length > BOOKING_UPLOAD_MAX_FILES) throw new HttpError(400, "Please attach up to 3 files.");
 
   const db = admin();
-  const { data: biz } = await db.from("business").select("owner_id,name,hours,online_booking").eq("lead_key", key).maybeSingle();
+  const { data: biz } = await db.from("business").select("owner_id,name,phone,hours,online_booking").eq("lead_key", key).maybeSingle();
   if (!biz || !(await billingActive(biz.owner_id))) throw new HttpError(404, "This booking page is not active");
-  const booking = (biz.online_booking ?? {}) as { enabled?: boolean; hours?: unknown };
+  const booking = (biz.online_booking ?? {}) as {
+    enabled?: boolean;
+    hours?: unknown;
+    allowed_zips?: unknown;
+    out_of_area_message?: unknown;
+    screening_questions?: unknown;
+    next_working_day_only?: boolean;
+    arrival_window_minutes?: unknown;
+    daily_limit?: unknown;
+  };
   if (!booking.enabled) throw new HttpError(404, "Online booking is not turned on.");
   if (!(await featureOn(biz.owner_id, "booking"))) throw new HttpError(403, "Online booking is on the Essentials plan.");
 
+  const allowedZips = normalizeAllowedZips(booking.allowed_zips);
+  if (zipGateActive(allowedZips) && !zipIsAllowed(zip, allowedZips)) {
+    const message = outOfAreaMessage(booking.out_of_area_message, biz.phone);
+    throw new HttpError(409, message, { code: "out_of_area", out_of_area_message: message, business_phone: biz.phone ?? "" });
+  }
+
+  const questions = normalizeScreeningQuestions(booking.screening_questions);
+  const answers = parseAnswers(b.intake_answers);
+  if (questions.length) {
+    const stop = screeningStop(questions, answers);
+    if (stop.stopped) {
+      throw new HttpError(409, stop.message, { code: "screening_stopped", stop_message: stop.message, business_phone: biz.phone ?? "" });
+    }
+    if (!screeningAnswersComplete(questions, answers)) throw new HttpError(400, "Please answer each question.");
+  }
+
+  const { data: jobType } = await db.from("job_types").select("id,name,duration_minutes,booking_price_label,active").eq("id", typeId).eq("owner_id", biz.owner_id).maybeSingle();
+  if (!jobType?.active) throw new HttpError(400, "Please pick a service");
+
   const hoursRaw = (booking.hours as never) || biz.hours;
-  const hours = normHours(hoursRaw);
-  const { slots } = await availableSlots(db, biz.owner_id, hoursRaw);
+  const hours = normHours(bookingHours(biz.hours as never, { hours: booking.hours as never }));
+  const duration = serviceDurationMinutes(jobType.duration_minutes, hours.job_minutes);
+  const dailyLimit = dailyLimitValue(booking.daily_limit);
+  const nextWorkingDayOnly = booking.next_working_day_only === true;
+  const windowMinutes = arrivalWindowMinutes(booking.arrival_window_minutes);
+
+  if (nextWorkingDayOnly && isSameZonedDay(startMs, Date.now(), hours.tz)) {
+    throw new HttpError(409, "Please pick a time on the next working day or later.");
+  }
+
+  const { slots } = await availableSlots(db, biz.owner_id, hoursRaw, undefined, duration, { nextWorkingDayOnly, dailyLimit });
   const start = new Date(startMs).toISOString();
   if (!slots.includes(start)) throw new HttpError(409, "Sorry, that time was just taken. Please pick another.");
-  const end = new Date(startMs + hours.job_minutes * 60000).toISOString();
+  const end = new Date(startMs + duration * 60000).toISOString();
 
-  const { data: jobId, error } = await db.rpc("book_public_job", {
-    p_owner: biz.owner_id,
-    p_name: name,
-    p_phone: phone,
-    p_email: email,
-    p_address: address,
-    p_job_type_id: typeId,
-    p_start: start,
-    p_end: end,
-    p_notes: notes,
+  const presented = presentSlots({
+    starts: slots,
+    tz: hours.tz,
+    jobMinutes: duration,
+    arrivalWindowMinutes: windowMinutes,
+    days: hours.days,
   });
-  if (error) {
-    const msg = `${error.message ?? ""} ${error.details ?? ""}`;
-    if (/just taken|pick a time|already passed|pick a service|not turned on|Essentials/i.test(msg)) {
-      throw new HttpError(409, error.message);
+  const chosen = presented.find((slot) => slot.start === start) ?? presented.find((slot) => slot.window_start === start);
+  let arrivalWindowEnd: string | null = null;
+  if (windowMinutes > 0) {
+    const expected = chosen?.window_end ?? null;
+    if (!expected) throw new HttpError(409, "Sorry, that time was just taken. Please pick another.");
+    if (windowEndIso) {
+      const got = Date.parse(windowEndIso);
+      if (!Number.isFinite(got) || new Date(got).toISOString() !== expected) {
+        throw new HttpError(409, "Please pick one of the offered arrival windows.");
+      }
     }
-    if (/book_public_job|schema cache|does not exist/i.test(msg)) throw new HttpError(503, "Online booking needs the latest database update.");
-    console.error(error);
-    throw new HttpError(500, "Server error");
+    arrivalWindowEnd = expected;
   }
 
-  const { data: job } = await db.from("jobs").select("id,title,assigned_to,start_at,customer_id").eq("id", jobId).maybeSingle();
-  const when = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(start));
-  await notifyAccount(db, biz.owner_id, {
-    title: `Booked: ${job?.title ?? "Visit"} for ${name}`,
-    body: `${name} booked ${when}${job?.assigned_to ? ` with ${job.assigned_to}` : ""}.`,
-    link: job?.id ? `/jobs/${job.id}` : "/jobs",
-  });
-  if (job?.id) await syncJobToGoogle(biz.owner_id, job.id);
-  // Booking already succeeded. A Quo miss is logged and queued, not returned to the customer.
-  if (typeof job?.customer_id === "string" && job.customer_id) {
-    try { await syncCustomerContactQuietly(biz.owner_id, job.customer_id); } catch (e) { console.error("quo contact booking", e); }
+  const storedAnswers = questions.length
+    ? questions.map((q) => {
+      const hit = answers.find((a) => a.id === q.id);
+      return { id: q.id, question: q.question, answer: hit?.answer ?? "" };
+    })
+    : answers;
+
+  const uploaded: { path: string; name: string; content_type: string; size: number }[] = [];
+  try {
+    for (const file of files) {
+      if (file.bytes.byteLength > BOOKING_UPLOAD_MAX_BYTES) throw new HttpError(400, "Each file must be 10 MB or smaller.");
+      const declared = normalizeUploadType(file.content_type, file.name);
+      if (!uploadTypeAllowed(declared, file.name)) throw new HttpError(400, "Please attach a photo or PDF.");
+      const sniffed = sniffUploadType(file.bytes, declared);
+      if (!uploadTypeAllowed(sniffed, file.name)) throw new HttpError(400, "Please attach a photo or PDF.");
+      const safeName = sanitizeUploadName(file.name);
+      const path = `${biz.owner_id}/${crypto.randomUUID()}-${safeName}`;
+      const { error: upErr } = await db.storage.from("booking-uploads").upload(path, file.bytes, { contentType: sniffed, upsert: false });
+      if (upErr) {
+        console.error(upErr);
+        throw new HttpError(500, "Could not save that file. Please try again.");
+      }
+      uploaded.push({ path, name: safeName, content_type: sniffed, size: file.bytes.byteLength });
+    }
+
+    const { data: jobId, error } = await db.rpc("book_public_job", {
+      p_owner: biz.owner_id,
+      p_name: name,
+      p_phone: phone,
+      p_email: email,
+      p_address: address,
+      p_job_type_id: typeId,
+      p_start: start,
+      p_end: end,
+      p_notes: notes,
+      p_duration_minutes: duration,
+      p_daily_limit: dailyLimit,
+      p_arrival_window_end: arrivalWindowEnd,
+      p_intake_answers: storedAnswers,
+      p_attachments: uploaded,
+    });
+    if (error) {
+      if (uploaded.length) await db.storage.from("booking-uploads").remove(uploaded.map((f) => f.path));
+      uploaded.length = 0;
+      const msg = `${error.message ?? ""} ${error.details ?? ""}`;
+      if (/daily_limit_reached/i.test(msg)) {
+        throw new HttpError(409, "That day is fully booked. Please pick another day.", { code: "daily_limit_reached" });
+      }
+      if (/just taken|pick a time|already passed|pick a service|not turned on|Essentials|up to 3 files/i.test(msg)) {
+        throw new HttpError(409, error.message);
+      }
+      if (/book_public_job|schema cache|does not exist/i.test(msg)) throw new HttpError(503, "Online booking needs the latest database update.");
+      console.error(error);
+      throw new HttpError(500, "Server error");
+    }
+    uploaded.length = 0;
+
+    const { data: job } = await db.from("jobs").select("id,title,assigned_to,start_at,customer_id,address").eq("id", jobId).maybeSingle();
+    const when = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(start));
+    await notifyAccount(db, biz.owner_id, {
+      title: `Booked: ${job?.title ?? "Visit"} for ${name}`,
+      body: `${name} booked ${when}${job?.assigned_to ? ` with ${job.assigned_to}` : ""}.`,
+      link: job?.id ? `/jobs/${job.id}` : "/jobs",
+    });
+    if (job?.id) await syncJobToGoogle(biz.owner_id, job.id);
+    // Booking already succeeded. A Quo miss is logged and queued, not returned to the customer.
+    if (typeof job?.customer_id === "string" && job.customer_id) {
+      try { await syncCustomerContactQuietly(biz.owner_id, job.customer_id); } catch (e) { console.error("quo contact booking", e); }
+    }
+
+    const dateLabel = formatDateLabel(startMs, hours.tz);
+    const windowLabel = arrivalWindowEnd
+      ? formatWindowLabel(chosen ? Date.parse(chosen.window_start) : startMs, Date.parse(arrivalWindowEnd), hours.tz)
+      : new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, hour: "numeric", minute: "2-digit" }).format(new Date(start));
+    return json({
+      ok: true,
+      scheduled_for: start,
+      assigned_to: job?.assigned_to ?? "",
+      job_id: job?.id ?? jobId,
+      date_label: dateLabel,
+      window_label: windowLabel,
+      arrival_window: Boolean(arrivalWindowEnd),
+      service_name: jobType.name,
+      address: job?.address || address,
+      business_phone: biz.phone ?? "",
+      business_phone_display: formatPhoneDisplay(biz.phone),
+      price_label: jobType.booking_price_label || "",
+    });
+  } catch (e) {
+    if (uploaded.length) {
+      await db.storage.from("booking-uploads").remove(uploaded.map((f) => f.path)).catch(() => undefined);
+    }
+    throw e;
   }
-  return json({ ok: true, scheduled_for: start, assigned_to: job?.assigned_to ?? "", job_id: job?.id ?? jobId });
 });
