@@ -14,6 +14,7 @@ test("public booking creates a job, not only a lead", () => {
   assert.match(create, /syncCustomerContactQuietly/);
   assert.match(view, /hide_prices: true/);
   assert.match(page, /Book a visit/);
+  assert.match(page, /c2410c/);
 });
 
 test("google calendar write path is in the repo and does not embed secrets", () => {

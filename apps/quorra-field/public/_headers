@@ -26,17 +26,12 @@
 /portal
   X-Frame-Options: DENY
 
-/book.html
-  X-Frame-Options: DENY
-
-/book
-  X-Frame-Options: DENY
-
 /manage.html
   X-Frame-Options: DENY
 
 /manage
   X-Frame-Options: DENY
 
-# The website lead form is embedded on contractor sites, and the app itself
-# iframes it for the Settings preview. Do not send X-Frame-Options here.
+# The website lead form and the public booking page are embedded on contractor
+# sites, and the app itself iframes them for the Settings preview. Do not send
+# X-Frame-Options here.

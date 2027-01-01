@@ -27,7 +27,7 @@ const APP_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-// Contractor websites iframe the lead form. The Settings preview does too.
+// Contractor websites iframe the lead form and the public booking page. The Settings preview does too.
 const LEAD_FORM_CSP = APP_CSP.replace("frame-ancestors 'none'", "frame-ancestors *");
 
 // Marketing HTML uses inline scripts (pricing toggle, reel controls, the demo
@@ -57,6 +57,16 @@ export function isAppPath(pathname) {
 export function isLeadFormPath(pathname) {
   const path = String(pathname || "").replace(/\/+$/, "") || "/";
   return /(?:^|\/)lead(?:\.html)?$/i.test(path);
+}
+
+/** The public booking wizard. Same framing policy as the lead form. */
+export function isBookFormPath(pathname) {
+  const path = String(pathname || "").replace(/\/+$/, "") || "/";
+  return /(?:^|\/)book(?:\.html)?$/i.test(path);
+}
+
+export function isEmbeddablePublicPath(pathname) {
+  return isLeadFormPath(pathname) || isBookFormPath(pathname);
 }
 
 const PORTAL_SLUG_PATH = /^\/p\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i;
@@ -104,7 +114,7 @@ export function shouldNoindex(pathname, requestUrl) {
  *  App pages send Referrer-Policy: no-referrer so quote, portal, booking,
  *  report, and manage tokens in the URL are not leaked on the next request.
  *  Marketing pages get their own CSP, frame denial, and permissions policy.
- *  The lead form stays frameable so a contractor can embed it.
+ *  The lead form and booking page stay frameable so a contractor can embed them.
  *  Pages does not apply _headers to responses this worker returns, so the
  *  noindex rules in the root _headers file are repeated here. */
 export function applySecurityHeaders(response, pathname, requestUrl) {
@@ -115,7 +125,7 @@ export function applySecurityHeaders(response, pathname, requestUrl) {
   if (isAppPath(pathname)) {
     headers.set("Referrer-Policy", "no-referrer");
     headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(self \"https://js.stripe.com\")");
-    if (isLeadFormPath(pathname)) {
+    if (isEmbeddablePublicPath(pathname)) {
       headers.set("Content-Security-Policy", LEAD_FORM_CSP);
       headers.delete("X-Frame-Options");
     } else {

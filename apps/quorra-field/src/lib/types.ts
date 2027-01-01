@@ -51,11 +51,23 @@ export interface Vendor { name: string; phone?: string; email?: string }
 export interface PayPeriod { type?: "weekly" | "biweekly" | "semimonthly" | "monthly" | "custom"; anchor?: string; from?: string; to?: string } // anchor: a date a period starts on (weekly/biweekly)
 export interface DayHours { open: boolean; start: string; end: string } // "08:00" 24h
 export interface BusinessHours { days?: DayHours[]; job_minutes?: number; buffer_minutes?: number; notice_hours?: number; max_days?: number; tz?: string } // days[0] = Sunday
+export interface ScreeningQuestion {
+  id: string;
+  question: string;
+  stop_on?: "yes" | "no" | null;
+  stop_message?: string;
+}
 export interface OnlineBooking {
   enabled?: boolean;
   job_type_ids?: string[];
   member_ids?: string[];
   hours?: BusinessHours | null;
+  allowed_zips?: string[]; // 5-digit ZIPs. When non-empty, the public booking page asks for a ZIP first.
+  out_of_area_message?: string; // shown when the ZIP is outside allowed_zips
+  screening_questions?: ScreeningQuestion[]; // yes/no questions; stop_on ends the booking
+  next_working_day_only?: boolean; // never offer same-day slots
+  arrival_window_minutes?: number; // e.g. 120 for 8:00 AM – 10:00 AM windows. 0 or omitted keeps exact times.
+  daily_limit?: number | null; // max online bookings per calendar day in the business timezone
 }
 
 export interface Customer {
@@ -93,7 +105,13 @@ export interface Job {
   report_card_left?: boolean | null;
   care_plan_offered?: boolean | null;
   private_notes?: string; // internal only. Never shown to the customer.
+  arrival_window_end?: string | null; // end of the customer's chosen arrival window
+  intake_answers?: IntakeAnswer[];
+  attachments?: BookingAttachment[];
 }
+
+export interface IntakeAnswer { id: string; question: string; answer: string }
+export interface BookingAttachment { path: string; name: string; content_type: string; size: number }
 
 export interface LineItem {
   description: string;
@@ -189,6 +207,8 @@ export interface Lead {
   estimate_id: string | null; // the quote built for this lead
   job_id: string | null; // the job on the calendar once accepted
   created_at: string;
+  intake_answers?: IntakeAnswer[];
+  attachments?: BookingAttachment[];
 }
 
 export type PriceCategory = "Labor" | "Material" | "Service" | "Equipment";
@@ -340,6 +360,9 @@ export interface JobType {
   active: boolean;
   sort_order: number;
   doc_template_id: string | null;
+  duration_minutes?: number | null; // public booking visit length. Null uses the business default.
+  booking_price_label?: string | null; // short upfront pill, such as "$75 toward repair"
+  booking_description?: string | null; // wording shown when the customer picks this service
 }
 
 export interface ChecklistTemplate {

@@ -48,7 +48,7 @@ export async function accountOwner(userId: string): Promise<string> {
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public extra?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -60,7 +60,7 @@ export function handler(fn: (req: Request) => Promise<Response>) {
     try {
       return await fn(req);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      if (e instanceof HttpError) return json({ error: e.message, ...(e.extra ?? {}) }, e.status);
       console.error(e);
       return json({ error: "Server error" }, 500);
     }
