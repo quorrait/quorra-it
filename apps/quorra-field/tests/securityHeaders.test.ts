@@ -16,6 +16,7 @@ test("the app keeps its CSP, and marketing pages get fonts, video, and frame pro
     assert.match(csp, /https:\/\/static\.cloudflareinsights\.com/);
     assert.match(csp, /https:\/\/cloudflareinsights\.com/);
     assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(csp, /frame-src 'self'/);
     assert.equal(headers.get("X-Frame-Options"), "DENY");
     assert.equal(headers.get("X-Content-Type-Options"), "nosniff");
     assert.match(headers.get("Strict-Transport-Security") ?? "", /max-age=31536000/);
@@ -78,6 +79,14 @@ test("a short manage link is the manage page, with app assets and the app policy
   assert.match(headers.headers.get("Content-Security-Policy") ?? "", /vlwsrrbofnnatctezsmn\.supabase\.co/);
   assert.equal(headers.headers.get("X-Robots-Tag"), "noindex");
   assert.equal(headers.headers.get("Referrer-Policy"), "no-referrer");
+});
+
+test("the app can iframe its own booking and lead previews", () => {
+  const headers = headersFor("/app/");
+  const csp = headers.get("Content-Security-Policy") ?? "";
+  assert.match(csp, /frame-src 'self'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.equal(headers.get("X-Frame-Options"), "DENY");
 });
 
 test("token pages hide the referrer, and the embeddable lead form can be framed", () => {

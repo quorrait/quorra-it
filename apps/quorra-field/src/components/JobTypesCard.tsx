@@ -167,6 +167,9 @@ function TypeEditor({ type, template, items, onClose, onDelete }: {
     try {
       const saved = await store.saveRow("job_types", {
         id: type?.id, name: trimmed, active, sort_order: type?.sort_order ?? jobTypes.length + 1, doc_template_id: docId || null,
+        duration_minutes: type?.duration_minutes ?? null,
+        booking_price_label: type?.booking_price_label ?? null,
+        booking_description: type?.booking_description ?? null,
       });
       const tpl = await store.saveRow("checklist_templates", {
         id: template?.id, job_type_id: saved.id, name: trimmed, required, report_title: reportTitle.trim(),

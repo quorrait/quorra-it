@@ -261,7 +261,7 @@ export function arrivalWindowMinutes(value: unknown): number {
 export function dailyLimitValue(value: unknown): number | null {
   if (value == null || value === "") return null;
   const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n) || n < 0) return null;
+  if (!Number.isFinite(n) || n <= 0) return null;
   return Math.floor(n);
 }
 
