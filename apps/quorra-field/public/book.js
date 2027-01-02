@@ -34,6 +34,7 @@
     loading: false,
     slotsStale: false,
   };
+  var lastView = "";
 
   function rememberDetails() {
     var name = document.getElementById("name");
@@ -97,6 +98,11 @@
     return list;
   }
   function current() { return steps()[state.step] || "details"; }
+  function viewKey() {
+    if (state.done) return "done";
+    if (state.stop) return "stop";
+    return current();
+  }
   function setProgress() {
     var n = steps().length;
     var pct = state.done ? 100 : Math.round(((state.step + 1) / n) * 100);
@@ -108,6 +114,21 @@
     if (!heading) return;
     heading.setAttribute("tabindex", "-1");
     heading.focus();
+  }
+  function maybeFocusHeading() {
+    var key = viewKey();
+    if (key === lastView) return false;
+    lastView = key;
+    focusHeading();
+    return true;
+  }
+  function restoreFocus(selector) {
+    if (!selector) return;
+    var el = app.querySelector(selector);
+    if (el) el.focus();
+  }
+  function clearError() {
+    state.error = "";
   }
   function setBrand(b) {
     var incoming = b || {};
@@ -148,7 +169,6 @@
     var body = state.stop.message;
     var action = state.stop.kind === "zip" ? "Call or text %s" : "Call %s now";
     app.innerHTML = '<div class="stop"><h1>' + esc(title) + "</h1><p class=\"lead\">" + esc(body) + "</p>" + callButton(action) + "</div>";
-    focusHeading();
   }
 
   function renderDone() {
@@ -170,7 +190,6 @@
       "</div>" +
       (phone ? '<p class="lead">Need to change anything? Call or text <a class="phone" href="' + esc(telHref(d.business_phone || state.business.phone)) + '">' + esc(phone) + "</a>.</p>" : "") +
       "</div>";
-    focusHeading();
   }
 
   function renderZip() {
@@ -180,7 +199,6 @@
       '<label>ZIP code<input class="zip" id="zip" inputmode="numeric" autocomplete="postal-code" maxlength="10" value="' + esc(state.zip) + '" /></label>' +
       '<button class="go" id="go" type="button">Check availability →</button>' +
       '<div id="out" class="msg" role="alert"></div>';
-    focusHeading();
     document.getElementById("go").onclick = checkZip;
     document.getElementById("zip").addEventListener("keydown", function (e) { if (e.key === "Enter") checkZip(); });
   }
@@ -191,18 +209,21 @@
     if (!/^\d{5}$/.test(zip)) return showError("Please enter a 5-digit ZIP code.");
     if (demo) {
       if (state.allowedZips.length && state.allowedZips.indexOf(zip) < 0) {
+        clearError();
         state.stop = { kind: "zip", message: state.outOfArea };
         return render();
       }
+      clearError();
       state.step += 1;
       return render();
     }
     state.loading = true;
     fetch(API + "/book-view?k=" + encodeURIComponent(key) + "&zip=" + encodeURIComponent(zip), { headers: headers() })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || "Could not check that ZIP"), j); return j; }); })
-      .then(function () { state.step += 1; state.error = ""; render(); })
+      .then(function () { state.step += 1; clearError(); render(); })
       .catch(function (e) {
         if (e.code === "out_of_area") {
+          clearError();
           state.stop = { kind: "zip", message: e.out_of_area_message || e.message || state.outOfArea };
           render();
           return;
@@ -213,28 +234,43 @@
   }
 
   function renderService() {
-    var cards = state.services.map(function (s) {
-      var on = state.service && state.service.id === s.id;
+    var selectedId = state.service && state.service.id;
+    var cards = state.services.map(function (s, i) {
+      var on = selectedId === s.id;
+      var tab = on || (!selectedId && i === 0) ? "0" : "-1";
       var price = s.booking_price_label ? '<span class="price">' + esc(s.booking_price_label) + "</span>" : "";
       var mins = s.duration_minutes || state.jobMinutes;
       var desc = on && s.booking_description ? '<p class="desc">' + esc(s.booking_description) + "</p>" : "";
-      return '<button class="svc' + (on ? " on" : "") + '" type="button" data-id="' + esc(s.id) + '" aria-pressed="' + (on ? "true" : "false") + '"><span class="svc-radio" aria-hidden="true">' + (on ? "✓" : "") + '</span><span class="svc-copy"><span class="svc-name">' + esc(s.name) + '</span><span class="svc-dur">' + esc(formatDuration(mins)) + "</span></span>" + price + desc + "</button>";
+      return '<button class="svc' + (on ? " on" : "") + '" type="button" role="radio" data-id="' + esc(s.id) + '" aria-checked="' + (on ? "true" : "false") + '" tabindex="' + tab + '"><span class="svc-radio" aria-hidden="true">' + (on ? "✓" : "") + '</span><span class="svc-copy"><span class="svc-name">' + esc(s.name) + '</span><span class="svc-dur">' + esc(formatDuration(mins)) + "</span></span>" + price + desc + "</button>";
     }).join("");
     app.innerHTML =
-      "<h1>What can we help with?</h1>" +
+      '<h1 id="step-title">What can we help with?</h1>' +
       '<p class="lead">Pick one to see open times.</p>' +
-      '<div class="stack">' + (cards || "<p class=\"lead\">No services are open for booking.</p>") + "</div>" +
+      '<div class="stack" role="radiogroup" aria-labelledby="step-title">' + (cards || "<p class=\"lead\">No services are open for booking.</p>") + "</div>" +
       '<button class="go" id="go" type="button"' + (state.service ? "" : " disabled") + ">Continue →</button>" +
       '<div id="out" class="msg" role="alert"></div>';
+    var group = app.querySelector('[role="radiogroup"]');
     Array.prototype.forEach.call(app.querySelectorAll(".svc"), function (btn) {
       btn.onclick = function () {
         var id = btn.getAttribute("data-id");
         state.service = state.services.filter(function (s) { return s.id === id; })[0] || null;
-        render();
+        render('.svc[data-id="' + id + '"]');
       };
     });
+    if (group) {
+      group.addEventListener("keydown", function (e) {
+        var radios = Array.prototype.slice.call(group.querySelectorAll(".svc"));
+        var i = radios.indexOf(document.activeElement);
+        if (i < 0) return;
+        var next = i;
+        if (e.key === "ArrowDown" || e.key === "ArrowRight") next = (i + 1) % radios.length;
+        else if (e.key === "ArrowUp" || e.key === "ArrowLeft") next = (i - 1 + radios.length) % radios.length;
+        else return;
+        e.preventDefault();
+        radios[next].click();
+      });
+    }
     document.getElementById("go").onclick = function () { loadSlots(false); };
-    focusHeading();
   }
 
   function demoSlots() {
@@ -268,6 +304,14 @@
     return hr + ":00 " + (h >= 12 ? "PM" : "AM");
   }
 
+  function renderTimeLoading() {
+    app.innerHTML =
+      "<h1>Pick a day and time</h1>" +
+      '<p class="lead">Loading open times…</p>' +
+      '<div id="out" class="msg" role="alert"></div>';
+    if (state.error) showError(state.error);
+  }
+
   function loadSlots(stayOnTime) {
     if (!state.service) return showError("Please pick a service.");
     if (demo) {
@@ -275,9 +319,12 @@
       state.day = "";
       state.slot = null;
       state.slotsStale = false;
+      state.loading = false;
+      clearError();
       if (!stayOnTime) state.step += 1;
       return render();
     }
+    state.loading = true;
     var url = API + "/book-view?k=" + encodeURIComponent(key) + "&slots=1&job_type_id=" + encodeURIComponent(state.service.id);
     if (state.zip) url += "&zip=" + encodeURIComponent(state.zip);
     fetch(url, { headers: headers() })
@@ -288,13 +335,22 @@
         state.day = "";
         state.slot = null;
         state.slotsStale = false;
+        state.loading = false;
+        clearError();
         if (!stayOnTime) state.step += 1;
         render();
       })
       .catch(function (e) {
+        state.loading = false;
         if (e.code === "out_of_area") {
+          clearError();
           state.stop = { kind: "zip", message: e.out_of_area_message || e.message || state.outOfArea };
           render();
+          return;
+        }
+        if (stayOnTime || current() === "time") {
+          renderTimeLoading();
+          showError(e.message || "Could not load times");
           return;
         }
         showError(e.message || "Could not load times");
@@ -321,14 +377,14 @@
         state.answers[id] = ans;
         var q = state.screening.filter(function (x) { return x.id === id; })[0];
         if (q && q.stop_on && q.stop_on === ans) {
+          clearError();
           state.stop = { kind: "screen", message: q.stop_message || "Please call us so we can help with this right away." };
         }
-        render();
+        render('.pill[data-id="' + id + '"][data-ans="' + ans + '"]');
       };
     });
     var go = document.getElementById("go");
-    if (go) go.onclick = function () { if (!stopAnswerSelected()) { state.step += 1; render(); } };
-    focusHeading();
+    if (go) go.onclick = function () { if (!stopAnswerSelected()) { clearError(); state.step += 1; render(); } };
   }
 
   function dayKey(iso) {
@@ -367,17 +423,20 @@
       '<button class="go" id="go" type="button"' + (state.slot ? "" : " disabled") + ">Continue →</button>" +
       '<div id="out" class="msg" role="alert"></div>';
     Array.prototype.forEach.call(app.querySelectorAll(".day"), function (btn) {
-      btn.onclick = function () { state.day = btn.getAttribute("data-day"); state.slot = null; render(); };
+      btn.onclick = function () {
+        state.day = btn.getAttribute("data-day");
+        state.slot = null;
+        render('.day[data-day="' + state.day + '"]');
+      };
     });
     Array.prototype.forEach.call(app.querySelectorAll(".slot"), function (btn) {
       btn.onclick = function () {
         var start = btn.getAttribute("data-start");
         state.slot = state.slots.filter(function (s) { return s.start === start; })[0] || null;
-        render();
+        render('.slot[data-start="' + start + '"]');
       };
     });
-    document.getElementById("go").onclick = function () { if (state.slot) { state.step += 1; render(); } };
-    focusHeading();
+    document.getElementById("go").onclick = function () { if (state.slot) { clearError(); state.step += 1; render(); } };
   }
 
   function summaryText() {
@@ -391,13 +450,10 @@
 
   function goToTimeStep() {
     rememberDetails();
+    clearError();
     var list = steps();
     state.step = list.indexOf("time");
-    if (state.slotsStale) {
-      state.slots = [];
-      loadSlots(true);
-      return;
-    }
+    if (state.slotsStale) state.slots = [];
     render();
   }
 
@@ -421,7 +477,6 @@
     document.getElementById("change").onclick = goToTimeStep;
     document.getElementById("go").onclick = submit;
     if (state.error) showError(state.error);
-    focusHeading();
   }
 
   function submit() {
@@ -471,14 +526,16 @@
     if (state.slot.window_end) body.arrival_window_end = state.slot.window_end;
     fetch(API + "/book-create", { method: "POST", headers: headers(true), body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || "Could not book"), j); return j; }); })
-      .then(function (j) { state.done = j; state.error = ""; render(); })
+      .then(function (j) { state.done = j; clearError(); render(); })
       .catch(function (e) {
         if (e.code === "screening_stopped") {
+          clearError();
           state.stop = { kind: "screen", message: e.stop_message || e.message };
           render();
           return;
         }
         if (e.code === "out_of_area") {
+          clearError();
           state.stop = { kind: "zip", message: e.out_of_area_message || e.message || state.outOfArea };
           render();
           return;
@@ -491,27 +548,30 @@
       });
   }
 
-  function render() {
+  function render(focusSelector) {
     setProgress();
-    if (state.stop) return renderStop();
-    if (state.done) return renderDone();
-    var step = current();
-    if (step === "zip") return renderZip();
-    if (step === "service") return renderService();
-    if (step === "screening") return renderScreening();
-    if (step === "time") {
-      if (state.slotsStale) {
-        state.slots = [];
-        loadSlots(true);
-        return;
-      }
-      return renderTime();
+    if (state.stop) renderStop();
+    else if (state.done) renderDone();
+    else {
+      var step = current();
+      if (step === "zip") renderZip();
+      else if (step === "service") renderService();
+      else if (step === "screening") renderScreening();
+      else if (step === "time") {
+        if (state.slotsStale) {
+          state.slots = [];
+          renderTimeLoading();
+          if (!state.loading) loadSlots(true);
+        } else renderTime();
+      } else renderDetails();
     }
-    return renderDetails();
+    if (state.error && !state.stop && !state.done) showError(state.error);
+    if (!maybeFocusHeading()) restoreFocus(focusSelector);
   }
 
   backBtn.onclick = function () {
     rememberDetails();
+    clearError();
     if (state.stop) {
       if (state.stop.kind === "screen") {
         state.screening.forEach(function (q) {

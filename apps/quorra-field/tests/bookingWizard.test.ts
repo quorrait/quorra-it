@@ -237,6 +237,22 @@ test("booking wizard formats visit length as hours instead of raw minutes", () =
   assert.doesNotMatch(js, /240 min|120 min/);
 });
 
+test("booking wizard keeps heading focus, errors, stale slots, and service radios in step", () => {
+  const js = readFileSync(new URL("../public/book.js", import.meta.url), "utf8");
+  assert.match(js, /function maybeFocusHeading\(/);
+  assert.match(js, /if \(key === lastView\) return false;/);
+  assert.match(js, /function clearError\(/);
+  assert.match(js, /clearError\(\);\n    if \(state\.stop\)/);
+  assert.match(js, /clearError\(\);\n    var list = steps\(\);/);
+  assert.match(js, /function renderTimeLoading\(/);
+  assert.match(js, /Loading open times/);
+  assert.match(js, /if \(state\.slotsStale\) state\.slots = \[\];\n    render\(\);/);
+  assert.match(js, /role="radiogroup" aria-labelledby="step-title"/);
+  assert.match(js, /role="radio"/);
+  assert.match(js, /aria-checked="/);
+  assert.doesNotMatch(js, /class="svc[\s\S]{0,80}aria-pressed/);
+});
+
 test("demo booking opens the full ZIP flow unless simple=1", () => {
   const js = readFileSync(new URL("../public/book.js", import.meta.url), "utf8");
   assert.match(js, /q\.get\("simple"\) === "1"/);
