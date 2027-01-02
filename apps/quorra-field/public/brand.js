@@ -174,16 +174,31 @@
     var plate = document.getElementById("brand-plate");
     var logoEl = document.getElementById("brand-logo");
     var mono = document.getElementById("brand-mono");
+    function showMono() {
+      if (!(name && mono)) return;
+      mono.textContent = initials(name);
+      mono.hidden = false;
+    }
+    function hidePlate() {
+      if (plate) plate.hidden = true;
+      if (logoEl) {
+        logoEl.onerror = null;
+        logoEl.removeAttribute("src");
+      }
+    }
     if (logo && logoEl) {
+      logoEl.onerror = function () {
+        hidePlate();
+        if (mono) mono.hidden = true;
+        showMono();
+      };
       logoEl.src = logo;
       logoEl.alt = "";
       if (plate) plate.hidden = false;
       if (mono) mono.hidden = true;
     } else if (name && mono) {
-      mono.textContent = initials(name);
-      mono.hidden = false;
-      if (plate) plate.hidden = true;
-      if (logoEl) logoEl.removeAttribute("src");
+      showMono();
+      hidePlate();
     }
     var sub = document.getElementById("band-sub");
     if (sub && opts.page) sub.textContent = opts.page;

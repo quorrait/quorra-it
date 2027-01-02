@@ -269,6 +269,10 @@ test("public booking header wires the contractor logo, monogram, and brand.js", 
   assert.match(brand, /getElementById\("brand-logo"\)/);
   assert.match(brand, /getElementById\("brand-mono"\)/);
   assert.match(brand, /window\.applyContractorBrand/);
+  assert.match(brand, /logoEl\.onerror/);
+  assert.match(brand, /hidePlate\(\)/);
+  assert.match(brand, /showMono\(\)/);
+  assert.match(page, /\.back \{ margin-left: 14px; margin-right: 14px; \}/);
   assert.match(js, /window\.applyContractorBrand/);
   assert.match(js, /previewWordmark\("C&C Plumbing Pros", "#c2410c"\)/);
   assert.doesNotMatch(js, /brand-logo/);
