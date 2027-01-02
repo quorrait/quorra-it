@@ -611,7 +611,7 @@
   }
   if (demo) {
     applyConfig({
-      business: { name: q.get("n") || "C&C Plumbing Pros", phone: "9162957155", accent: "#c2410c" },
+      business: { name: q.get("n") || "C&C Plumbing Pros", phone: "9162957155", accent: "#c2410c", logo: window.previewWordmark ? window.previewWordmark("C&C Plumbing Pros", "#c2410c") : "" },
       services: [
         { id: "svc1", name: "Find a leak", duration_minutes: 240, booking_price_label: "$75 toward repair", booking_description: "Leak visit: $75, and it goes toward the repair if you hire us. We'll spend up to an hour tracking it down. If it needs a deeper search, we'll give you a price before we do any more." },
         { id: "svc2", name: "Fix a leak", duration_minutes: 240, booking_price_label: "$75 toward repair", booking_description: "Leak repair visit: $75, and it goes toward the repair if you hire us. We'll look at the leak, show you what it needs, and give you a clear written estimate before any work starts." },
