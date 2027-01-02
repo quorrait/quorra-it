@@ -37,16 +37,78 @@
   }
   .progress { height: 4px; background: #ffedd5; }
   .progress > span { display: block; height: 100%; width: 20%; background: var(--brand); transition: width .2s ease; }
-  .top {
+  .brand-bar {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 16px 18px 8px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+  }
+  .brand-id {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .brand-plate {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    max-width: 150px;
+    max-height: 40px;
+  }
+  .brand-plate[hidden], .brand-mono[hidden], .phone[hidden] { display: none; }
+  .brand-plate img, #brand-logo {
+    display: block;
+    max-height: 40px;
+    max-width: 150px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+  .brand-mono {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    flex: none;
+    background: var(--brand);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: -.03em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .biz {
+    flex: 1 1 auto;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--ink);
+    min-width: 0;
+    overflow-wrap: break-word;
+    line-height: 1.25;
+  }
+  .phone {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--brand);
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .back {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
     min-width: 44px;
+    margin: 2px 18px 0;
     padding: 8px 0;
     border: 0;
     background: transparent;
@@ -56,9 +118,6 @@
     cursor: pointer;
   }
   .back[hidden] { display: none; }
-  .who { text-align: right; min-width: 0; }
-  .biz { font-size: 13px; font-weight: 800; color: var(--ink); }
-  .phone { display: inline-flex; align-items: center; min-height: 44px; color: var(--brand); font-weight: 700; text-decoration: none; }
   .body { padding: 8px 18px 22px; }
   h1 { font-size: 24px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -.02em; }
   h1:focus { outline: none; }
@@ -268,19 +327,24 @@
   @media (max-width: 430px) {
     body { padding: 0; background: #fff; }
     .card { max-width: none; border: 0; border-radius: 0; box-shadow: none; min-height: 100vh; }
+    .brand-bar { align-items: flex-start; padding: 8px 14px; gap: 8px; }
+    .brand-id { flex-wrap: wrap; gap: 8px; }
+    .biz { flex: 1 1 7.5rem; }
   }
 </style>
 </head>
 <body>
 <div class="card">
   <div class="progress" aria-hidden="true"><span id="bar"></span></div>
-  <div class="top">
-    <button class="back" id="back" type="button" hidden>← Back</button>
-    <div class="who">
+  <div class="brand-bar">
+    <div class="brand-id">
+      <span id="brand-plate" class="brand-plate" hidden><img id="brand-logo" alt="" /></span>
+      <span id="brand-mono" class="brand-mono" hidden aria-hidden="true"></span>
       <div class="biz" id="biz"></div>
-      <a class="phone" id="phone" hidden></a>
     </div>
+    <a class="phone" id="phone" hidden></a>
   </div>
+  <button class="back" id="back" type="button" hidden>← Back</button>
   <div class="body" id="app"></div>
 </div>
 <script src="brand.js"></script>

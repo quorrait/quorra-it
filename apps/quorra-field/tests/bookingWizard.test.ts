@@ -253,6 +253,29 @@ test("booking wizard keeps heading focus, errors, stale slots, and service radio
   assert.doesNotMatch(js, /class="svc[\s\S]{0,80}aria-pressed/);
 });
 
+test("public booking header wires the contractor logo, monogram, and brand.js", () => {
+  const page = readFileSync(new URL("../public/book.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/book.js", import.meta.url), "utf8");
+  const brand = readFileSync(new URL("../public/brand.js", import.meta.url), "utf8");
+  assert.match(page, /id="brand-plate"/);
+  assert.match(page, /id="brand-logo"/);
+  assert.match(page, /id="brand-mono"/);
+  assert.match(page, /class="brand-bar"/);
+  assert.match(page, /src="brand\.js"/);
+  assert.match(page, /max-height:\s*40px/);
+  assert.match(page, /max-width:\s*150px/);
+  assert.match(page, /object-fit:\s*contain/);
+  assert.match(brand, /getElementById\("brand-plate"\)/);
+  assert.match(brand, /getElementById\("brand-logo"\)/);
+  assert.match(brand, /getElementById\("brand-mono"\)/);
+  assert.match(brand, /window\.applyContractorBrand/);
+  assert.match(js, /window\.applyContractorBrand/);
+  assert.match(js, /previewWordmark\("C&C Plumbing Pros", "#c2410c"\)/);
+  assert.doesNotMatch(js, /brand-logo/);
+  assert.doesNotMatch(js, /brand-plate/);
+  assert.doesNotMatch(js, /brand-mono/);
+});
+
 test("demo booking opens the full ZIP flow unless simple=1", () => {
   const js = readFileSync(new URL("../public/book.js", import.meta.url), "utf8");
   assert.match(js, /q\.get\("simple"\) === "1"/);
