@@ -2,13 +2,12 @@
   var API = "https://vlwsrrbofnnatctezsmn.supabase.co/functions/v1";
   var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZsd3NycmJvZm5uYXRjdGV6c21uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTkxOTMsImV4cCI6MjEwOTU3NTE5M30.GQT3UL5YxQEMzG3JoldgWZWLBqWqHamOT6yxTPMtdTA";
   var q = new URLSearchParams(location.search);
-  var key = q.get("k"), demo = q.get("demo") === "1", fullDemo = demo && q.get("full") === "1";
+  var key = q.get("k"), demo = q.get("demo") === "1", simpleDemo = demo && q.get("simple") === "1";
   var app = document.getElementById("app");
   var backBtn = document.getElementById("back");
   var bar = document.getElementById("bar");
   var bizEl = document.getElementById("biz");
   var phoneEl = document.getElementById("phone");
-  var ALLOWED_TYPES = { "image/jpeg": 1, "image/png": 1, "image/webp": 1, "image/heic": 1, "application/pdf": 1 };
 
   var state = {
     tz: "America/Los_Angeles",
@@ -28,8 +27,6 @@
     answers: {},
     day: "",
     slot: null,
-    files: [],
-    fileError: "",
     form: { name: "", phone: "", address: "", email: "", notes: "" },
     stop: null,
     done: null,
@@ -80,11 +77,15 @@
     if (/^[\d\s,.-]+$/.test(text)) return false;
     return /[A-Za-z]/.test(text);
   }
-  function fileAllowed(file) {
-    var type = String(file.type || "").toLowerCase();
-    var name = String(file.name || "").toLowerCase();
-    if (ALLOWED_TYPES[type]) return true;
-    return /\.(jpe?g|png|webp|heic|heif|pdf)$/.test(name);
+  function formatDuration(minutes) {
+    var n = Math.round(Number(minutes) || 0);
+    if (n < 60) return n + " min";
+    if (n % 60 === 0) {
+      var hrs = n / 60;
+      return hrs === 1 ? "1 hr" : hrs + " hrs";
+    }
+    var hours = Math.round((n / 60) * 100) / 100;
+    return hours + " hrs";
   }
   function steps() {
     var list = [];
@@ -216,12 +217,12 @@
       var on = state.service && state.service.id === s.id;
       var price = s.booking_price_label ? '<span class="price">' + esc(s.booking_price_label) + "</span>" : "";
       var mins = s.duration_minutes || state.jobMinutes;
-      var desc = s.booking_description ? '<p class="desc">' + esc(s.booking_description) + "</p>" : "";
-      return '<button class="svc' + (on ? " on" : "") + '" type="button" data-id="' + esc(s.id) + '" aria-pressed="' + (on ? "true" : "false") + '"><span class="svc-name">' + esc(s.name) + '</span><span class="svc-meta"><span>' + mins + " min</span>" + price + "</span>" + desc + "</button>";
+      var desc = on && s.booking_description ? '<p class="desc">' + esc(s.booking_description) + "</p>" : "";
+      return '<button class="svc' + (on ? " on" : "") + '" type="button" data-id="' + esc(s.id) + '" aria-pressed="' + (on ? "true" : "false") + '"><span class="svc-radio" aria-hidden="true">' + (on ? "✓" : "") + '</span><span class="svc-copy"><span class="svc-name">' + esc(s.name) + '</span><span class="svc-dur">' + esc(formatDuration(mins)) + "</span></span>" + price + desc + "</button>";
     }).join("");
     app.innerHTML =
-      "<h1>What do you need?</h1>" +
-      '<p class="lead">Pick a service to see open times.</p>' +
+      "<h1>What can we help with?</h1>" +
+      '<p class="lead">Pick one to see open times.</p>' +
       '<div class="stack">' + (cards || "<p class=\"lead\">No services are open for booking.</p>") + "</div>" +
       '<button class="go" id="go" type="button"' + (state.service ? "" : " disabled") + ">Continue →</button>" +
       '<div id="out" class="msg" role="alert"></div>';
@@ -401,11 +402,7 @@
   }
 
   function renderDetails() {
-    var chips = state.files.map(function (f, i) {
-      return '<div class="chip"><span>' + esc(f.name) + '</span><button type="button" data-i="' + i + '" aria-label="Remove file">×</button></div>';
-    }).join("");
-    var zipBadge = state.zip ? '<div class="zip-badge">ZIP ' + esc(state.zip) + "</div>" : "";
-    var fileErr = state.fileError ? '<div class="msg err" role="alert">' + esc(state.fileError) + "</div>" : "";
+    var zipBadge = state.hasZip && state.zip ? '<div class="zip-badge">ZIP ' + esc(state.zip) + "</div>" : "";
     app.innerHTML =
       '<div class="summary"><div>' + esc(summaryText()) + '</div><button type="button" id="change">Change</button></div>' +
       "<h1>Your details</h1>" +
@@ -416,43 +413,12 @@
       '<label>Street address<input id="address" autocomplete="street-address" value="' + esc(state.form.address) + '" /></label>' +
       '<label>Email <span style="font-weight:500;color:#64748b">(optional)</span><input id="email" type="email" autocomplete="email" value="' + esc(state.form.email) + '" /></label>' +
       '<label>Short note <span style="font-weight:500;color:#64748b">(optional)</span><textarea id="notes" placeholder="Anything that will help us prepare">' + esc(state.form.notes) + "</textarea></label>" +
-      '<button class="attach" id="attach" type="button">+ Add a photo or written quote (optional)</button>' +
-      '<input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf,.heic,.pdf" hidden multiple />' +
-      '<div class="chips" id="chips">' + chips + "</div>" +
-      fileErr +
       '<div class="hp" aria-hidden="true"><label>Leave blank<input id="hp" tabindex="-1" autocomplete="off" /></label></div>' +
       "</div>" +
       '<button class="go" id="go" type="button">Book my visit</button>' +
       '<div id="out" class="msg" role="alert"></div>' +
       '<p class="hint">We will confirm this visit on our schedule.</p>';
     document.getElementById("change").onclick = goToTimeStep;
-    document.getElementById("attach").onclick = function () { document.getElementById("file").click(); };
-    document.getElementById("file").onchange = function (e) {
-      rememberDetails();
-      var picked = Array.prototype.slice.call(e.target.files || []);
-      var skipped = 0;
-      var tooBig = false;
-      var badType = false;
-      picked.forEach(function (file) {
-        if (state.files.length >= 3) { skipped += 1; return; }
-        if (file.size > 10 * 1024 * 1024) { tooBig = true; return; }
-        if (!fileAllowed(file)) { badType = true; return; }
-        state.files.push(file);
-      });
-      if (skipped) state.fileError = "You can attach up to 3 files. Extra files were skipped.";
-      else if (tooBig) state.fileError = "Each file must be 10 MB or smaller.";
-      else if (badType) state.fileError = "Please attach a photo or PDF.";
-      else state.fileError = "";
-      renderDetails();
-    };
-    Array.prototype.forEach.call(app.querySelectorAll(".chip button"), function (btn) {
-      btn.onclick = function () {
-        rememberDetails();
-        state.files.splice(Number(btn.getAttribute("data-i")), 1);
-        state.fileError = "";
-        renderDetails();
-      };
-    });
     document.getElementById("go").onclick = submit;
     if (state.error) showError(state.error);
     focusHeading();
@@ -485,25 +451,25 @@
     }
     var go = document.getElementById("go");
     go.disabled = true;
-    var body = new FormData();
-    body.append("k", key);
-    body.append("name", name);
-    body.append("phone", phone);
-    body.append("email", email);
-    body.append("address", address);
-    body.append("notes", notes);
-    body.append("job_type_id", state.service.id);
-    body.append("start", state.slot.start);
-    body.append("zip", state.zip);
-    body.append("hp", hp);
-    if (state.slot.window_end) body.append("arrival_window_end", state.slot.window_end);
     var answers = state.screening.map(function (q) {
       return { id: q.id, question: q.question, answer: state.answers[q.id] || "" };
     });
-    body.append("intake_answers", JSON.stringify(answers));
-    body.append("screening_answers", JSON.stringify(answers));
-    state.files.forEach(function (file) { body.append("files", file, file.name); });
-    fetch(API + "/book-create", { method: "POST", headers: headers(), body: body })
+    var body = {
+      k: key,
+      name: name,
+      phone: phone,
+      email: email,
+      address: address,
+      notes: notes,
+      job_type_id: state.service.id,
+      start: state.slot.start,
+      zip: state.zip,
+      hp: hp,
+      intake_answers: answers,
+      screening_answers: answers,
+    };
+    if (state.slot.window_end) body.arrival_window_end = state.slot.window_end;
+    fetch(API + "/book-create", { method: "POST", headers: headers(true), body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || "Could not book"), j); return j; }); })
       .then(function (j) { state.done = j; state.error = ""; render(); })
       .catch(function (e) {
@@ -575,15 +541,23 @@
 
   if (demo) {
     applyConfig({
-      business: { name: q.get("n") || "Your company", phone: "5550100123", accent: "#c2410c" },
+      business: { name: q.get("n") || "C&C Plumbing Pros", phone: "9162957155", accent: "#c2410c" },
       services: [
-        { id: "svc1", name: "Find a leak", duration_minutes: 90, booking_price_label: "$75 toward repair", booking_description: "We locate the leak and walk you through the repair options before any work begins." },
-        { id: "svc2", name: "Free estimate", duration_minutes: 60, booking_price_label: "Free estimate", booking_description: "A technician will look over the job and leave you with a written quote." },
+        { id: "svc1", name: "Find a leak", duration_minutes: 240, booking_price_label: "$75 toward repair", booking_description: "Leak visit: $75, and it goes toward the repair if you hire us. We'll spend up to an hour tracking it down. If it needs a deeper search, we'll give you a price before we do any more." },
+        { id: "svc2", name: "Fix a leak", duration_minutes: 240, booking_price_label: "$75 toward repair", booking_description: "Leak repair visit: $75, and it goes toward the repair if you hire us. We'll look at the leak, show you what it needs, and give you a clear written estimate before any work starts." },
+        { id: "svc3", name: "Water service line estimate", duration_minutes: 120, booking_price_label: "Free estimate", booking_description: "Free on-site estimate for water service line repair or replacement." },
+        { id: "svc4", name: "Water heater estimate", duration_minutes: 120, booking_price_label: "$75 toward work", booking_description: "$75 visit fee, applied toward the work if you hire us." },
+        { id: "svc5", name: "Toilet, faucet, or shower valve", duration_minutes: 120 },
+        { id: "svc6", name: "Backflow test", duration_minutes: 120 },
+        { id: "svc7", name: "Second opinion / Something else", duration_minutes: 120 },
       ],
-      has_zip_gate: fullDemo,
-      allowed_zips: fullDemo ? ["93401", "93405"] : [],
-      out_of_area_message: "Sorry, we don't currently service that ZIP code. Please call or text (555) 010-0123.",
-      screening_questions: fullDemo ? [{ id: "leak", question: "Is water actively leaking right now?", stop_on: "yes", stop_message: "If water is actively leaking, shut off the main if you can and call us now." }] : [],
+      has_zip_gate: !simpleDemo,
+      allowed_zips: simpleDemo ? [] : ["95678", "95648", "95661", "95662", "95608", "95610"],
+      out_of_area_message: "Sorry, we don't currently service that ZIP code. Please call or text (916) 295-7155.",
+      screening_questions: simpleDemo ? [] : [
+        { id: "own", question: "Do you own the home?" },
+        { id: "leak", question: "Is water leaking right now?", stop_on: "yes", stop_message: "Active water leak? Please call us right away at (916) 295-7155 instead of booking online." },
+      ],
       next_working_day_only: true,
       arrival_window_minutes: 120,
       job_minutes: 120,

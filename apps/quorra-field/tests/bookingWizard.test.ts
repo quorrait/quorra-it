@@ -154,6 +154,19 @@ test("booking wizard migration, silent customer submit, and shared helpers stay 
   assert.match(view, /job_type_id/);
   assert.match(view, /has_zip_gate/);
   assert.match(page, /Book a visit/);
+  assert.match(page, /What can we help with\?|svc-radio/);
+  assert.match(js, /What can we help with\?/);
+  assert.match(js, /Pick one to see open times\./);
+  assert.match(js, /formatDuration/);
+  assert.match(js, /C&C Plumbing Pros/);
+  assert.match(js, /9162957155/);
+  assert.match(js, /simple=1|simpleDemo/);
+  assert.match(js, /JSON\.stringify\(body\)/);
+  assert.doesNotMatch(js, /Add a photo or written quote/);
+  assert.doesNotMatch(js, /state\.files/);
+  assert.doesNotMatch(js, /fileAllowed/);
+  assert.doesNotMatch(js, /FormData/);
+  assert.doesNotMatch(page, /\.attach|\.chips|\.chip/);
   assert.doesNotMatch(js, /\balert\(/);
   assert.doesNotMatch(js, /\bconfirm\(/);
   assert.doesNotMatch(js, /\bprompt\(/);
@@ -207,6 +220,37 @@ test("screening answers are deduped by id and normalized before stop checks", ()
     { id: "leak", answer: "YES" },
   ]);
   assert.equal(stopped.stopped, true);
+});
+
+test("booking wizard formats visit length as hours instead of raw minutes", () => {
+  const js = readFileSync(new URL("../public/book.js", import.meta.url), "utf8");
+  const start = js.indexOf("function formatDuration(minutes)");
+  const end = js.indexOf("function steps()");
+  assert.ok(start >= 0 && end > start, "book.js should define formatDuration");
+  const formatDuration = new Function(`${js.slice(start, end)}; return formatDuration;`)() as (minutes: number) => string;
+  assert.equal(formatDuration(240), "4 hrs");
+  assert.equal(formatDuration(120), "2 hrs");
+  assert.equal(formatDuration(90), "1.5 hrs");
+  assert.equal(formatDuration(60), "1 hr");
+  assert.equal(formatDuration(45), "45 min");
+  assert.doesNotMatch(js, /mins \+ " min"/);
+  assert.doesNotMatch(js, /240 min|120 min/);
+});
+
+test("demo booking opens the full ZIP flow unless simple=1", () => {
+  const js = readFileSync(new URL("../public/book.js", import.meta.url), "utf8");
+  assert.match(js, /q\.get\("simple"\) === "1"/);
+  assert.match(js, /has_zip_gate: !simpleDemo/);
+  assert.match(js, /\["95678", "95648", "95661", "95662", "95608", "95610"\]/);
+  assert.match(js, /Do you own the home\?/);
+  assert.match(js, /Is water leaking right now\?/);
+  assert.match(js, /Find a leak/);
+  assert.match(js, /Fix a leak/);
+  assert.match(js, /Water service line estimate/);
+  assert.match(js, /Water heater estimate/);
+  assert.match(js, /Toilet, faucet, or shower valve/);
+  assert.match(js, /Backflow test/);
+  assert.match(js, /Second opinion \/ Something else/);
 });
 
 test("arrival windows align to the earliest open slot when business hours are closed", () => {
