@@ -19,7 +19,7 @@ const APP_CSP = [
   "object-src 'none'",
   "connect-src 'self' https://vlwsrrbofnnatctezsmn.supabase.co wss://vlwsrrbofnnatctezsmn.supabase.co https://api.stripe.com https://r.stripe.com https://m.stripe.com https://js.stripe.com https://cloudflareinsights.com",
   "script-src 'self' https://js.stripe.com https://static.cloudflareinsights.com 'sha256-0vEmG7vKr3CQwQFbpTROeFCFxWvFhpV4fwFvbe/m+mA='",
-  "frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
+  "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
   "img-src 'self' data: blob: https:",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
