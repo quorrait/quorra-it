@@ -2,7 +2,7 @@ import type { LineItem, PriceCategory } from "./types";
 import { lineTotal, money } from "./money";
 import { introDiscount, renewalTerms as introRenewalTerms } from "../../supabase/functions/_shared/membershipIntro";
 
-export { introDiscount, planIntroSummary, serializePlanIntro, validatePlanIntro, clearOrphanIntro, compactDollars, introPriceLabel } from "../../supabase/functions/_shared/membershipIntro";
+export { introDiscount, planIntroSummary, serializePlanIntro, validatePlanIntro, clearOrphanIntro, compactDollars, introPriceLabel, introEndsAt, introStillOpen, activeIntroPriceCents, billedPriceCents, introAlreadyUsed } from "../../supabase/functions/_shared/membershipIntro";
 
 export type MemberInterval = "month" | "year";
 export type MembershipStatus = "incomplete" | "active" | "past_due" | "canceled";

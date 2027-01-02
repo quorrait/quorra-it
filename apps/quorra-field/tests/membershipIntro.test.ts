@@ -3,12 +3,21 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { renewalTerms } from "../src/lib/membership.ts";
 import {
+  activeIntroPriceCents,
+  billedPriceCents,
   clearOrphanIntro,
+  introAlreadyUsed,
+  introCouponRedeemBy,
   introDiscount,
+  introEndsAt,
+  introStillOpen,
   planIntroSummary,
   serializePlanIntro,
+  shortSha256,
   validatePlanIntro,
+  withoutIntroPricing,
 } from "../supabase/functions/_shared/membershipIntro.ts";
+import { earlyCancelQuote } from "../supabase/functions/_shared/membershipVisit.ts";
 import { publicOfferedPlan } from "../supabase/functions/_shared/offeredPlans.ts";
 
 const CARE = {
@@ -116,10 +125,16 @@ test("checkout, portal, and quote pages carry intro pricing through to the custo
   const view = readFileSync(new URL("../supabase/functions/quote-view/index.ts", import.meta.url), "utf8");
   assert.match(sql, /monthly_intro_price_cents/);
   assert.match(sql, /intro_price_cents/);
+  assert.match(sql, /intro_ends_at/);
   assert.match(checkout, /stripe\.coupons\.create/);
   assert.match(checkout, /stripeAccount: account/);
   assert.match(checkout, /discounts: \[\{ coupon: couponId \}\]/);
+  assert.match(checkout, /max_redemptions: 1/);
+  assert.match(checkout, /redeem_by: redeemBy/);
+  assert.match(checkout, /shortSha256/);
+  assert.match(checkout, /introAlreadyUsed/);
   assert.doesNotMatch(checkout, /allow_promotion_codes/);
+  assert.doesNotMatch(checkout, /You can cancel online anytime after you join\.\n\n\$\{brand\}/);
   assert.match(portal, /plan-pick/);
   assert.match(portal, /First 12 mos|First " \+ intro.months \+ " mos/);
   assert.match(quote, /plan-card/);
@@ -136,4 +151,75 @@ test("checkout, portal, and quote pages carry intro pricing through to the custo
   });
   assert.equal(plan?.monthly_intro_price_cents, 995);
   assert.equal(plan?.yearly_intro_price_cents, 9900);
+});
+
+test("intro_ends_at is 12 months or 1 year after start, and expires cleanly", () => {
+  assert.equal(introEndsAt("2026-01-31T15:00:00.000Z", "month", 12)?.slice(0, 10), "2027-01-31");
+  assert.equal(introEndsAt("2026-01-31T15:00:00.000Z", "month", 1)?.slice(0, 10), "2026-02-28");
+  assert.equal(introEndsAt("2026-03-15T00:00:00.000Z", "year")?.slice(0, 10), "2027-03-15");
+  const ends = "2027-01-02T00:00:00.000Z";
+  assert.equal(introStillOpen(ends, new Date("2027-01-01T00:00:00.000Z")), true);
+  assert.equal(introStillOpen(ends, new Date("2027-01-02T00:00:00.000Z")), false);
+  const live = { price_cents: 1500, intro_price_cents: 995, intro_ends_at: "2099-01-01T00:00:00.000Z" };
+  const expired = { price_cents: 1500, intro_price_cents: 995, intro_ends_at: "2020-01-01T00:00:00.000Z" };
+  assert.equal(activeIntroPriceCents(live), 995);
+  assert.equal(billedPriceCents(live), 995);
+  assert.equal(activeIntroPriceCents(expired), null);
+  assert.equal(billedPriceCents(expired), 1500);
+});
+
+test("remaining-month early cancel uses the intro price while the intro is open", () => {
+  const ends = "2027-06-16T00:00:00.000Z";
+  const now = new Date("2026-12-16T00:00:00.000Z");
+  assert.deepEqual(earlyCancelQuote({
+    mode: "remaining", minimumTermEndsAt: ends, monthlyPriceCents: 1500,
+    introPriceCents: 995, introEndsAt: "2027-01-16T00:00:00.000Z", now,
+  }), { state: "fee", cents: 5970 });
+  assert.deepEqual(earlyCancelQuote({
+    mode: "remaining", minimumTermEndsAt: ends, monthlyPriceCents: 1500,
+    introPriceCents: 995, introEndsAt: "2026-12-01T00:00:00.000Z", now,
+  }), { state: "fee", cents: 9000 });
+});
+
+test("a customer who already joined a plan does not get that plan's intro again", () => {
+  const prior = [
+    { plan_id: "care", status: "canceled", stripe_subscription_id: "sub_1" },
+    { plan_id: "plus", status: "incomplete", stripe_subscription_id: null },
+  ];
+  assert.equal(introAlreadyUsed(prior, "care"), true);
+  assert.equal(introAlreadyUsed(prior, "plus"), false);
+  assert.equal(introAlreadyUsed([{ plan_id: "care", status: "incomplete", stripe_subscription_id: "sub_2" }], "care"), true);
+  const hidden = withoutIntroPricing(CARE);
+  assert.equal(hidden.monthly_intro_price_cents, null);
+  assert.equal(hidden.yearly_intro_price_cents, null);
+  const portal = readFileSync(new URL("../supabase/functions/_shared/membership.ts", import.meta.url), "utf8");
+  const quote = readFileSync(new URL("../supabase/functions/quote-view/index.ts", import.meta.url), "utf8");
+  assert.match(portal, /withoutIntroPricing/);
+  assert.match(quote, /introAlreadyUsed/);
+  assert.match(quote, /withoutIntroPricing/);
+});
+
+test("intro coupons expire in a day, redeem once, and idempotency keys hash the parameters", async () => {
+  const redeemBy = introCouponRedeemBy(Date.parse("2027-01-02T03:10:00.000Z"));
+  assert.equal(redeemBy, introCouponRedeemBy(Date.parse("2027-01-02T03:50:00.000Z")));
+  assert.ok(redeemBy >= Math.floor(Date.parse("2027-01-02T03:10:00.000Z") / 1000) + 24 * 60 * 60);
+  const a = await shortSha256(JSON.stringify({ name: "Care Plan intro", amount_off: 505, duration: "repeating", duration_in_months: 12, redeem_by_bucket: 1 }));
+  const b = await shortSha256(JSON.stringify({ name: "Care Club intro", amount_off: 505, duration: "repeating", duration_in_months: 12, redeem_by_bucket: 1 }));
+  const c = await shortSha256(JSON.stringify({ returnUrl: "https://portal.example/a", couponId: "co_1" }));
+  const d = await shortSha256(JSON.stringify({ returnUrl: "https://quote.example/b", couponId: "co_1" }));
+  assert.equal(a.length, 16);
+  assert.notEqual(a, b);
+  assert.notEqual(c, d);
+  const checkout = readFileSync(new URL("../supabase/functions/_shared/membership.ts", import.meta.url), "utf8");
+  assert.match(checkout, /max_redemptions: 1/);
+  assert.match(checkout, /introCouponRedeemBy/);
+  assert.match(checkout, /returnUrl: input\.returnUrl/);
+  assert.match(checkout, /couponId,/);
+});
+
+test("signup email does not say cancel anytime when a minimum term is set", () => {
+  const checkout = readFileSync(new URL("../supabase/functions/_shared/membership.ts", import.meta.url), "utf8");
+  const send = checkout.slice(checkout.indexOf("if (input.sendEmail"), checkout.indexOf("return { url: session.url"));
+  assert.match(send, /minMonths > 0 \? "" : "\\n\\nYou can cancel online anytime after you join\."/);
+  assert.match(send, /After the minimum term you can cancel online/);
 });

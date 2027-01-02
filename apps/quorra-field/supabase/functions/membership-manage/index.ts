@@ -63,5 +63,5 @@ handler(async (req) => {
     returnUrl: back,
     sendEmail: body.send_email === true,
   });
-  return json({ url: started.url, intro_price_cents: started.intro_price_cents, intro_months: started.intro_months });
+  return json({ url: started.url, intro_price_cents: started.intro_price_cents, intro_months: started.intro_months, intro_ends_at: started.intro_ends_at });
 });

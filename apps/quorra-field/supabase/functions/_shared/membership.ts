@@ -14,9 +14,9 @@ import { customerManageUrl, managePlanAgainSentence } from "./managePlan.ts";
 import { PUBLIC_SITE_URL } from "./publicUrl.ts";
 import { earlyCancelQuote, membershipYearStart, minimumTermEndsAt, minimumTermMessage, minimumTermStillOpen, type EarlyCancelQuote } from "./membershipVisit.ts";
 import { checkoutPaidUrl } from "./safeUrl.ts";
-import { introDiscount, renewalTerms as introRenewalTerms } from "./membershipIntro.ts";
+import { activeIntroPriceCents, introAlreadyUsed, introCouponRedeemBy, introDiscount, introEndsAt, introStillOpen, renewalTerms as introRenewalTerms, shortSha256, withoutIntroPricing } from "./membershipIntro.ts";
 
-export { introDiscount, clampIntroMonths } from "./membershipIntro.ts";
+export { introDiscount, clampIntroMonths, introEndsAt, introStillOpen, introAlreadyUsed } from "./membershipIntro.ts";
 
 export const TERMS_VERSION = "ca-auto-renew-2026";
 
@@ -211,14 +211,17 @@ export interface CheckoutInput {
   sendEmail?: boolean;
 }
 
-export async function startMembershipCheckout(stripe: Stripe, db: Db, input: CheckoutInput): Promise<{ url: string; membershipId: string; intro_price_cents: number | null; intro_months: number | null }> {
+export async function startMembershipCheckout(stripe: Stripe, db: Db, input: CheckoutInput): Promise<{ url: string; membershipId: string; intro_price_cents: number | null; intro_months: number | null; intro_ends_at: string | null }> {
   const biz = await businessFor(db, input.ownerId);
   const account = requireConnected(biz);
   const plan = await loadPlan(db, input.ownerId, input.planId);
   if (plan.active === false) throw new HttpError(400, "This membership plan is not offered right now.");
   const customer = await loadCustomer(db, input.ownerId, input.customerId);
   const cents = planPrice(plan, input.interval);
-  const intro = introDiscount(plan, input.interval);
+  const { data: priorRows, error: priorErr } = await db.from("memberships").select("id,plan_id,status,stripe_subscription_id").eq("customer_id", input.customerId).eq("plan_id", input.planId);
+  if (priorErr) throw priorErr;
+  const introEligible = !introAlreadyUsed((priorRows ?? []) as Row[], input.planId);
+  const intro = introEligible ? introDiscount(plan, input.interval) : introDiscount({ ...plan, monthly_intro_price_cents: null, yearly_intro_price_cents: null }, input.interval);
   const introSnap = { priceCents: intro.introPriceCents, months: intro.introMonths };
   if (input.servicePlanId) {
     const { data: sp, error } = await db.from("service_plans").select("id").eq("id", input.servicePlanId).eq("owner_id", input.ownerId).eq("customer_id", input.customerId).maybeSingle();
@@ -241,6 +244,7 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
     price_cents: cents,
     intro_price_cents: intro.active ? intro.introPriceCents : null,
     intro_months: intro.active ? intro.introMonths : null,
+    intro_ends_at: intro.active ? introEndsAt(now, input.interval, intro.introMonths) : null,
     service_plan_id: input.servicePlanId || (open?.service_plan_id ?? null),
     terms_accepted_at: input.termsAccepted ? (open?.terms_accepted_at ?? now) : (open?.terms_accepted_at ?? null),
     terms_version: input.termsAccepted ? TERMS_VERSION : (open?.terms_version ?? null),
@@ -281,16 +285,30 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
   const brand = await checkoutBrandFromAccount(biz, () => stripe.accounts.retrieve(account));
   let couponId: string | null = null;
   if (intro.active && intro.coupon) {
+    const redeemBy = introCouponRedeemBy();
+    const couponParams = {
+      amount_off: intro.coupon.amount_off,
+      currency: intro.coupon.currency,
+      duration: intro.coupon.duration,
+      ...(intro.coupon.duration_in_months ? { duration_in_months: intro.coupon.duration_in_months } : {}),
+      name: intro.coupon.name,
+      max_redemptions: 1,
+      redeem_by: redeemBy,
+    };
+    const couponHash = await shortSha256(JSON.stringify({
+      name: couponParams.name,
+      amount_off: couponParams.amount_off,
+      duration: couponParams.duration,
+      duration_in_months: intro.coupon.duration_in_months ?? null,
+      redeem_by_bucket: Math.floor(redeemBy / 3600),
+      max_redemptions: 1,
+    }));
     const coupon = await withStripe(() => stripe.coupons.create({
-      amount_off: intro.coupon!.amount_off,
-      currency: intro.coupon!.currency,
-      duration: intro.coupon!.duration,
-      ...(intro.coupon!.duration_in_months ? { duration_in_months: intro.coupon!.duration_in_months } : {}),
-      name: intro.coupon!.name,
+      ...couponParams,
       metadata: { membership_id: String(membership.id), plan_id: input.planId, interval: input.interval, kind: "membership_intro" },
     }, {
       stripeAccount: account,
-      idempotencyKey: `mcoup-${membership.id}-${input.interval}-${intro.discountCents}-${intro.introMonths ?? 0}-${hour}`,
+      idempotencyKey: `mcoup-${membership.id}-${couponHash}`,
     }));
     couponId = coupon.id;
   }
@@ -314,7 +332,16 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
       ...(extra.apiVersion ? { apiVersion: extra.apiVersion } : {}),
     }),
     brand,
-    `mchk-${membership.id}-${priced.priceId}-${hour}-${intro.discountCents ?? 0}-${intro.introMonths ?? 0}`,
+    `mchk-${membership.id}-${await shortSha256(JSON.stringify({
+      priceId: priced.priceId,
+      hour,
+      returnUrl: input.returnUrl,
+      couponId,
+      interval: input.interval,
+      introPrice: intro.introPriceCents,
+      introMonths: intro.introMonths,
+      minMonths,
+    }))}`,
   ));
   if (!session.url) throw new HttpError(502, "Stripe did not return a checkout link.");
   const { error: saveErr } = await db.from("memberships").update({
@@ -323,6 +350,7 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
     price_cents: cents,
     intro_price_cents: intro.active ? intro.introPriceCents : null,
     intro_months: intro.active ? intro.introMonths : null,
+    intro_ends_at: intro.active ? introEndsAt(now, input.interval, intro.introMonths) : null,
     ...(termEnds ? { minimum_term_ends_at: termEnds, early_cancel_mode: earlyMode, early_cancel_flat_cents: earlyFlat && earlyFlat > 0 ? earlyFlat : null } : { early_cancel_mode: "none", early_cancel_flat_cents: null }),
   }).eq("id", membership.id);
   if (saveErr) throw saveErr;
@@ -336,21 +364,23 @@ export async function startMembershipCheckout(stripe: Stripe, db: Db, input: Che
         replyTo: String(biz.email || "") || undefined,
         fromName: brand,
         subject: `Join the ${plan.name} membership`,
-        text: `Hi ${String(customer.name || "there").split(" ")[0]},\n\n${terms}\n\nSign up and enter your card: ${session.url}\n\nYou can cancel online anytime after you join.\n\n${brand}`,
+        text: `Hi ${String(customer.name || "there").split(" ")[0]},\n\n${terms}\n\nSign up and enter your card: ${session.url}${minMonths > 0 ? "" : "\n\nYou can cancel online anytime after you join."}\n\n${brand}`,
         html: emailHtml({
           brand,
           style: getStyle(biz.email_templates),
           heading: `Join ${plan.name}`,
           paragraphs: [`Hi ${String(customer.name || "there").split(" ")[0]},`, terms],
           button: { label: "Sign up", url: session.url },
-          fine: "Automatic renewal. You can cancel online from your customer portal after you join.",
+          fine: minMonths > 0
+            ? "Automatic renewal. After the minimum term you can cancel online from your customer portal."
+            : "Automatic renewal. You can cancel online from your customer portal after you join.",
         }),
       });
     } catch (e) {
       console.error("membership signup email", e);
     }
   }
-  return { url: session.url, membershipId: String(membership.id), intro_price_cents: intro.active ? intro.introPriceCents : null, intro_months: intro.active ? intro.introMonths : null };
+  return { url: session.url, membershipId: String(membership.id), intro_price_cents: intro.active ? intro.introPriceCents : null, intro_months: intro.active ? intro.introMonths : null, intro_ends_at: intro.active ? introEndsAt(now, input.interval, intro.introMonths) : null };
 }
 
 async function portalConfiguration(stripe: Stripe, db: Db, ownerId: string, account: string, existing: string | null, businessName: string): Promise<string> {
@@ -591,6 +621,8 @@ function quoteForMembership(membership: Row, now = new Date()): EarlyCancelQuote
     flatCents: typeof membership.early_cancel_flat_cents === "number" ? membership.early_cancel_flat_cents : null,
     monthlyPriceCents: typeof membership.price_cents === "number" ? membership.price_cents : null,
     minimumTermEndsAt: typeof membership.minimum_term_ends_at === "string" ? membership.minimum_term_ends_at : null,
+    introPriceCents: typeof membership.intro_price_cents === "number" ? membership.intro_price_cents : null,
+    introEndsAt: typeof membership.intro_ends_at === "string" ? membership.intro_ends_at : null,
     now,
   });
 }
@@ -1092,6 +1124,11 @@ async function applySubscription(
     terms_version: membership.terms_version ?? (status === "active" ? TERMS_VERSION : null),
     minimum_term_ends_at: membership.minimum_term_ends_at
       ?? (typeof sub.metadata?.minimum_term_ends_at === "string" ? sub.metadata.minimum_term_ends_at : null),
+    intro_ends_at: typeof membership.intro_price_cents === "number"
+      ? ((was === "incomplete" || was === "canceled" || !membership.intro_ends_at)
+        ? introEndsAt(now, interval, typeof membership.intro_months === "number" ? membership.intro_months : null)
+        : membership.intro_ends_at)
+      : null,
   }).eq("id", membership.id);
   if (error) throw error;
 
@@ -1116,10 +1153,10 @@ async function applySubscription(
         await sendAck(db, biz as Row, customer as Row, planName, priceCents, interval, periodEnd, Number(plan?.minimum_months) || null, {
           mode: membership.early_cancel_mode,
           flatCents: typeof membership.early_cancel_flat_cents === "number" ? membership.early_cancel_flat_cents : null,
-        }, {
+        }, introStillOpen(typeof membership.intro_ends_at === "string" ? membership.intro_ends_at : introEndsAt(now, interval, typeof membership.intro_months === "number" ? membership.intro_months : null)) ? {
           priceCents: typeof membership.intro_price_cents === "number" ? membership.intro_price_cents : null,
           months: typeof membership.intro_months === "number" ? membership.intro_months : null,
-        });
+        } : null);
       } catch (e) {
         await db.from("memberships").update({ ack_sent_at: null }).eq("id", membership.id);
         throw e;
@@ -1382,7 +1419,7 @@ export async function handleConnectMembership(stripe: Stripe, db: Db, event: { t
 }
 
 export async function portalMembershipPayload(db: Db, ownerId: string, customerId: string, stripeConnected: boolean, featureOn: boolean) {
-  const { data: rows, error } = await db.from("memberships").select("id,plan_id,status,interval,price_cents,intro_price_cents,intro_months,current_period_end,cancel_at_period_end,created_at,minimum_term_ends_at,early_cancel_mode,early_cancel_flat_cents").eq("customer_id", customerId).order("created_at", { ascending: false });
+  const { data: rows, error } = await db.from("memberships").select("id,plan_id,status,interval,price_cents,intro_price_cents,intro_months,intro_ends_at,stripe_subscription_id,current_period_end,cancel_at_period_end,created_at,minimum_term_ends_at,early_cancel_mode,early_cancel_flat_cents").eq("customer_id", customerId).order("created_at", { ascending: false });
   if (error) {
     console.error("membership portal", error);
     return { membership: null, plans: [] as Row[], can_join: false };
@@ -1397,7 +1434,10 @@ export async function portalMembershipPayload(db: Db, ownerId: string, customerI
       flatCents: typeof open.early_cancel_flat_cents === "number" ? open.early_cancel_flat_cents : null,
       monthlyPriceCents: typeof open.price_cents === "number" ? open.price_cents : null,
       minimumTermEndsAt: typeof open.minimum_term_ends_at === "string" ? open.minimum_term_ends_at : null,
+      introPriceCents: typeof open.intro_price_cents === "number" ? open.intro_price_cents : null,
+      introEndsAt: typeof open.intro_ends_at === "string" ? open.intro_ends_at : null,
     });
+    const introOpen = introStillOpen(typeof open.intro_ends_at === "string" ? open.intro_ends_at : null);
     membership = {
       id: open.id,
       plan_name: plan?.name ?? "Membership",
@@ -1406,8 +1446,9 @@ export async function portalMembershipPayload(db: Db, ownerId: string, customerI
       status: open.status,
       interval: open.interval,
       price_cents: open.price_cents,
-      intro_price_cents: open.intro_price_cents ?? null,
-      intro_months: open.intro_months ?? null,
+      intro_price_cents: introOpen ? (open.intro_price_cents ?? null) : null,
+      intro_months: introOpen ? (open.intro_months ?? null) : null,
+      intro_ends_at: introOpen ? (open.intro_ends_at ?? null) : null,
       current_period_end: open.current_period_end,
       cancel_at_period_end: open.cancel_at_period_end,
       minimum_term_ends_at: open.minimum_term_ends_at ?? null,
@@ -1423,5 +1464,6 @@ export async function portalMembershipPayload(db: Db, ownerId: string, customerI
     return { membership, plans: [], can_join: false };
   }
   const joining = !open || open.status === "canceled" || open.status === "incomplete";
-  return { membership, plans: plans ?? [], can_join: Boolean(stripeConnected) && joining && (plans ?? []).length > 0 };
+  const visiblePlans = ((plans ?? []) as Row[]).map((plan) => introAlreadyUsed(list, String(plan.id)) ? withoutIntroPricing(plan) : plan);
+  return { membership, plans: visiblePlans, can_join: Boolean(stripeConnected) && joining && visiblePlans.length > 0 };
 }

@@ -285,6 +285,7 @@ export interface Membership {
   price_cents: number;
   intro_price_cents?: number | null;
   intro_months?: number | null;
+  intro_ends_at?: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
   canceled_at?: string | null;

@@ -169,7 +169,10 @@
       var cancelLabel = (m.status === "past_due" ? "Past due · " : "") + "Cancels " + esc(cancelWhen || "at period end");
       var label = scheduled ? cancelLabel : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
       h += '<div class="row"><div><b>' + esc(m.plan_name || "Membership") + '</b> <span class="badge ' + badge + '">' + label + '</span>';
-      h += '<div class="muted">' + esc(money(m.price_cents)) + " / " + (m.interval === "year" ? "year" : "month");
+      var introOpen = m.intro_ends_at && new Date(m.intro_ends_at).getTime() > Date.now() && m.intro_price_cents > 0;
+      var shown = introOpen ? m.intro_price_cents : m.price_cents;
+      h += '<div class="muted">' + esc(money(shown)) + " / " + (m.interval === "year" ? "year" : "month");
+      if (introOpen) h += " intro, then " + esc(money(m.price_cents));
       if (when && m.status === "active" && !m.cancel_at_period_end) h += " · renews " + esc(when);
       if (when && m.cancel_at_period_end) h += " · member pricing until " + esc(when);
       h += "</div></div></div>";

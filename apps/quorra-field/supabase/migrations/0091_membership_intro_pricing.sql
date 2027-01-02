@@ -49,7 +49,8 @@ comment on column public.membership_plans.yearly_intro_price_cents is
 
 alter table public.memberships
   add column if not exists intro_price_cents integer,
-  add column if not exists intro_months integer;
+  add column if not exists intro_months integer,
+  add column if not exists intro_ends_at timestamptz;
 
 alter table public.memberships drop constraint if exists memberships_intro_price;
 alter table public.memberships add constraint memberships_intro_price
@@ -63,5 +64,7 @@ comment on column public.memberships.intro_price_cents is
   'Intro price charged at signup, in cents. Null when the customer joined at the regular price.';
 comment on column public.memberships.intro_months is
   'Months the monthly intro lasted. Null for yearly intro or when there was no intro.';
+comment on column public.memberships.intro_ends_at is
+  'When the intro price stops. After this instant, displays and fees use the regular price_cents.';
 
 notify pgrst, 'reload schema';

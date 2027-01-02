@@ -43,6 +43,66 @@ function couponName(planName: unknown): string {
   return `${base} intro`.slice(0, 40);
 }
 
+/** Intro ends this many months after start, or one year after start for a yearly plan. */
+export function introEndsAt(startIso: string, interval: IntroInterval, introMonths?: number | null): string | null {
+  const start = new Date(startIso);
+  if (Number.isNaN(start.getTime())) return null;
+  if (interval === "year") {
+    const end = new Date(start.getTime());
+    end.setUTCFullYear(end.getUTCFullYear() + 1);
+    return end.toISOString();
+  }
+  const months = clampIntroMonths(introMonths ?? 12);
+  const day = start.getUTCDate();
+  const shifted = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + months, 1, start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds()));
+  const last = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, 0)).getUTCDate();
+  shifted.setUTCDate(Math.min(day, last));
+  return shifted.toISOString();
+}
+
+export function introStillOpen(endsAt: string | null | undefined, now = new Date()): boolean {
+  if (!endsAt) return false;
+  const end = new Date(endsAt);
+  if (Number.isNaN(end.getTime())) return false;
+  return end.getTime() > now.getTime();
+}
+
+/** Intro snapshot still in force. After intro_ends_at, callers should use the regular price. */
+export function activeIntroPriceCents(membership: { intro_price_cents?: unknown; intro_ends_at?: unknown }, now = new Date()): number | null {
+  if (!introStillOpen(typeof membership.intro_ends_at === "string" ? membership.intro_ends_at : null, now)) return null;
+  return typeof membership.intro_price_cents === "number" && membership.intro_price_cents > 0 ? membership.intro_price_cents : null;
+}
+
+export function billedPriceCents(membership: { price_cents?: unknown; intro_price_cents?: unknown; intro_ends_at?: unknown }, now = new Date()): number {
+  const intro = activeIntroPriceCents(membership, now);
+  if (intro != null) return intro;
+  return typeof membership.price_cents === "number" ? membership.price_cents : 0;
+}
+
+/** True when this customer already paid for, or was ever active on, this plan. Incomplete unpaid rows do not count. */
+export function introAlreadyUsed(rows: readonly { plan_id?: unknown; status?: unknown; stripe_subscription_id?: unknown }[], planId: string): boolean {
+  return rows.some((row) => {
+    if (String(row.plan_id ?? "") !== planId) return false;
+    const status = String(row.status ?? "");
+    if (status === "active" || status === "past_due" || status === "canceled") return true;
+    return typeof row.stripe_subscription_id === "string" && row.stripe_subscription_id.length > 0;
+  });
+}
+
+export function withoutIntroPricing<T extends IntroPlan>(plan: T): T {
+  return { ...plan, monthly_intro_price_cents: null, monthly_intro_months: null, yearly_intro_price_cents: null };
+}
+
+/** redeem_by stays the same for an hour so retries reuse the coupon, and is always at least 24 hours out. */
+export function introCouponRedeemBy(nowMs = Date.now()): number {
+  return (Math.floor(nowMs / 3_600_000) + 25) * 3600;
+}
+
+export async function shortSha256(value: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+}
+
 /** Stripe coupon that brings the regular price down to the intro price. Inactive when intro is missing or not cheaper. */
 export function introDiscount(plan: IntroPlan, interval: IntroInterval): IntroDiscount {
   const empty: IntroDiscount = {
