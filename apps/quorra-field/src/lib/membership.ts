@@ -1,6 +1,8 @@
 import type { LineItem, PriceCategory } from "./types";
 import { lineTotal, money } from "./money";
-import { earlyCancelTermsSentence } from "../../supabase/functions/_shared/membershipVisit";
+import { introDiscount, renewalTerms as introRenewalTerms } from "../../supabase/functions/_shared/membershipIntro";
+
+export { introDiscount, planIntroSummary, serializePlanIntro, validatePlanIntro, clearOrphanIntro, compactDollars, introPriceLabel, introEndsAt, introStillOpen, activeIntroPriceCents, billedPriceCents, introAlreadyUsed } from "../../supabase/functions/_shared/membershipIntro";
 
 export type MemberInterval = "month" | "year";
 export type MembershipStatus = "incomplete" | "active" | "past_due" | "canceled";
@@ -42,15 +44,15 @@ export function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-export function renewalTerms(input: { planName: string; priceCents: number; interval: MemberInterval; minimumMonths?: number | null; earlyCancelMode?: string | null; earlyCancelFlatCents?: number | null }): string {
-  const price = dollars(input.priceCents);
-  const every = input.interval === "year" ? "year" : "month";
-  const months = input.interval === "month" ? Math.floor(Number(input.minimumMonths) || 0) : 0;
-  if (months > 0) {
-    const leave = earlyCancelTermsSentence(input.earlyCancelMode, input.earlyCancelFlatCents);
-    return `${input.planName} renews automatically at ${price} every month. You agree to a minimum term of ${months} months. Your card is charged today and again each month. ${leave} After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
-  }
-  return `${input.planName} renews automatically at ${price} every ${every} until you cancel. Your card is charged today and again at the start of each ${every}. You can cancel online anytime from your customer portal. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.`;
+export function renewalTerms(input: { planName: string; priceCents: number; interval: MemberInterval; minimumMonths?: number | null; earlyCancelMode?: string | null; earlyCancelFlatCents?: number | null; introPriceCents?: number | null; introMonths?: number | null }): string {
+  return introRenewalTerms(
+    input.planName,
+    input.priceCents,
+    input.interval,
+    input.minimumMonths,
+    { mode: input.earlyCancelMode, flatCents: input.earlyCancelFlatCents },
+    { priceCents: input.introPriceCents, months: input.introMonths },
+  );
 }
 
 export function formatPercent(n: number): string {
@@ -238,9 +240,21 @@ export function membershipSearchParts(input: { name?: string | null; email?: str
 }
 
 /** Text body for a membership signup link. Quo accepts up to 1,600 characters. */
-export function membershipSignupText(input: { customerName: string; businessName: string; planName: string; priceCents: number; interval: MemberInterval; url: string }): string {
+export function membershipSignupText(input: { customerName: string; businessName: string; planName: string; priceCents: number; interval: MemberInterval; url: string; introPriceCents?: number | null; introMonths?: number | null }): string {
   const first = input.customerName.trim().split(/\s+/)[0] || "there";
   const brand = input.businessName.trim() || "Your contractor";
   const every = input.interval === "year" ? "year" : "month";
-  return `Hi ${first}, ${brand} invited you to join the ${input.planName} membership (${dollars(input.priceCents)} / ${every}). It renews automatically until you cancel. Sign up and enter your card: ${input.url}`;
+  const intro = introDiscount({
+    monthly_price_cents: input.interval === "month" ? input.priceCents : null,
+    yearly_price_cents: input.interval === "year" ? input.priceCents : null,
+    monthly_intro_price_cents: input.interval === "month" ? input.introPriceCents : null,
+    yearly_intro_price_cents: input.interval === "year" ? input.introPriceCents : null,
+    monthly_intro_months: input.introMonths,
+  }, input.interval);
+  const priceBit = intro.active && intro.introPriceCents != null
+    ? input.interval === "year"
+      ? `${dollars(intro.introPriceCents)} first year, then ${dollars(input.priceCents)} / year`
+      : `${dollars(intro.introPriceCents)} / month for ${intro.introMonths} months, then ${dollars(input.priceCents)} / month`
+    : `${dollars(input.priceCents)} / ${every}`;
+  return `Hi ${first}, ${brand} invited you to join the ${input.planName} membership (${priceBit}). It renews automatically until you cancel. Sign up and enter your card: ${input.url}`;
 }

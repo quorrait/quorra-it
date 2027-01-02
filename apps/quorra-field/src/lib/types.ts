@@ -248,6 +248,9 @@ export interface MembershipPlan {
   perks: string;
   monthly_price_cents: number | null;
   yearly_price_cents: number | null;
+  monthly_intro_price_cents?: number | null;
+  monthly_intro_months?: number | null;
+  yearly_intro_price_cents?: number | null;
   active: boolean;
   include_visits: boolean;
   visit_title: string;
@@ -280,6 +283,9 @@ export interface Membership {
   status: MembershipStatus;
   interval: MembershipInterval;
   price_cents: number;
+  intro_price_cents?: number | null;
+  intro_months?: number | null;
+  intro_ends_at?: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
   canceled_at?: string | null;

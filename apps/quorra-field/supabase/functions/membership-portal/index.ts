@@ -18,7 +18,7 @@ handler(async (req) => {
   const db = admin();
   const { data: cust } = await db.from("customers").select("id,owner_id").eq("portal_token", token).maybeSingle();
   if (!cust) throw new HttpError(404, "This link is not valid");
-  const { data: membership, error } = await db.from("memberships").select("id,status,plan_id,price_cents,minimum_term_ends_at,early_cancel_mode,early_cancel_flat_cents").eq("customer_id", cust.id).in("status", ["active", "past_due", "incomplete"]).maybeSingle();
+  const { data: membership, error } = await db.from("memberships").select("id,status,plan_id,price_cents,intro_price_cents,intro_ends_at,minimum_term_ends_at,early_cancel_mode,early_cancel_flat_cents").eq("customer_id", cust.id).in("status", ["active", "past_due", "incomplete"]).maybeSingle();
   if (error) throw error;
   if (!membership) throw new HttpError(404, "No membership to update");
   const stripe = new Stripe(env("STRIPE_SECRET_KEY"), { httpClient: Stripe.createFetchHttpClient() });
@@ -32,6 +32,8 @@ handler(async (req) => {
     flatCents: membership.early_cancel_flat_cents,
     monthlyPriceCents: membership.price_cents,
     minimumTermEndsAt: membership.minimum_term_ends_at,
+    introPriceCents: membership.intro_price_cents,
+    introEndsAt: membership.intro_ends_at,
   });
   if (quote.state === "blocked") {
     const { data: plan } = await db.from("membership_plans").select("minimum_months").eq("id", membership.plan_id).maybeSingle();

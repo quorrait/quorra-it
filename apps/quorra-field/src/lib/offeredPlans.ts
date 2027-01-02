@@ -14,9 +14,19 @@ export function readOfferedPlanIds(raw: unknown): string[] {
   return out;
 }
 
-export function offeredPlanPriceLabel(plan: { monthly_price_cents?: number | null; yearly_price_cents?: number | null }, money: (cents: number) => string): string {
+export function offeredPlanPriceLabel(plan: { monthly_price_cents?: number | null; yearly_price_cents?: number | null; monthly_intro_price_cents?: number | null; monthly_intro_months?: number | null; yearly_intro_price_cents?: number | null }, money: (cents: number) => string): string {
   const bits: string[] = [];
-  if (plan.monthly_price_cents != null) bits.push(`${money(plan.monthly_price_cents)}/mo`);
-  if (plan.yearly_price_cents != null) bits.push(`${money(plan.yearly_price_cents)}/yr`);
+  if (plan.monthly_price_cents != null) {
+    const intro = plan.monthly_intro_price_cents;
+    if (intro != null && intro > 0 && intro < plan.monthly_price_cents) {
+      const months = plan.monthly_intro_months && plan.monthly_intro_months >= 1 ? plan.monthly_intro_months : 12;
+      bits.push(`${money(intro)}/mo for ${months} mos, then ${money(plan.monthly_price_cents)}/mo`);
+    } else bits.push(`${money(plan.monthly_price_cents)}/mo`);
+  }
+  if (plan.yearly_price_cents != null) {
+    const intro = plan.yearly_intro_price_cents;
+    if (intro != null && intro > 0 && intro < plan.yearly_price_cents) bits.push(`${money(intro)} first year, then ${money(plan.yearly_price_cents)}/yr`);
+    else bits.push(`${money(plan.yearly_price_cents)}/yr`);
+  }
   return bits.join(" · ");
 }

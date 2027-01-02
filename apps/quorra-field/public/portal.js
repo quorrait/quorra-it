@@ -45,7 +45,7 @@
     quotes: [{ number: 311, title: "Water heater replacement", status: "sent", token: "demo", total_cents: 136400, offers_plans: true }, { number: 288, title: "Drain cleaning", status: "approved", token: "demo", total_cents: 18500 }],
     can_join: true,
     membership: null,
-    plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900 }],
+    plans: [{ id: "care", name: "Care Plan", description: "Member pricing and a yearly inspection.", perks: "Priority scheduling\nService call member price\nAnnual inspection", monthly_price_cents: 1500, yearly_price_cents: 15900, monthly_intro_price_cents: 995, monthly_intro_months: 12, yearly_intro_price_cents: 9900 }],
     checkups: [
       { id: "r-new", report_id: "r-new", title: "Whole-Home Plumbing Health Report", done_at: day(-30), url: "" },
       { id: "visit-old", report_id: null, title: "Care Plan - Yearly Visit", done_at: day(-400), url: "" }
@@ -71,13 +71,78 @@
     var term = n > 0 ? "a " + n + "-month minimum term" : "a minimum term";
     return "This membership has " + term + ". You can cancel online after " + (when || "that date") + ". Until then it renews each month.";
   }
-  function renewalText(name, cents, interval, minimumMonths, mode, flatCents) {
+  function introOf(p, interval) {
+    var regular = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
+    var intro = interval === "year" ? p.yearly_intro_price_cents : p.monthly_intro_price_cents;
+    if (regular == null || intro == null || !(intro > 0) || intro >= regular) return null;
+    var months = interval === "month" ? Math.min(24, Math.max(1, Math.floor(Number(p.monthly_intro_months) || 12))) : null;
+    return { intro: intro, regular: regular, months: months };
+  }
+  function compactMoney(c) { return c % 100 === 0 ? "$" + (c / 100) : money(c); }
+  function planPickHtml(p, selected) {
+    var h = '<div class="plan-pick">';
+    ["month", "year"].forEach(function (interval) {
+      var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
+      if (cents == null) return;
+      var intro = introOf(p, interval);
+      var on = selected === interval ? " on" : "";
+      h += '<button type="button" class="plan-card' + on + '" data-interval-pick="' + esc(p.id) + '" data-interval="' + interval + '">';
+      h += '<span class="plan-card-kicker">' + (interval === "year" ? "Yearly" : "Monthly") + "</span>";
+      if (intro) {
+        h += '<span class="plan-card-price">' + esc(interval === "year" ? compactMoney(intro.intro) : money(intro.intro) + "/mo") + "</span>";
+        h += '<span class="plan-card-sub">' + esc(interval === "year" ? "First year, then " + compactMoney(intro.regular) + "/yr" : "First " + intro.months + " mos, then " + compactMoney(intro.regular) + "/mo") + "</span>";
+      } else {
+        h += '<span class="plan-card-price">' + esc(money(cents) + (interval === "year" ? "/yr" : "/mo")) + "</span>";
+      }
+      h += "</button>";
+    });
+    return h + "</div>";
+  }
+  function agreeText(p, interval) {
+    var termMonths = Math.floor(Number(p.minimum_months) || 0);
+    if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "flat" && Math.floor(Number(p.early_cancel_flat_cents) || 0) > 0) {
+      return "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged a " + money(p.early_cancel_flat_cents) + " early-cancellation fee. After the term, this membership renews month to month until I cancel.";
+    }
+    if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "remaining") {
+      return "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged the monthly price for each month left. After the term, this membership renews month to month until I cancel.";
+    }
+    if (termMonths > 0 && interval === "month") {
+      return "I agree to a " + termMonths + "-month minimum term. After that, this membership renews month to month until I cancel.";
+    }
+    return "I agree that this membership renews automatically until I cancel.";
+  }
+  function joinHtml(p, interval) {
+    var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
+    if (cents == null) return "";
+    var intro = introOf(p, interval);
+    var charge = intro ? intro.intro : cents;
+    var id = p.id + "-" + interval;
+    var h = '<div class="plan-join" data-plan-join="' + esc(p.id) + '">';
+    h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval, p.minimum_months, p.early_cancel_mode, p.early_cancel_flat_cents, intro)) + "</p>";
+    h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> ' + esc(agreeText(p, interval)) + "</label>";
+    h += '<button type="button" data-join="' + esc(p.id) + '" data-interval="' + interval + '" data-need="' + esc(id) + '" disabled>Join · ' + esc(money(charge)) + (interval === "year" ? "/yr" : "/mo") + "</button>";
+    h += "</div>";
+    return h;
+  }
+  function renewalText(name, cents, interval, minimumMonths, mode, flatCents, intro) {
     var every = interval === "year" ? "year" : "month";
     var months = every === "month" ? Math.floor(Number(minimumMonths) || 0) : 0;
+    var introOn = intro && intro.intro > 0 && intro.intro < cents;
+    var introPrice = introOn ? money(intro.intro) : "";
+    var introMonths = introOn && interval === "month" ? intro.months : 12;
+    var leave = "You can cancel online after that term ends. Until then the membership continues.";
+    if (mode === "flat" && Math.floor(Number(flatCents) || 0) > 0) leave = "You can cancel online during the term by paying a " + money(flatCents) + " early-cancellation fee.";
+    if (mode === "remaining") leave = "You can cancel online during the term by paying the monthly price for each month left in the term.";
+    if (introOn && interval === "month" && months > 0) {
+      return name + " is " + introPrice + " every month for the first " + introMonths + " months, then renews automatically at " + money(cents) + " every month. You agree to a minimum term of " + months + " months. Your card is charged " + introPrice + " today and again each month. " + leave + " After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+    }
+    if (introOn && interval === "month") {
+      return name + " is " + introPrice + " every month for the first " + introMonths + " months, then renews automatically at " + money(cents) + " every month until you cancel. Your card is charged " + introPrice + " today and again each month during the intro period, then " + money(cents) + ". You can cancel online anytime from this page. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+    }
+    if (introOn && interval === "year") {
+      return name + " is " + introPrice + " for the first year, then renews automatically at " + money(cents) + " every year until you cancel. Your card is charged " + introPrice + " today and " + money(cents) + " at the start of each following year. You can cancel online anytime from this page. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
+    }
     if (months > 0) {
-      var leave = "You can cancel online after that term ends. Until then the membership continues.";
-      if (mode === "flat" && Math.floor(Number(flatCents) || 0) > 0) leave = "You can cancel online during the term by paying a " + money(flatCents) + " early-cancellation fee.";
-      if (mode === "remaining") leave = "You can cancel online during the term by paying the monthly price for each month left in the term.";
       return name + " renews automatically at " + money(cents) + " every month. You agree to a minimum term of " + months + " months. Your card is charged today and again each month. " + leave + " After the term it continues month to month until you cancel. If you cancel after the term, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
     }
     return name + " renews automatically at " + money(cents) + " every " + every + " until you cancel. Your card is charged today and again at the start of each " + every + ". You can cancel online anytime from this page. If you cancel, you keep member pricing until the end of the period you already paid for, and you will not be charged again.";
@@ -104,7 +169,10 @@
       var cancelLabel = (m.status === "past_due" ? "Past due · " : "") + "Cancels " + esc(cancelWhen || "at period end");
       var label = scheduled ? cancelLabel : m.status === "active" ? "Active" : m.status === "past_due" ? "Payment failed" : m.status === "incomplete" ? "Signup not finished" : esc(m.status);
       h += '<div class="row"><div><b>' + esc(m.plan_name || "Membership") + '</b> <span class="badge ' + badge + '">' + label + '</span>';
-      h += '<div class="muted">' + esc(money(m.price_cents)) + " / " + (m.interval === "year" ? "year" : "month");
+      var introOpen = m.intro_ends_at && new Date(m.intro_ends_at).getTime() > Date.now() && m.intro_price_cents > 0;
+      var shown = introOpen ? m.intro_price_cents : m.price_cents;
+      h += '<div class="muted">' + esc(money(shown)) + " / " + (m.interval === "year" ? "year" : "month");
+      if (introOpen) h += " intro, then " + esc(money(m.price_cents));
       if (when && m.status === "active" && !m.cancel_at_period_end) h += " · renews " + esc(when);
       if (when && m.cancel_at_period_end) h += " · member pricing until " + esc(when);
       h += "</div></div></div>";
@@ -124,26 +192,12 @@
     }
     if (d.can_join && plans.length && (!m || m.status === "incomplete" || m.status === "canceled")) {
       plans.forEach(function (p) {
-        h += '<div class="terms"><b>' + esc(p.name) + "</b>";
+        var start = p.monthly_price_cents != null ? "month" : "year";
+        h += '<div class="terms" data-plan="' + esc(p.id) + '"><b>' + esc(p.name) + "</b>";
         if (p.description) h += '<div class="muted">' + esc(p.description) + "</div>";
         if (p.perks) h += "<ul class=\"perk\">" + String(p.perks).split(/\n/).filter(Boolean).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
-        ["month", "year"].forEach(function (interval) {
-          var cents = interval === "year" ? p.yearly_price_cents : p.monthly_price_cents;
-          if (cents == null) return;
-          var id = p.id + "-" + interval;
-          h += '<p style="margin:10px 0 0"><b>Automatic renewal</b><br>' + esc(renewalText(p.name, cents, interval, p.minimum_months, p.early_cancel_mode, p.early_cancel_flat_cents)) + "</p>";
-          var termMonths = Math.floor(Number(p.minimum_months) || 0);
-          var agree = "I agree that this membership renews automatically until I cancel.";
-          if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "flat" && Math.floor(Number(p.early_cancel_flat_cents) || 0) > 0) {
-            agree = "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged a " + money(p.early_cancel_flat_cents) + " early-cancellation fee. After the term, this membership renews month to month until I cancel.";
-          } else if (termMonths > 0 && interval === "month" && p.early_cancel_mode === "remaining") {
-            agree = "I agree to a " + termMonths + "-month minimum term. If I cancel during the term, my card is charged the monthly price for each month left. After the term, this membership renews month to month until I cancel.";
-          } else if (termMonths > 0 && interval === "month") {
-            agree = "I agree to a " + termMonths + "-month minimum term. After that, this membership renews month to month until I cancel.";
-          }
-          h += '<label class="agree"><input type="checkbox" data-agree="' + esc(id) + '"> ' + esc(agree) + "</label>";
-          h += '<button type="button" data-join="' + esc(p.id) + '" data-interval="' + interval + '" data-need="' + esc(id) + '" disabled>Join · ' + esc(money(cents)) + (interval === "year" ? "/yr" : "/mo") + "</button>";
-        });
+        h += planPickHtml(p, start);
+        h += joinHtml(p, start);
         h += "</div>";
       });
     } else if (!m && plans.length && !d.can_join) {
@@ -252,13 +306,14 @@
       };
     });
     function mout(cls, message) { var o = document.getElementById("mout"); if (o) o.innerHTML = '<div class="msg ' + cls + '">' + esc(message) + "</div>"; }
-    Array.prototype.forEach.call(document.querySelectorAll("[data-agree]"), function (box) {
-      box.onchange = function () {
-        var id = box.getAttribute("data-agree");
-        Array.prototype.forEach.call(document.querySelectorAll('[data-need="' + id + '"]'), function (btn) { btn.disabled = !box.checked; });
-      };
-    });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-join]"), function (btn) {
+    function bindJoin() {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-agree]"), function (box) {
+        box.onchange = function () {
+          var id = box.getAttribute("data-agree");
+          Array.prototype.forEach.call(document.querySelectorAll('[data-need="' + id + '"]'), function (btn) { btn.disabled = !box.checked; });
+        };
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-join]"), function (btn) {
       btn.onclick = function () {
         if (demo) { mout("info", "Preview only: on a live account this opens a secure page to add a card. The membership renews until the customer cancels."); return; }
         var need = document.querySelector('[data-agree="' + btn.getAttribute("data-need") + '"]');
@@ -269,6 +324,22 @@
           .catch(function (e) { btn.disabled = false; mout("err", e.message); });
       };
     });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-interval-pick]"), function (chip) {
+      chip.onclick = function () {
+        var planId = chip.getAttribute("data-interval-pick");
+        var interval = chip.getAttribute("data-interval");
+        var card = chip.closest("[data-plan]");
+        if (!card) return;
+        Array.prototype.forEach.call(card.querySelectorAll("[data-interval-pick]"), function (x) { x.classList.toggle("on", x === chip); });
+        var join = card.querySelector("[data-plan-join]");
+        var plan = null;
+        (d.plans || []).forEach(function (p) { if (p.id === planId) plan = p; });
+        if (join && plan) join.outerHTML = joinHtml(plan, interval);
+        bindJoin();
+      };
+    });
+    bindJoin();
     var cardBtn = document.querySelector("[data-card]");
     if (cardBtn) cardBtn.onclick = function () {
       if (demo) { mout("info", "Preview only: on a live account this opens a secure page to update the card."); return; }

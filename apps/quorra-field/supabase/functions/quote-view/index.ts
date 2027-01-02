@@ -5,6 +5,7 @@ import { PUBLIC_SITE_URL } from "../_shared/publicUrl.ts";
 import { featureOn } from "../_shared/plan.ts";
 import { futureOfferedSlots, readOfferedSlots } from "../_shared/offerSlots.ts";
 import { publicOfferedPlan, readOfferedPlanIds, type OfferedPlanRow } from "../_shared/offeredPlans.ts";
+import { introAlreadyUsed, withoutIntroPricing } from "../_shared/membershipIntro.ts";
 import { availableSlots, hideTakenSlots, normHours } from "../_shared/schedule.ts";
 import { admin, appUrl, handler, HttpError, invoiceTotalCents, json, lineCents, type LineItem } from "../_shared/util.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
@@ -49,16 +50,19 @@ handler(async (req) => {
   let memberPlanName = "";
   let canJoinPlan = false;
   if (offeredPlanIds.length && (await featureOn(est.owner_id, "memberships"))) {
-    const [{ data: planRows, error: planErr }, { data: openMember, error: memberErr }] = await Promise.all([
-      db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents,minimum_months,early_cancel_mode,early_cancel_flat_cents,active").eq("owner_id", est.owner_id).in("id", offeredPlanIds),
+    const [{ data: planRows, error: planErr }, { data: openMember, error: memberErr }, { data: priorMembers, error: priorErr }] = await Promise.all([
+      db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents,monthly_intro_price_cents,monthly_intro_months,yearly_intro_price_cents,minimum_months,early_cancel_mode,early_cancel_flat_cents,active").eq("owner_id", est.owner_id).in("id", offeredPlanIds),
       db.from("memberships").select("status,plan_id").eq("customer_id", est.customer_id).in("status", ["active", "past_due"]).maybeSingle(),
+      db.from("memberships").select("plan_id,status,stripe_subscription_id").eq("customer_id", est.customer_id),
     ]);
-    if (planErr || memberErr) console.error("quote offered plans", planErr || memberErr);
+    if (planErr || memberErr || priorErr) console.error("quote offered plans", planErr || memberErr || priorErr);
     else {
+      const prior = (priorMembers ?? []) as { plan_id?: unknown; status?: unknown; stripe_subscription_id?: unknown }[];
       const byId = new Map((planRows ?? []).flatMap((row) => {
         if (row.active === false) return [];
         const plan = publicOfferedPlan(row as Record<string, unknown>);
-        return plan ? [[plan.id, plan] as const] : [];
+        if (!plan) return [];
+        return [[plan.id, introAlreadyUsed(prior, plan.id) ? withoutIntroPricing(plan) : plan] as const];
       }));
       offeredPlans = offeredPlanIds.flatMap((id) => {
         const plan = byId.get(id);

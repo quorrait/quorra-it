@@ -23,6 +23,9 @@ export interface OfferedPlanRow {
   perks: string;
   monthly_price_cents: number | null;
   yearly_price_cents: number | null;
+  monthly_intro_price_cents: number | null;
+  monthly_intro_months: number | null;
+  yearly_intro_price_cents: number | null;
   minimum_months: number | null;
   early_cancel_mode: string | null;
   early_cancel_flat_cents: number | null;
@@ -39,6 +42,9 @@ export function publicOfferedPlan(row: Record<string, unknown>): OfferedPlanRow 
     perks: typeof row.perks === "string" ? row.perks : "",
     monthly_price_cents: typeof row.monthly_price_cents === "number" ? row.monthly_price_cents : null,
     yearly_price_cents: typeof row.yearly_price_cents === "number" ? row.yearly_price_cents : null,
+    monthly_intro_price_cents: typeof row.monthly_intro_price_cents === "number" ? row.monthly_intro_price_cents : null,
+    monthly_intro_months: typeof row.monthly_intro_months === "number" ? row.monthly_intro_months : null,
+    yearly_intro_price_cents: typeof row.yearly_intro_price_cents === "number" ? row.yearly_intro_price_cents : null,
     minimum_months: typeof row.minimum_months === "number" ? row.minimum_months : null,
     early_cancel_mode: typeof row.early_cancel_mode === "string" ? row.early_cancel_mode : null,
     early_cancel_flat_cents: typeof row.early_cancel_flat_cents === "number" ? row.early_cancel_flat_cents : null,

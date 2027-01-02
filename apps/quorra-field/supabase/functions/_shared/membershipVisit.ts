@@ -80,6 +80,8 @@ export function earlyCancelQuote(input: {
   flatCents?: number | null;
   monthlyPriceCents?: number | null;
   minimumTermEndsAt?: string | null;
+  introPriceCents?: number | null;
+  introEndsAt?: string | null;
   now?: Date;
 }): EarlyCancelQuote {
   const now = input.now ?? new Date();
@@ -91,7 +93,9 @@ export function earlyCancelQuote(input: {
   }
   if (mode === "remaining") {
     const months = monthsLeftUntil(String(input.minimumTermEndsAt), now);
-    const price = Math.floor(Number(input.monthlyPriceCents) || 0);
+    const introOpen = Boolean(input.introEndsAt) && new Date(String(input.introEndsAt)).getTime() > now.getTime();
+    const intro = Math.floor(Number(input.introPriceCents) || 0);
+    const price = introOpen && intro > 0 ? intro : Math.floor(Number(input.monthlyPriceCents) || 0);
     const cents = months * price;
     return cents > 0 ? { state: "fee", cents } : { state: "blocked", cents: 0 };
   }

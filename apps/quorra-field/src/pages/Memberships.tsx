@@ -5,7 +5,7 @@ import { hasSupabase, supabase } from "../lib/supabase";
 import { money } from "../lib/money";
 import { fmtDate } from "../lib/dates";
 import { errMsg } from "../lib/errors";
-import { membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, renewalTerms, statusLabel, type MembershipListFilter } from "../lib/membership";
+import { billedPriceCents, clearOrphanIntro, compactDollars, introAlreadyUsed, introDiscount, introEndsAt, membershipBadgeTone, membershipInFilter, membershipSearchParts, membershipSignupText, planIntroSummary, renewalTerms, serializePlanIntro, statusLabel, validatePlanIntro, type MembershipListFilter } from "../lib/membership";
 import { earlyCancelQuote } from "../../supabase/functions/_shared/membershipVisit";
 import { managePlanUrl } from "../lib/publicLinks";
 import { quoTextingOn } from "../lib/integrationCard";
@@ -61,6 +61,9 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
     perks: plan?.perks ?? "",
     monthly: plan?.monthly_price_cents != null ? centsToStr(plan.monthly_price_cents) : "",
     yearly: plan?.yearly_price_cents != null ? centsToStr(plan.yearly_price_cents) : "",
+    monthlyIntro: plan?.monthly_intro_price_cents != null ? centsToStr(plan.monthly_intro_price_cents) : "",
+    monthlyIntroMonths: plan?.monthly_intro_months ? String(plan.monthly_intro_months) : "12",
+    yearlyIntro: plan?.yearly_intro_price_cents != null ? centsToStr(plan.yearly_intro_price_cents) : "",
     active: plan?.active !== false,
     visits: plan?.include_visits ?? false,
     visit_title: plan?.visit_title ?? "",
@@ -83,7 +86,19 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
       percent: r.percent_off != null ? String(r.percent_off) : "10",
     }));
   });
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => {
+    const next = { ...f, [k]: e.target.value };
+    setF(k === "monthly" || k === "yearly" ? { ...next, ...clearOrphanIntro(next) } : next);
+  };
+  const introError = validatePlanIntro(f);
+  const introPreview = planIntroSummary({
+    name: f.name,
+    monthly_price_cents: priceOrNull(f.monthly),
+    yearly_price_cents: priceOrNull(f.yearly),
+    monthly_intro_price_cents: priceOrNull(f.monthlyIntro),
+    monthly_intro_months: f.monthlyIntroMonths.trim() ? Math.floor(Number(f.monthlyIntroMonths)) : 12,
+    yearly_intro_price_cents: priceOrNull(f.yearlyIntro),
+  });
 
   async function save() {
     const name = f.name.trim();
@@ -92,6 +107,9 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
     if (!name) return toast("Name the membership");
     if (monthly == null && yearly == null) return toast("Add a monthly price, a yearly price, or both");
     if ((monthly != null && monthly < 50) || (yearly != null && yearly < 50)) return toast("The smallest charge is $0.50");
+    const introProblem = validatePlanIntro(f);
+    if (introProblem) return toast(introProblem);
+    const introSaved = serializePlanIntro(f);
     if (f.visits && !f.visit_title.trim()) return toast("Name the included visit");
     const minimum = f.minimum_months.trim() ? Math.floor(Number(f.minimum_months)) : null;
     if (minimum != null && (!Number.isFinite(minimum) || minimum < 1 || minimum > 36)) return toast("Minimum term is 1 to 36 months");
@@ -121,6 +139,9 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
         perks: f.perks.trim(),
         monthly_price_cents: monthly,
         yearly_price_cents: yearly,
+        monthly_intro_price_cents: introSaved.monthly_intro_price_cents,
+        monthly_intro_months: introSaved.monthly_intro_months,
+        yearly_intro_price_cents: introSaved.yearly_intro_price_cents,
         active: f.active,
         include_visits: f.visits,
         visit_title: f.visit_title.trim(),
@@ -149,6 +170,21 @@ function PlanForm({ plan, rules, onClose }: { plan?: MembershipPlan; rules: Memb
         <div className="grid2 stack-sm">
           <Field label="Monthly price ($)"><input className="input" inputMode="decimal" value={f.monthly} onChange={set("monthly")} placeholder="15.00" /></Field>
           <Field label="Yearly price ($)"><input className="input" inputMode="decimal" value={f.yearly} onChange={set("yearly")} placeholder="159.00" /></Field>
+        </div>
+        <div className="card stack" style={{ margin: 0 }}>
+          <div className="bold">First-year intro price (optional)</div>
+          <div className="small muted">Charge a lower price for the first year, then the regular price. Leave blank to skip the intro.</div>
+          {f.monthly.trim() && (
+            <div className="grid2 stack-sm">
+              <Field label="Monthly intro ($)"><input className="input" inputMode="decimal" value={f.monthlyIntro} onChange={set("monthlyIntro")} placeholder="9.95" /></Field>
+              <Field label="Intro months"><input className="input" inputMode="numeric" value={f.monthlyIntroMonths} onChange={set("monthlyIntroMonths")} placeholder="12" /></Field>
+            </div>
+          )}
+          {f.yearly.trim() && (
+            <Field label="Yearly intro ($)"><input className="input" inputMode="decimal" value={f.yearlyIntro} onChange={set("yearlyIntro")} placeholder="99.00" /></Field>
+          )}
+          {introError && (f.monthlyIntro.trim() || f.yearlyIntro.trim()) && <div className="small" style={{ color: "var(--bad)" }}>{introError}</div>}
+          {introPreview && !introError && <div className="small">{introPreview}</div>}
         </div>
         <div className="small muted">Leave a price blank to offer only the other one. The card on file is charged automatically and the membership renews until the customer cancels.</div>
         {f.monthly.trim() && (
@@ -258,6 +294,8 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
   const customer = customers.find((c) => c.id === cust);
   const theirs = plans.filter((p) => p.customer_id === cust);
   const cents = interval === "year" ? plan?.yearly_price_cents : plan?.monthly_price_cents;
+  const introUsed = Boolean(plan && introAlreadyUsed(memberships.filter((m) => m.customer_id === cust), plan.id));
+  const intro = plan && !introUsed ? introDiscount(plan, interval) : null;
   const already = memberships.find((m) => m.customer_id === cust && m.status !== "canceled");
   useEffect(() => { setUrl(""); }, [cust, planId, interval, servicePlanId]);
 
@@ -279,6 +317,9 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
         }
         await store.saveRow("memberships", {
           customer_id: cust, plan_id: plan.id, status: "active", interval, price_cents: cents, cancel_at_period_end: false,
+          intro_price_cents: intro?.active ? intro.introPriceCents : null,
+          intro_months: intro?.active ? intro.introMonths : null,
+          intro_ends_at: intro?.active ? introEndsAt(new Date().toISOString(), interval, intro.introMonths) : null,
           current_period_end: new Date(Date.now() + (interval === "year" ? 365 : 30) * 86400000).toISOString(),
           service_plan_id: linked,
         });
@@ -309,7 +350,7 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
     const link = url || await send(false);
     if (!link || cents == null || !plan) return;
     const body = membershipSignupText({
-      customerName: customer.name, businessName: business.name, planName: plan.name, priceCents: cents, interval, url: link,
+      customerName: customer.name, businessName: business.name, planName: plan.name, priceCents: cents, interval, url: link, introPriceCents: intro?.introPriceCents, introMonths: intro?.introMonths,
     });
     if (!fromQuo) {
       window.location.href = smsHref(customer.phone, body);
@@ -349,11 +390,11 @@ function EnrollForm({ customerId, onClose }: { customerId: string; onClose(): vo
         </Field>
         {plan && (
           <div className="row wrap">
-            {plan.monthly_price_cents != null && <button type="button" className={`chip${interval === "month" ? " on" : ""}`} onClick={() => setInterval("month")}>{money(plan.monthly_price_cents)} / month</button>}
-            {plan.yearly_price_cents != null && <button type="button" className={`chip${interval === "year" ? " on" : ""}`} onClick={() => setInterval("year")}>{money(plan.yearly_price_cents)} / year</button>}
+            {plan.monthly_price_cents != null && <button type="button" className={`chip${interval === "month" ? " on" : ""}`} onClick={() => setInterval("month")}>{!introUsed && introDiscount(plan, "month").active ? `${money(introDiscount(plan, "month").introPriceCents!)} / month` : `${money(plan.monthly_price_cents)} / month`}</button>}
+            {plan.yearly_price_cents != null && <button type="button" className={`chip${interval === "year" ? " on" : ""}`} onClick={() => setInterval("year")}>{!introUsed && introDiscount(plan, "year").active ? `${money(introDiscount(plan, "year").introPriceCents!)} first year` : `${money(plan.yearly_price_cents)} / year`}</button>}
           </div>
         )}
-        {cents != null && plan && <div className="notice">{renewalTerms({ planName: plan.name, priceCents: cents, interval, minimumMonths: interval === "month" ? plan.minimum_months : null, earlyCancelMode: plan.early_cancel_mode, earlyCancelFlatCents: plan.early_cancel_flat_cents })}</div>}
+        {cents != null && plan && <div className="notice">{renewalTerms({ planName: plan.name, priceCents: cents, interval, minimumMonths: interval === "month" ? plan.minimum_months : null, earlyCancelMode: plan.early_cancel_mode, earlyCancelFlatCents: plan.early_cancel_flat_cents, introPriceCents: intro?.introPriceCents, introMonths: intro?.introMonths })}</div>}
         {theirs.length > 0 && (
           <Field label="Attach an existing service plan">
             <select className="select" value={servicePlanId} onChange={(e) => setServicePlanId(e.target.value)}>
@@ -523,6 +564,8 @@ export default function Memberships() {
       flatCents: m.early_cancel_flat_cents,
       monthlyPriceCents: m.price_cents,
       minimumTermEndsAt: m.minimum_term_ends_at,
+      introPriceCents: m.intro_price_cents,
+      introEndsAt: m.intro_ends_at,
     });
     if (quote.state === "fee") {
       setChargeFee(false);
@@ -555,6 +598,8 @@ export default function Memberships() {
   }
 
   function priceLine(p: MembershipPlan) {
+    const summary = planIntroSummary(p, compactDollars);
+    if (summary) return summary;
     const parts = [];
     if (p.monthly_price_cents != null) parts.push(`${money(p.monthly_price_cents)}/mo`);
     if (p.yearly_price_cents != null) parts.push(`${money(p.yearly_price_cents)}/yr`);
@@ -595,7 +640,7 @@ export default function Memberships() {
                   <div className="small muted">{priceLine(p)}{p.include_visits ? ` · visit every ${p.visit_interval_months} mo` : ""}</div>
                   {rules.length > 0 && <div className="small muted">{rules.length} member pricing rule{rules.length === 1 ? "" : "s"}</div>}
                 </div>
-                <div className="right bold num">{p.yearly_price_cents != null ? money(p.yearly_price_cents) : p.monthly_price_cents != null ? money(p.monthly_price_cents) : ""}</div>
+                <div className="right bold num">{(() => { const yearIntro = introDiscount(p, "year"); const monthIntro = introDiscount(p, "month"); if (yearIntro.active && yearIntro.introPriceCents != null) return money(yearIntro.introPriceCents); if (p.yearly_price_cents != null) return money(p.yearly_price_cents); if (monthIntro.active && monthIntro.introPriceCents != null) return money(monthIntro.introPriceCents); return p.monthly_price_cents != null ? money(p.monthly_price_cents) : ""; })()}</div>
               </div>
             );
           })}
@@ -629,7 +674,7 @@ export default function Memberships() {
               <div key={m.id} className="list-item" style={{ alignItems: "flex-start" }}>
                 <div className="grow">
                   <div className="title">{customerById(m.customer_id)?.name ?? "Customer"} <span className={`badge ${badge}`}>{statusLabel(m.status, m.cancel_at_period_end, m.current_period_end)}</span>{fullyRefunded && <span className="badge gray">Refunded</span>}{partialRefund && <span className="badge warn">Partial refund</span>}</div>
-                  <div className="small muted">{plan?.name ?? "Membership"} · {money(m.price_cents)} / {m.interval === "year" ? "year" : "month"}{m.current_period_end ? ` · ${scheduled || m.status === "canceled" ? "ends" : "renews"} ${fmtDate(m.current_period_end)}` : ""}</div>
+                  <div className="small muted">{plan?.name ?? "Membership"} · {money(billedPriceCents(m))} / {m.interval === "year" ? "year" : "month"}{m.current_period_end ? ` · ${scheduled || m.status === "canceled" ? "ends" : "renews"} ${fmtDate(m.current_period_end)}` : ""}</div>
                   {pays.length > 0 && (
                     <div className="small" style={{ marginTop: 6 }}>
                       {pays.slice(0, 3).map((p) => (
@@ -672,7 +717,7 @@ export default function Memberships() {
             <p className="small">Cancel stays free. Check the box only if you also want to charge the early-cancel fee they agreed to.</p>
             <label className="check-row">
               <input type="checkbox" checked={chargeFee} onChange={(e) => setChargeFee(e.target.checked)} />
-              Charge the early-cancel fee ({money(earlyCancelQuote({ mode: feeFor.early_cancel_mode, flatCents: feeFor.early_cancel_flat_cents, monthlyPriceCents: feeFor.price_cents, minimumTermEndsAt: feeFor.minimum_term_ends_at }).cents)})
+              Charge the early-cancel fee ({money(earlyCancelQuote({ mode: feeFor.early_cancel_mode, flatCents: feeFor.early_cancel_flat_cents, monthlyPriceCents: feeFor.price_cents, minimumTermEndsAt: feeFor.minimum_term_ends_at, introPriceCents: feeFor.intro_price_cents, introEndsAt: feeFor.intro_ends_at }).cents)})
             </label>
             <div className="small muted">The fee is charged to the card on file on your Stripe account. The membership is canceled only after that charge succeeds. End now stays free.</div>
             <button className="btn danger block" type="button" onClick={() => void finishCancel(feeFor, chargeFee)}>{chargeFee ? "Charge fee and cancel" : "Cancel with no fee"}</button>

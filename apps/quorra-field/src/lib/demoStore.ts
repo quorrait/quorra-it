@@ -8,7 +8,7 @@ import { invoiceTotals, amountPaid } from "./money";
 import { checklistBlockMessage, closeoutBlockMessage, closeoutQuestions, jobBuildsReport } from "./checklist";
 import { normalizeCustomerNames, splitCustomerName } from "./customerName";
 
-const KEY = "quorra-field-demo-v7";
+const KEY = "quorra-field-demo-v8";
 
 interface DB {
   business: Business;
@@ -232,7 +232,7 @@ function seed(): DB {
   const membership_plans = [{
     id: careId, name: "Care Plan", description: "Member pricing and a yearly inspection.",
     perks: "Priority scheduling\nService call member price\nAnnual inspection",
-    monthly_price_cents: 1500, yearly_price_cents: 15900, active: true, include_visits: true,
+    monthly_price_cents: 1500, yearly_price_cents: 15900, monthly_intro_price_cents: 995, monthly_intro_months: 12, yearly_intro_price_cents: 9900, active: true, include_visits: true,
     visit_title: "Annual plumbing inspection", visit_interval_months: 12, visit_price_cents: 0,
   }];
   const membership_price_rules = [

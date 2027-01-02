@@ -18,11 +18,13 @@ test("offered plan ids stay unique, capped, and ignore junk", () => {
 test("a public plan payload keeps the membership catalog fields the quote page needs", () => {
   const plan = publicOfferedPlan({
     id: CARE, name: "Care Plan", description: "Yearly visit", perks: "Priority",
-    monthly_price_cents: 1500, yearly_price_cents: 15900, minimum_months: 12,
+    monthly_price_cents: 1500, yearly_price_cents: 15900, monthly_intro_price_cents: 995, monthly_intro_months: 12, yearly_intro_price_cents: 9900, minimum_months: 12,
     early_cancel_mode: "flat", early_cancel_flat_cents: 5000, active: true,
   });
   assert.equal(plan?.name, "Care Plan");
   assert.equal(plan?.monthly_price_cents, 1500);
+  assert.equal(plan?.monthly_intro_price_cents, 995);
+  assert.equal(plan?.yearly_intro_price_cents, 9900);
   assert.equal(publicOfferedPlan({ id: CARE, name: "  " }), null);
 });
 
