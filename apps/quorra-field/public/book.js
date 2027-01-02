@@ -3,6 +3,8 @@
   var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZsd3NycmJvZm5uYXRjdGV6c21uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTkxOTMsImV4cCI6MjEwOTU3NTE5M30.GQT3UL5YxQEMzG3JoldgWZWLBqWqHamOT6yxTPMtdTA";
   var q = new URLSearchParams(location.search);
   var key = q.get("k"), demo = q.get("demo") === "1", simpleDemo = demo && q.get("simple") === "1";
+  var preview = String(q.get("preview") || "").trim() !== "";
+  if (preview && key) demo = false;
   var app = document.getElementById("app");
   var backBtn = document.getElementById("back");
   var bar = document.getElementById("bar");
@@ -491,7 +493,7 @@
     if (!phone) return showError("Please enter a phone number.");
     if (!isStreetAddress(address)) return showError("Please enter the street address.");
     if (state.zip && address.indexOf(state.zip) < 0) address = address + ", " + state.zip;
-    if (demo) {
+    if (demo || preview) {
       var start = state.slot.start;
       state.done = {
         date_label: new Date(start).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }),
@@ -599,6 +601,14 @@
     render();
   }
 
+  if (preview) {
+    var pill = document.createElement("div");
+    pill.className = "preview-pill";
+    pill.setAttribute("role", "status");
+    pill.textContent = "Preview mode — test bookings won't save";
+    var card = document.querySelector(".card");
+    if (card) card.insertBefore(pill, document.getElementById("app"));
+  }
   if (demo) {
     applyConfig({
       business: { name: q.get("n") || "C&C Plumbing Pros", phone: "9162957155", accent: "#c2410c" },

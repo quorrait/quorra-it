@@ -5,24 +5,29 @@ import {
   BOOKING_DURATIONS,
   BUFFER_CHOICES,
   buildOnlineBookingSave,
+  clampVisitMinutes,
   durationSelectValue,
   formatZipList,
-  jobTypeBookingPatch,
+  jobTypeBookingFields,
   newScreeningId,
+  nextOfferedServiceIds,
   parseDurationSelect,
   serviceDraftFromType,
+  timezoneChoices,
+  timezoneSaveError,
   zipLimitError,
   type ServiceDraft,
 } from "../lib/bookingEditor";
 import { bookPreviewUrl, bookUrl } from "../lib/publicLinks";
 import { errMsg } from "../lib/errors";
-import type { BusinessHours, DayHours, JobType, OnlineBooking, ScreeningQuestion } from "../lib/types";
+import type { BusinessHours, DayHours, JobType, New, OnlineBooking, ScreeningQuestion } from "../lib/types";
 import { DEFAULT_DAYS, hoursOf } from "./BusinessSetupCards";
 import { Field, useToast } from "./ui";
 import { useRegisterSave } from "../lib/saveAll";
 import { defaultBookableRole } from "../lib/techAvailability";
 
 const DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const LAST_SERVICE_NOTE = "Keep at least one service checked, or turn online booking off above.";
 
 function bookingHoursOf(booking: OnlineBooking | undefined, businessHours?: BusinessHours): Required<BusinessHours> {
   const base = hoursOf(businessHours);
@@ -49,35 +54,41 @@ function draftsFromTypes(types: JobType[]): Record<string, ServiceDraft> {
 function previewSrc(live: string, fallback: string, nonce: number): string {
   const base = live || fallback;
   if (!base) return "";
-  return `${base}${base.includes("?") ? "&" : "?"}preview=${nonce}`;
+  return `${base}${base.includes("?") ? "&" : "?"}preview=1&pv=${nonce}`;
 }
 
 /** Public booking page: services, pricing, ZIP gate, questions, hours, and a live preview. */
 export default function OnlineBookingCard() {
-  const { store, business, team, jobTypes, refresh, allows, checklistReady } = useData();
+  const { store, business, team, jobTypes, refresh, allows } = useData();
   const toast = useToast();
   const saved = business.online_booking ?? {};
   const [enabled, setEnabled] = useState(Boolean(saved.enabled));
   const [typeIds, setTypeIds] = useState<string[]>(saved.job_type_ids ?? []);
   const [memberIds, setMemberIds] = useState<string[]>(saved.member_ids ?? []);
   const [hours, setHours] = useState(() => bookingHoursOf(saved, business.hours));
+  const [jobMinutesText, setJobMinutesText] = useState(() => String(bookingHoursOf(saved, business.hours).job_minutes));
+  const [hoursEdited, setHoursEdited] = useState(false);
+  const [clearHoursOverride, setClearHoursOverride] = useState(false);
   const [limitZips, setLimitZips] = useState((saved.allowed_zips ?? []).length > 0);
   const [zipText, setZipText] = useState(() => formatZipList(saved.allowed_zips));
   const [outOfArea, setOutOfArea] = useState(saved.out_of_area_message ?? "");
   const [questions, setQuestions] = useState<ScreeningQuestion[]>(() => questionsFromSaved(saved));
   const [nextDayOnly, setNextDayOnly] = useState(Boolean(saved.next_working_day_only));
   const [arrivalWindow, setArrivalWindow] = useState(saved.arrival_window_minutes && saved.arrival_window_minutes > 0 ? saved.arrival_window_minutes : 0);
-  const [dailyLimit, setDailyLimit] = useState(saved.daily_limit == null ? "" : String(saved.daily_limit));
+  const [dailyLimit, setDailyLimit] = useState(saved.daily_limit == null || saved.daily_limit <= 0 ? "" : String(saved.daily_limit));
   const [drafts, setDrafts] = useState<Record<string, ServiceDraft>>(() => draftsFromTypes(jobTypes));
   const [newService, setNewService] = useState("");
   const [adding, setAdding] = useState(false);
   const [previewNonce, setPreviewNonce] = useState(0);
   const [widePreview, setWidePreview] = useState(() => (typeof window !== "undefined" ? window.matchMedia("(min-width: 1100px)").matches : false));
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const [serviceNote, setServiceNote] = useState("");
   const live = bookUrl(business.lead_key, business.name);
   const preview = bookPreviewUrl(business.name);
   const iframeSrc = previewSrc(live, preview, previewNonce);
   const bookableTeam = team.filter((m) => m.active);
   const activeTypes = jobTypes.filter((t) => t.active !== false).slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
+  const hoursForSave = { ...hours, job_minutes: clampVisitMinutes(jobMinutesText) };
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1100px)");
@@ -102,10 +113,10 @@ export default function OnlineBookingCard() {
   }, [jobTypes]);
 
   const payload = useMemo(() => buildOnlineBookingSave(saved, {
-    enabled, job_type_ids: typeIds, member_ids: memberIds, hours, limitZips, zipText,
+    enabled, job_type_ids: typeIds, member_ids: memberIds, hours: hoursForSave, limitZips, zipText,
     out_of_area_message: outOfArea, screening_questions: questions, next_working_day_only: nextDayOnly,
-    arrival_window_minutes: arrivalWindow, daily_limit: dailyLimit,
-  }), [saved, enabled, typeIds, memberIds, hours, limitZips, zipText, outOfArea, questions, nextDayOnly, arrivalWindow, dailyLimit]);
+    arrival_window_minutes: arrivalWindow, daily_limit: dailyLimit, hoursEdited, clearHoursOverride,
+  }), [saved, enabled, typeIds, memberIds, hoursForSave, limitZips, zipText, outOfArea, questions, nextDayOnly, arrivalWindow, dailyLimit, hoursEdited, clearHoursOverride]);
 
   const servicesDirty = activeTypes.some((t) => {
     const d = drafts[t.id] ?? serviceDraftFromType(t);
@@ -116,21 +127,32 @@ export default function OnlineBookingCard() {
   });
 
   const dirty = useMemo(() => {
+    const baselineHours = bookingHoursOf(saved, business.hours);
     const baseline = buildOnlineBookingSave(saved, {
       enabled: Boolean(saved.enabled),
       job_type_ids: saved.job_type_ids ?? [],
       member_ids: saved.member_ids ?? [],
-      hours: bookingHoursOf(saved, business.hours),
+      hours: baselineHours,
       limitZips: (saved.allowed_zips ?? []).length > 0,
       zipText: formatZipList(saved.allowed_zips),
       out_of_area_message: saved.out_of_area_message ?? "",
       screening_questions: questionsFromSaved(saved),
       next_working_day_only: Boolean(saved.next_working_day_only),
       arrival_window_minutes: saved.arrival_window_minutes && saved.arrival_window_minutes > 0 ? saved.arrival_window_minutes : 0,
-      daily_limit: saved.daily_limit == null ? "" : String(saved.daily_limit),
+      daily_limit: saved.daily_limit == null || saved.daily_limit <= 0 ? "" : String(saved.daily_limit),
     });
-    return JSON.stringify(payload) !== JSON.stringify(baseline) || servicesDirty;
-  }, [payload, saved, business.hours, servicesDirty]);
+    return JSON.stringify(payload) !== JSON.stringify(baseline) || servicesDirty || hoursEdited || clearHoursOverride;
+  }, [payload, saved, business.hours, servicesDirty, hoursEdited, clearHoursOverride]);
+
+  const markHoursEdited = () => {
+    setHoursEdited(true);
+    setClearHoursOverride(false);
+  };
+  const updateHours = (next: Required<BusinessHours> | BusinessHours) => {
+    setHours(hoursOf(next));
+    setJobMinutesText(String(hoursOf(next).job_minutes));
+    markHoursEdited();
+  };
 
   async function save() {
     const zipProblem = zipLimitError(limitZips, zipText);
@@ -138,21 +160,34 @@ export default function OnlineBookingCard() {
       toast(zipProblem);
       return;
     }
+    const tzProblem = timezoneSaveError(hours.tz);
+    if (tzProblem) {
+      toast(tzProblem);
+      return;
+    }
+    const visit = clampVisitMinutes(jobMinutesText);
+    setJobMinutesText(String(visit));
     try {
       for (const t of jobTypes) {
         const d = drafts[t.id];
         if (!d) continue;
-        const next = jobTypeBookingPatch(t, d);
+        const fields = jobTypeBookingFields(d);
         if (
-          next.duration_minutes !== (t.duration_minutes ?? null)
-          || (next.booking_price_label ?? null) !== (t.booking_price_label ?? null)
-          || (next.booking_description ?? null) !== (t.booking_description ?? null)
+          fields.duration_minutes !== (t.duration_minutes ?? null)
+          || (fields.booking_price_label ?? null) !== (t.booking_price_label ?? null)
+          || (fields.booking_description ?? null) !== (t.booking_description ?? null)
         ) {
-          await store.saveRow("job_types", next);
+          await store.saveRow("job_types", { id: t.id, ...fields } as New<JobType>);
         }
       }
-      await store.saveBusiness({ online_booking: payload });
+      await store.saveBusiness({ online_booking: buildOnlineBookingSave(saved, {
+        enabled, job_type_ids: typeIds, member_ids: memberIds, hours: { ...hours, job_minutes: visit }, limitZips, zipText,
+        out_of_area_message: outOfArea, screening_questions: questions, next_working_day_only: nextDayOnly,
+        arrival_window_minutes: arrivalWindow, daily_limit: dailyLimit, hoursEdited, clearHoursOverride,
+      }) });
       await refresh();
+      setHoursEdited(false);
+      setClearHoursOverride(false);
       setPreviewNonce((n) => n + 1);
       toast("Online booking saved");
     } catch (e) {
@@ -161,14 +196,17 @@ export default function OnlineBookingCard() {
   }
   useRegisterSave("online-booking", dirty, save);
 
-  const day = (i: number, p: Partial<DayHours>) => setHours({ ...hours, days: hours.days.map((d, j) => (j === i ? { ...d, ...p } : d)) });
+  const day = (i: number, p: Partial<DayHours>) => updateHours({ ...hours, days: hours.days.map((d, j) => (j === i ? { ...d, ...p } : d)) });
   const toggle = (list: string[], id: string, set: (v: string[]) => void) => set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const offeredIds = typeIds.length ? typeIds : activeTypes.map((t) => t.id);
   const toggleService = (id: string) => {
-    const current = offeredIds;
-    const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
-    const allOn = activeTypes.length > 0 && activeTypes.every((t) => next.includes(t.id));
-    setTypeIds(allOn ? [] : next);
+    const result = nextOfferedServiceIds(activeTypes.map((t) => t.id), offeredIds, id);
+    if (result.blocked) {
+      setServiceNote(LAST_SERVICE_NOTE);
+      return;
+    }
+    setServiceNote("");
+    setTypeIds(result.ids);
   };
   const copy = async (text: string, msg: string) => {
     try { await navigator.clipboard.writeText(text); toast(msg); }
@@ -177,6 +215,7 @@ export default function OnlineBookingCard() {
   const embed = `<iframe src="${live || "https://your-booking-link"}" title="Book a visit" style="width:100%;max-width:600px;height:760px;border:0" loading="lazy"></iframe>`;
   const setDraft = (id: string, patch: Partial<ServiceDraft>) => setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { duration_minutes: null, booking_price_label: "", booking_description: "" }), ...patch } }));
   const setQuestion = (id: string, patch: Partial<ScreeningQuestion>) => setQuestions((rows) => rows.map((q) => (q.id === id ? { ...q, ...patch } : q)));
+  const zones = timezoneChoices(hours.tz);
 
   async function addService() {
     const name = newService.trim();
@@ -199,20 +238,20 @@ export default function OnlineBookingCard() {
     }
   }
 
-  const previewPanel = (
+  const previewPanel = (showFrame: boolean) => (
     <div className="book-preview-body">
       {widePreview && <div className="bold small">Live preview</div>}
-      {iframeSrc ? (
+      {showFrame && iframeSrc ? (
         <div className="book-phone">
           <iframe key={iframeSrc} title="Online booking preview" src={iframeSrc} />
         </div>
-      ) : (
+      ) : showFrame ? (
         <div className="small muted">The preview appears once this page can load the booking form.</div>
-      )}
+      ) : null}
       <div className="row wrap">
         {(live || preview) && <a className="btn" href={live || preview} target="_blank" rel="noopener">Test live preview</a>}
       </div>
-      <div className="small muted">{live ? "Shows the saved booking page. Save changes to refresh it." : "Demo preview. Your live link appears once the account is connected."}</div>
+      <div className="small muted">{live ? "Shows the saved booking page. Preview bookings do not save." : "Demo preview. Your live link appears once the account is connected."}</div>
     </div>
   );
 
@@ -242,9 +281,9 @@ export default function OnlineBookingCard() {
         </div>
 
         {!widePreview && (
-          <details className="book-preview-fold">
+          <details className="book-preview-fold" onToggle={(e) => setMobilePreviewOpen(e.currentTarget.open)}>
             <summary>Live preview</summary>
-            {previewPanel}
+            {previewPanel(mobilePreviewOpen)}
           </details>
         )}
 
@@ -271,12 +310,14 @@ export default function OnlineBookingCard() {
           {activeTypes.map((t) => {
             const d = drafts[t.id] ?? serviceDraftFromType(t);
             const offered = offeredIds.includes(t.id);
+            const lastOn = offered && offeredIds.length === 1;
             return (
               <div key={t.id} className="book-svc">
                 <label className="book-svc-head check-row">
                   <input
                     type="checkbox"
                     checked={offered}
+                    disabled={lastOn}
                     onChange={() => toggleService(t.id)}
                   />
                   <span className="title">{t.name}</span>
@@ -298,26 +339,25 @@ export default function OnlineBookingCard() {
               </div>
             );
           })}
-          {checklistReady && (
-            <div className="book-add">
-              <Field label="Add a service">
-                <input className="input" value={newService} onChange={(e) => setNewService(e.target.value)} placeholder="Find a leak" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addService(); } }} />
-              </Field>
-              <button className="btn" type="button" disabled={adding} onClick={() => void addService()}>{adding ? "Adding..." : "+ Add service"}</button>
-            </div>
-          )}
+          {(serviceNote || (activeTypes.length > 0 && offeredIds.length === 1)) && <div className="small muted">{LAST_SERVICE_NOTE}</div>}
+          <div className="book-add">
+            <Field label="Add a service">
+              <input className="input" value={newService} onChange={(e) => setNewService(e.target.value)} placeholder="Find a leak" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addService(); } }} />
+            </Field>
+            <button className="btn" type="button" disabled={adding} onClick={() => void addService()}>{adding ? "Adding..." : "+ Add service"}</button>
+          </div>
         </div>
 
         <div className="opt-group">
           <h4>Pre-booking questions</h4>
           <div className="small muted">Yes/No questions customers answer before they pick a time. A stop answer ends the booking and shows your call-us message.</div>
-          {questions.map((q) => (
+          {questions.map((q, index) => (
             <div key={q.id} className="book-q">
               <Field label="Question">
-                <input className="input" value={q.question} onChange={(e) => setQuestion(q.id, { question: e.target.value })} placeholder="Do you own the home?" />
+                <input className="input" value={q.question} onChange={(e) => setQuestion(q.id, { question: e.target.value })} placeholder="Do you own the home?" aria-label={`Question ${index + 1}`} />
               </Field>
               <Field label="Stop booking if">
-                <select className="select" value={q.stop_on ?? ""} onChange={(e) => setQuestion(q.id, { stop_on: e.target.value === "yes" || e.target.value === "no" ? e.target.value : null })}>
+                <select className="select" value={q.stop_on ?? ""} onChange={(e) => setQuestion(q.id, { stop_on: e.target.value === "yes" || e.target.value === "no" ? e.target.value : null })} aria-label={`Stop booking if, question ${index + 1}`}>
                   <option value="">Don't stop</option>
                   <option value="yes">Yes</option>
                   <option value="no">No</option>
@@ -325,10 +365,10 @@ export default function OnlineBookingCard() {
               </Field>
               {(q.stop_on === "yes" || q.stop_on === "no") && (
                 <Field label="Call-us message">
-                  <input className="input" value={q.stop_message ?? ""} onChange={(e) => setQuestion(q.id, { stop_message: e.target.value })} placeholder="Please call us so we can help right away." />
+                  <input className="input" value={q.stop_message ?? ""} onChange={(e) => setQuestion(q.id, { stop_message: e.target.value })} placeholder="Please call us so we can help right away." aria-label={`Call-us message, question ${index + 1}`} />
                 </Field>
               )}
-              <div><button className="btn sm danger" type="button" onClick={() => setQuestions(questions.filter((row) => row.id !== q.id))}>Remove</button></div>
+              <div><button className="btn sm danger" type="button" aria-label={`Remove question ${index + 1}`} onClick={() => setQuestions(questions.filter((row) => row.id !== q.id))}>Remove</button></div>
             </div>
           ))}
           <div>
@@ -346,12 +386,12 @@ export default function OnlineBookingCard() {
               </select>
             </Field>
             <Field label="Buffer between jobs">
-              <select className="select" value={String(BUFFER_CHOICES.includes(hours.buffer_minutes as typeof BUFFER_CHOICES[number]) ? hours.buffer_minutes : hours.buffer_minutes)} onChange={(e) => setHours({ ...hours, buffer_minutes: Number(e.target.value) || 0 })}>
+              <select className="select" value={String(hours.buffer_minutes)} onChange={(e) => updateHours({ ...hours, buffer_minutes: Number(e.target.value) || 0 })}>
                 {[...new Set([...BUFFER_CHOICES, hours.buffer_minutes ?? 0])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} min</option>)}
               </select>
             </Field>
             <Field label="Daily online booking limit">
-              <input className="input" inputMode="numeric" value={dailyLimit} onChange={(e) => setDailyLimit(e.target.value.replace(/\D/g, ""))} placeholder="Unlimited" />
+              <input className="input" inputMode="numeric" min={1} value={dailyLimit} onChange={(e) => { const digits = e.target.value.replace(/\D/g, ""); setDailyLimit(digits === "0" ? "" : digits); }} placeholder="Unlimited" />
             </Field>
           </div>
           <div className="small muted">Leave the daily limit blank for no cap. Buffer is the gap kept between jobs on the booking calendar.</div>
@@ -362,7 +402,7 @@ export default function OnlineBookingCard() {
           <div className="small muted">Leave all unchecked to use everyone marked bookable on the Team page. Owners, managers, and technicians start as bookable.</div>
           <div className="chips wrap">
             {bookableTeam.map((m) => (
-              <button key={m.id} type="button" className={`chip${memberIds.includes(m.id) ? " on" : ""}`} onClick={() => toggle(memberIds, m.id, setMemberIds)}>{m.name} · {m.role}</button>
+              <button key={m.id} type="button" className={`chip${memberIds.includes(m.id) ? " on" : ""}`} aria-pressed={memberIds.includes(m.id)} onClick={() => toggle(memberIds, m.id, setMemberIds)}>{m.name} · {m.role}</button>
             ))}
             {bookableTeam.length === 0 && <div className="small muted">The account owner shows here after the latest database update. Add anyone else on the Team page.</div>}
           </div>
@@ -371,9 +411,9 @@ export default function OnlineBookingCard() {
         <div className="opt-group">
           <h4>Booking hours</h4>
           <div className="row wrap" style={{ gap: 8 }}>
-            <button type="button" className="btn sm" onClick={() => setHours({ ...hours, days: hours.days.map((_, i) => ({ open: i >= 1 && i <= 6, start: "06:00", end: "18:00" })) })}>Mon–Sat 6 AM to 6 PM</button>
-            <button type="button" className="btn sm" onClick={() => setHours(hoursOf(business.hours))}>Use open hours</button>
-            <button type="button" className="btn sm" onClick={() => setHours({ ...hours, days: DEFAULT_DAYS })}>Weekdays 8 to 5</button>
+            <button type="button" className="btn sm" onClick={() => updateHours({ ...hours, days: hours.days.map((_, i) => ({ open: i >= 1 && i <= 6, start: "06:00", end: "18:00" })) })}>Mon–Sat 6 AM to 6 PM</button>
+            <button type="button" className="btn sm" onClick={() => { setHours(hoursOf(business.hours)); setJobMinutesText(String(hoursOf(business.hours).job_minutes)); setHoursEdited(false); setClearHoursOverride(true); }}>Use open hours</button>
+            <button type="button" className="btn sm" onClick={() => updateHours({ ...hours, days: DEFAULT_DAYS })}>Weekdays 8 to 5</button>
           </div>
           <details className="inner-fold"><summary>Hours for each day</summary>
             {hours.days.map((d, i) => (
@@ -384,14 +424,26 @@ export default function OnlineBookingCard() {
             ))}
           </details>
           <div className="grid2 stack-sm">
-            <Field label="Visit length (minutes)"><input className="input" inputMode="numeric" value={hours.job_minutes} onChange={(e) => setHours({ ...hours, job_minutes: Math.max(15, parseInt(e.target.value.replace(/\D/g, ""), 10) || 0) })} /></Field>
-            <Field label="Time zone"><input className="input" value={hours.tz} onChange={(e) => setHours({ ...hours, tz: e.target.value })} /></Field>
+            <Field label="Visit length (minutes)">
+              <input
+                className="input"
+                inputMode="numeric"
+                value={jobMinutesText}
+                onChange={(e) => { setJobMinutesText(e.target.value.replace(/\D/g, "")); markHoursEdited(); }}
+                onBlur={() => { const visit = clampVisitMinutes(jobMinutesText); setJobMinutesText(String(visit)); setHours({ ...hours, job_minutes: visit }); }}
+              />
+            </Field>
+            <Field label="Time zone">
+              <select className="select" value={hours.tz} onChange={(e) => updateHours({ ...hours, tz: e.target.value })}>
+                {zones.map((z) => <option key={z} value={z}>{z}</option>)}
+              </select>
+            </Field>
           </div>
         </div>
         <div className="small muted">Each bookable person can also have their own hours on the Team page. {bookableTeam.filter((m) => m.bookable ?? defaultBookableRole(m.role)).length} people are bookable right now.</div>
       </div>
 
-      {widePreview && <div className="book-preview-col">{previewPanel}</div>}
+      {widePreview && <div className="book-preview-col">{previewPanel(true)}</div>}
     </div>
   );
 }

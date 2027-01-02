@@ -23,6 +23,16 @@ export const ARRIVAL_WINDOWS = [
 
 export const BUFFER_CHOICES = [0, 15, 30, 45, 60] as const;
 
+export const US_TIMEZONES = [
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Phoenix",
+  "America/Los_Angeles",
+  "America/Anchorage",
+  "Pacific/Honolulu",
+] as const;
+
 export interface BookingEditorDraft {
   enabled: boolean;
   job_type_ids: string[];
@@ -35,6 +45,8 @@ export interface BookingEditorDraft {
   next_working_day_only: boolean;
   arrival_window_minutes: number;
   daily_limit: string;
+  hoursEdited?: boolean;
+  clearHoursOverride?: boolean;
 }
 
 export interface ServiceDraft {
@@ -88,6 +100,52 @@ export function parseDailyLimitInput(value: unknown): number | null {
   return dailyLimitValue(text);
 }
 
+export function validTimeZone(value: unknown): boolean {
+  const tz = String(value ?? "").trim();
+  if (!tz) return false;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function timezoneSaveError(value: unknown): string | null {
+  if (validTimeZone(value)) return null;
+  return "Pick a valid time zone, such as America/Los_Angeles.";
+}
+
+export function timezoneChoices(saved?: string | null): string[] {
+  const current = String(saved ?? "").trim();
+  const list = [...US_TIMEZONES] as string[];
+  if (current && validTimeZone(current) && !list.includes(current)) list.unshift(current);
+  return list;
+}
+
+export function clampVisitMinutes(value: unknown): number {
+  const n = typeof value === "number" ? value : parseInt(String(value ?? "").replace(/\D/g, ""), 10);
+  if (!Number.isFinite(n) || n <= 0) return 15;
+  return Math.min(720, Math.max(15, Math.round(n)));
+}
+
+/** Keep at least one offered service. Empty job_type_ids means "offer every service" on the server. */
+export function nextOfferedServiceIds(activeIds: string[], currentOffered: string[], toggledId: string): { ids: string[]; blocked: boolean } {
+  const current = currentOffered.length ? currentOffered : activeIds;
+  const next = current.includes(toggledId) ? current.filter((id) => id !== toggledId) : [...current, toggledId];
+  if (next.length === 0) return { ids: current.filter((id) => activeIds.includes(id)), blocked: true };
+  const allOn = activeIds.length > 0 && activeIds.every((id) => next.includes(id));
+  return { ids: allOn ? [] : next, blocked: false };
+}
+
+export function jobTypeBookingFields(draft: ServiceDraft): Pick<JobType, "duration_minutes" | "booking_price_label" | "booking_description"> {
+  return {
+    duration_minutes: draft.duration_minutes,
+    booking_price_label: blankToNull(draft.booking_price_label),
+    booking_description: blankToNull(draft.booking_description),
+  };
+}
+
 export function parseBufferMinutes(value: unknown): number {
   const n = typeof value === "number" ? value : Number(String(value ?? "").replace(/\D/g, ""));
   if (!Number.isFinite(n) || n < 0) return 0;
@@ -122,13 +180,20 @@ export function buildOnlineBookingSave(saved: OnlineBooking | undefined, draft: 
     ...(prev.hours ?? {}),
     ...draft.hours,
     buffer_minutes: parseBufferMinutes(draft.hours.buffer_minutes),
+    job_minutes: clampVisitMinutes(draft.hours.job_minutes),
+    tz: validTimeZone(draft.hours.tz) ? String(draft.hours.tz).trim() : (prev.hours?.tz || draft.hours.tz),
   };
+  const nextHours = draft.clearHoursOverride
+    ? null
+    : (draft.hoursEdited || prev.hours)
+      ? hours
+      : prev.hours;
   return {
     ...prev,
     enabled: Boolean(draft.enabled),
     job_type_ids: [...draft.job_type_ids],
     member_ids: [...draft.member_ids],
-    hours,
+    hours: nextHours,
     allowed_zips: draft.limitZips ? parseZipList(draft.zipText) : [],
     out_of_area_message: draft.out_of_area_message.trim(),
     screening_questions: sanitizeScreeningQuestions(draft.screening_questions),

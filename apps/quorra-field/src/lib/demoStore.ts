@@ -335,7 +335,7 @@ const wait = <T,>(v: T) => new Promise<T>((res) => setTimeout(() => res(v), 60))
 function upsert<T extends { id: string }>(list: T[], item: New<T>): T {
   const full = { ...item, id: item.id ?? uid() } as T;
   const i = list.findIndex((x) => x.id === full.id);
-  if (i >= 0) list[i] = full;
+  if (i >= 0) list[i] = { ...list[i], ...full };
   else list.push(full);
   return full;
 }
