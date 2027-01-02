@@ -16,7 +16,7 @@ handler(async (req) => {
   let visits = 0, plans = 0;
 
   // Visits: each business chooses how long before a visit the customer and the team hear about it.
-  const { data: jobs } = await db.from("jobs").select("id,owner_id,customer_id,title,start_at,address,assigned_to,customer_reminded_at,team_reminded_at")
+  const { data: jobs } = await db.from("jobs").select("id,owner_id,customer_id,title,start_at,address,assigned_to,customer_reminded_at,team_reminded_at,booking_review_status")
     .eq("status", "scheduled").gt("start_at", new Date(now).toISOString()).lte("start_at", new Date(now + 8 * 86400_000).toISOString())
     .or("customer_reminded_at.is.null,team_reminded_at.is.null");
   const bizCache = new Map<string, Record<string, unknown> | null>();
@@ -41,7 +41,9 @@ handler(async (req) => {
     const { data: cust } = await db.from("customers").select("name,phone,email").eq("id", j.customer_id).maybeSingle();
     const tz = normHours(biz?.hours).tz;
     const when = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(j.start_at));
-    if (dueCust) {
+    const review = String((j as { booking_review_status?: string | null }).booking_review_status ?? "");
+    const skipCustomer = review === "pending" || review === "declined";
+    if (dueCust && !skipCustomer) {
       const first = (cust?.name ?? "").split(" ")[0] || "there";
       const msg = `Reminder: ${biz?.name ?? "We"} will be at ${j.address || "your address"} for ${j.title} on ${when}.${biz?.phone ? ` Questions? Call ${biz.phone}.` : ""}`;
       if (cust?.phone) await sendSms({ to: cust.phone, body: `Hi ${first}. ${msg}`, ownerId: j.owner_id, route: "auto" });

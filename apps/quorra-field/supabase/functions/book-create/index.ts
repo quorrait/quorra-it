@@ -5,6 +5,7 @@ import { availableSlots, normHours } from "../_shared/schedule.ts";
 import { bookingHours } from "../_shared/techAvailability.ts";
 import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { notifyAccount } from "../_shared/alert.ts";
+import { bookingSignalFromJob } from "../_shared/bookingSignal.ts";
 import { admin, billingActive, handler, HttpError, json } from "../_shared/util.ts";
 import { clientIp, rateLimit } from "../_shared/limit.ts";
 import { syncCustomerContactQuietly } from "../_shared/quoSyncRun.ts";
@@ -270,8 +271,12 @@ handler(async (req) => {
     title: `Booked: ${job?.title ?? "Visit"} for ${name}`,
     body: `${name} booked ${when}${job?.assigned_to ? ` with ${job.assigned_to}` : ""}.`,
     link: job?.id ? `/jobs/${job.id}` : "/jobs",
+    bookingAlerts: true,
   });
-  if (job?.id) await syncJobToGoogle(biz.owner_id, job.id);
+  if (job?.id) {
+    await syncJobToGoogle(biz.owner_id, job.id);
+    await bookingSignalFromJob(db, biz.owner_id, "booking.created", job.id);
+  }
   // Booking already succeeded. A Quo miss is logged and queued, not returned to the customer.
   if (typeof job?.customer_id === "string" && job.customer_id) {
     try { await syncCustomerContactQuietly(biz.owner_id, job.customer_id); } catch (e) { console.error("quo contact booking", e); }

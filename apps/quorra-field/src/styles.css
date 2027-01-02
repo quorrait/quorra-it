@@ -784,6 +784,11 @@ input, textarea, select, [contenteditable] { caret-color: auto; }
 .book-svc-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .book-svc-head .title { font-weight: 800; overflow-wrap: anywhere; }
 .book-q { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 10px; background: #fff; }
+.booking-review { gap: 12px; }
+.booking-review .job-actions { margin-top: 4px; }
+@media (max-width: 420px) {
+  .booking-review .job-actions { grid-template-columns: 1fr; }
+}
 .book-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .book-add .field { flex: 1 1 180px; min-width: 0; }
 .book-preview-col { min-width: 0; }

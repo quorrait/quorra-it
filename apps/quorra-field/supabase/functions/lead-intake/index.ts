@@ -44,7 +44,7 @@ handler(async (req) => {
       notes: `BLACKLISTED customer (${hit.name}): ${hit.flag_note ?? ""}\n${clip(b.message, 2000)}`.trim(),
       source: "Website form", stage: "declined", value_cents: 0,
     });
-    await notifyAccount(db, biz.owner_id, { title: `Blacklisted customer sent a request: ${name}`, body: `${hit.name} is marked do not serve. The request was saved as declined.`, link: "/leads" });
+    await notifyAccount(db, biz.owner_id, { title: `Blacklisted customer sent a request: ${name}`, body: `${hit.name} is marked do not serve. The request was saved as declined.`, link: "/leads", bookingAlerts: true });
     return json({ ok: true });
   }
 
@@ -55,6 +55,6 @@ handler(async (req) => {
   });
   if (error) throw error;
   const detail = [clip(b.service, 200) || "Website form", [phone, email].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
-  await notifyAccount(db, biz.owner_id, { title: `New lead: ${name}`, body: detail, link: "/leads" });
+  await notifyAccount(db, biz.owner_id, { title: `New lead: ${name}`, body: detail, link: "/leads", bookingAlerts: true });
   return json({ ok: true });
 });

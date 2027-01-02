@@ -7,6 +7,8 @@ import { Icon, JobBadge, Spinner } from "../components/ui";
 import JobForm from "../components/JobForm";
 import MemberMark from "../components/MemberMark";
 import { memberBadgeText } from "../lib/memberPriority";
+import { ClaimControls, NeedsReviewPill } from "../components/BookingReviewPanel";
+import { isPendingBooking } from "../lib/bookingOps";
 
 type Filter = "today" | "upcoming" | "active" | "done" | "all";
 
@@ -79,8 +81,13 @@ export default function Jobs() {
                 <div className="title">{j.title} {member && <MemberMark customerId={j.customer_id} />}</div>
                 <div className="small muted">{customerById(j.customer_id)?.name}{typeName ? ` · ${typeName}` : ""} · {j.address}</div>
                 <div className="small" style={{ marginTop: 2 }}><b>{j.assigned_to || "Unassigned"}</b></div>
+                {(isPendingBooking(j) || j.claimed_by) && (
+                  <div className="row wrap" style={{ gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
+                    <ClaimControls job={j} lead={leads.find((l) => l.job_id === j.id)} compact />
+                  </div>
+                )}
               </div>
-              {(() => { const ld = leads.find((l) => l.job_id === j.id); return ld && ["new", "contacted", "send_quote", "quote_sent"].includes(ld.stage) && j.status === "scheduled" ? <span className="badge gray">Open lead</span> : <JobBadge status={j.status} />; })()}
+              {(() => { const ld = leads.find((l) => l.job_id === j.id); return ld && ["new", "contacted", "send_quote", "quote_sent"].includes(ld.stage) && j.status === "scheduled" ? <span className="badge gray">Open lead</span> : isPendingBooking(j) ? <NeedsReviewPill job={j} /> : <JobBadge status={j.status} />; })()}
             </div>
             );
           })}

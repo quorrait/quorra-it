@@ -1,3 +1,4 @@
+import { stripBookingOpsJob, stripBookingOpsLead } from "./bookingOps";
 import { brandingChanged } from "./brandAccent";
 import { customerWithoutQuoId, setQuoContactWarning } from "./quoSync";
 import { normalizeCustomerNames } from "./customerName";
@@ -140,7 +141,7 @@ export function createSupabaseStore(): Store {
         const { data } = await sb().from("jobs").select("assigned_to").eq("id", j.id).maybeSingle();
         prev = String(data?.assigned_to ?? "").trim();
       }
-      const saved = await upsert<Job>("jobs", j);
+      const saved = await upsert<Job>("jobs", j.id ? stripBookingOpsJob(j as unknown as Record<string, unknown>) : j);
       const next = String(saved.assigned_to ?? "").trim();
       if (next && next !== prev) {
         try { await invoke("job-assigned", { job_id: saved.id }); } catch (e) { console.error("job assigned notice", e); }
@@ -187,7 +188,13 @@ export function createSupabaseStore(): Store {
       if (error) throw error;
       return (data ?? []) as Collections[K][];
     },
-    saveRow: <K extends CollectionName>(name: K, row: New<Collections[K]>) => { guardWrite(); return upsert<Collections[K]>(name, row); },
+    saveRow: <K extends CollectionName>(name: K, row: New<Collections[K]>) => {
+      guardWrite();
+      const payload = name === "leads" && (row as { id?: string }).id
+        ? stripBookingOpsLead(row as unknown as Record<string, unknown>)
+        : row;
+      return upsert<Collections[K]>(name, payload);
+    },
     async deleteRow(name, id) {
       guardWrite();
       const { error } = await sb().from(name).delete().eq("id", id);

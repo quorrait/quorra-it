@@ -14,7 +14,7 @@ const PUBLIC_JWT_OFF = [
 ];
 
 const SIGNED_IN_JWT_ON = [
-  "billing-card", "billing-change", "billing-history", "billing-portal", "cancel-feedback",
+  "billing-card", "billing-change", "billing-history", "billing-portal", "booking-action", "cancel-feedback",
   "create-checkout", "delete-account", "export-data", "gcal-auth-url", "gcal-calendars",
   "gcal-sync", "house-view", "hub", "integration-request", "job-assigned", "job-reschedule",
   "membership-manage", "qbo-accounts", "qbo-auth-url", "qbo-import", "qbo-sync-invoice",

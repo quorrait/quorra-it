@@ -1,6 +1,7 @@
 // Payload helpers for Settings → Booking and leads. Keep save logic out of the card so tests can cover it.
 import { dailyLimitValue, normalizeAllowedZips, normalizeScreeningQuestions, type ScreeningQuestion } from "./bookingRules";
 import type { BusinessHours, JobType, OnlineBooking } from "./types";
+import { signalEmailError, webhookUrlError } from "./bookingOps";
 
 export const BOOKING_DURATIONS = [
   { minutes: null, label: "Default" },
@@ -47,6 +48,9 @@ export interface BookingEditorDraft {
   daily_limit: string;
   hoursEdited?: boolean;
   clearHoursOverride?: boolean;
+  alert_member_ids?: string[];
+  signal_email?: string;
+  webhook_url?: string;
 }
 
 export interface ServiceDraft {
@@ -200,7 +204,27 @@ export function buildOnlineBookingSave(saved: OnlineBooking | undefined, draft: 
     next_working_day_only: Boolean(draft.next_working_day_only),
     arrival_window_minutes: parseArrivalWindow(draft.arrival_window_minutes),
     daily_limit: parseDailyLimitInput(draft.daily_limit),
+    alert_member_ids: uniqueIds(draft.alert_member_ids ?? prev.alert_member_ids),
+    signal_email: blankToNull(draft.signal_email ?? prev.signal_email) ?? "",
+    webhook_url: blankToNull(draft.webhook_url ?? prev.webhook_url) ?? "",
   };
+}
+
+function uniqueIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of value) {
+    const id = String(raw ?? "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function bookingAlertSaveError(draft: { signal_email?: string; webhook_url?: string }): string | null {
+  return signalEmailError(draft.signal_email) || webhookUrlError(draft.webhook_url);
 }
 
 export function jobTypeBookingPatch(type: JobType, draft: ServiceDraft): JobType {
