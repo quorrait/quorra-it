@@ -6,7 +6,9 @@ import { emailHtml } from "./emailTemplate.ts";
 import {
   bookingSignalEmailText,
   buildBookingSignalPayload,
+  isBlockedResolvedIp,
   isPublicHttpsWebhook,
+  webhookHostname,
   type BookingSignalEvent,
   type BookingSignalPayload,
   type BookingSignalSource,
@@ -14,16 +16,33 @@ import {
 
 export type { BookingSignalEvent, BookingSignalPayload };
 
+async function resolvePublicIps(hostname: string): Promise<string[] | null> {
+  if (isBlockedResolvedIp(hostname) && (hostname.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname))) return null;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":")) {
+    return isBlockedResolvedIp(hostname) ? null : [hostname];
+  }
+  const ips: string[] = [];
+  try { ips.push(...await Deno.resolveDns(hostname, "A")); } catch { /* no A records */ }
+  try { ips.push(...await Deno.resolveDns(hostname, "AAAA")); } catch { /* no AAAA records */ }
+  if (!ips.length) return null;
+  if (ips.some((ip) => isBlockedResolvedIp(ip))) return null;
+  return ips;
+}
+
 async function postWebhook(url: string, payload: BookingSignalPayload): Promise<void> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(payload),
       signal: ctrl.signal,
+      redirect: "manual",
     });
+    if (res.status >= 300 && res.status < 400) {
+      console.error("booking signal webhook redirect blocked", webhookHostname(url) || "unknown");
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -76,18 +95,24 @@ export async function sendBookingSignal(
     }
 
     if (webhookUrl) {
+      const host = webhookHostname(webhookUrl) || "unknown";
       if (!isPublicHttpsWebhook(webhookUrl)) {
-        console.error("booking signal webhook rejected", webhookUrl);
+        console.error("booking signal webhook rejected", host);
       } else {
         try {
-          await postWebhook(webhookUrl, body);
+          const ips = await resolvePublicIps(host);
+          if (!ips) {
+            console.error("booking signal webhook rejected", host);
+          } else {
+            await postWebhook(webhookUrl, body);
+          }
         } catch (e) {
-          console.error("booking signal webhook", e);
+          console.error("booking signal webhook", host, e instanceof Error ? e.name : "error");
         }
       }
     }
   } catch (e) {
-    console.error("booking signal", e);
+    console.error("booking signal", e instanceof Error ? e.name : "error");
   }
 }
 
@@ -123,6 +148,6 @@ export async function bookingSignalFromJob(
       tz,
     }));
   } catch (e) {
-    console.error("booking signal job", e);
+    console.error("booking signal job", e instanceof Error ? e.name : "error");
   }
 }

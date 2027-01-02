@@ -10,6 +10,7 @@ import { getStyle } from "../_shared/templates.ts";
 import { assertTechnicianJob } from "../_shared/jobAccess.ts";
 import { bookingSignalFromJob } from "../_shared/bookingSignal.ts";
 import { defaultMoveMessage, quoDeliveryError, resolveBookingDelivery } from "../_shared/bookingDelivery.ts";
+import { deliveryPrecheck } from "../_shared/bookingReviewGuards.ts";
 import { quoForSending } from "../_shared/quo.ts";
 
 handler(async (req) => {
@@ -24,6 +25,28 @@ handler(async (req) => {
   const { data: job } = await db.from("jobs").select("id,title,customer_id,start_at,end_at,assigned_to,arrival_window_end,status").eq("id", b.job_id).eq("owner_id", owner).maybeSingle();
   if (!job) throw new HttpError(404, "Job not found");
   await assertTechnicianJob(user, owner, job);
+
+  const delivery = resolveBookingDelivery(b);
+  const { data: custPreview } = job.customer_id
+    ? await db.from("customers").select("name,phone,email").eq("id", job.customer_id).maybeSingle()
+    : { data: null };
+  if (delivery === "email" || delivery === "quo") {
+    let quoAllowed = false;
+    let quoConnected = false;
+    if (delivery === "quo") {
+      quoAllowed = await featureOn(owner, "integrations");
+      const quo = quoAllowed ? await quoForSending(owner) : { ok: false as const };
+      quoConnected = quo.ok;
+    }
+    const problem = deliveryPrecheck({
+      delivery,
+      email: custPreview?.email,
+      phone: custPreview?.phone,
+      quoAllowed,
+      quoConnected,
+    });
+    if (problem) throw new HttpError(400, problem);
+  }
 
   const windowRaw = b?.arrival_window_end;
   let arrivalWindowEnd: string | null | undefined = undefined;
@@ -62,11 +85,11 @@ handler(async (req) => {
   const { error } = await db.from("jobs").update(patch).eq("id", job.id);
   if (error) throw error;
   await syncJobToGoogle(owner, job.id);
-  const [{ data: biz }, { data: cust }, { data: me }] = await Promise.all([
+  const [{ data: biz }, { data: me }] = await Promise.all([
     db.from("business").select("name,phone,email,hours,email_templates").eq("owner_id", owner).maybeSingle(),
-    db.from("customers").select("name,phone,email").eq("id", job.customer_id).maybeSingle(),
     db.from("team_members").select("name").eq("owner_id", owner).eq("email", user.email ?? "").maybeSingle(),
   ]);
+  const cust = custPreview;
   const tz = normHours(biz?.hours).tz;
   const f = (d: Date) => new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d);
   const who = me?.name || user.email || "Someone";
@@ -75,7 +98,6 @@ handler(async (req) => {
   const msg = edited || defaultMoveMessage({ first, service: job.title, business: biz?.name ?? "us", when: f(start), phone: biz?.phone || undefined });
   let texted = false;
   let emailed = false;
-  const delivery = resolveBookingDelivery(b);
   const canText = await featureOn(owner, "reschedule_texts");
 
   if (delivery === "legacy" && canText) {

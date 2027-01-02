@@ -42,7 +42,7 @@ handler(async (req) => {
     const tz = normHours(biz?.hours).tz;
     const when = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(j.start_at));
     const review = String((j as { booking_review_status?: string | null }).booking_review_status ?? "");
-    const skipCustomer = review === "pending" || review === "declined";
+    const skipCustomer = review === "declined";
     if (dueCust && !skipCustomer) {
       const first = (cust?.name ?? "").split(" ")[0] || "there";
       const msg = `Reminder: ${biz?.name ?? "We"} will be at ${j.address || "your address"} for ${j.title} on ${when}.${biz?.phone ? ` Questions? Call ${biz.phone}.` : ""}`;

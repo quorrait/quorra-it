@@ -90,16 +90,37 @@ function isPrivateIPv6(expanded: string): boolean {
   return false;
 }
 
-function hostIsBlocked(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/\.$/, "");
+export function stripIpBrackets(hostname: string): string {
+  const host = hostname.trim();
+  if (host.startsWith("[") && host.endsWith("]") && host.length > 2) return host.slice(1, -1);
+  return host;
+}
+
+export function isBlockedResolvedIp(value: unknown): boolean {
+  const host = stripIpBrackets(String(value ?? "")).trim().toLowerCase().replace(/\.$/, "");
   if (!host) return true;
-  if (BLOCKED_HOSTS.has(host)) return true;
-  if (host.endsWith(".localhost") || host.endsWith(".local") || host === "local") return true;
   const v4 = ipv4Parts(host);
   if (v4) return isPrivateIPv4(v4);
   const v6 = expandIPv6(host);
   if (v6) return isPrivateIPv6(v6);
   return false;
+}
+
+function hostIsBlocked(hostname: string): boolean {
+  const host = stripIpBrackets(hostname).trim().toLowerCase().replace(/\.$/, "");
+  if (!host) return true;
+  if (BLOCKED_HOSTS.has(host)) return true;
+  if (host.endsWith(".localhost") || host.endsWith(".local") || host === "local") return true;
+  if (isBlockedResolvedIp(host)) return true;
+  return false;
+}
+
+export function webhookHostname(value: unknown): string {
+  try {
+    return stripIpBrackets(new URL(String(value ?? "").trim()).hostname);
+  } catch {
+    return "";
+  }
 }
 
 /** Public HTTPS webhook only. Empty is allowed (the setting is optional). */
@@ -113,6 +134,7 @@ export function webhookUrlError(value: unknown): string | null {
     return "Enter a public https:// webhook URL.";
   }
   if (url.protocol !== "https:") return "Webhook URL must start with https://.";
+  if (url.port && url.port !== "443") return "Webhook URL must use the default HTTPS port.";
   if (url.username || url.password) return "Webhook URL cannot include a username or password.";
   if (hostIsBlocked(url.hostname)) return "Webhook URL must be a public HTTPS address.";
   return null;

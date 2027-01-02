@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { resolveAlertTargets, resolveFallbackAlertTargets, resolveSelectedAlertTargets, selectedAlertMembers } from "../supabase/functions/_shared/alertRecipients.ts";
-import { buildBookingSignalPayload, isPublicHttpsWebhook, webhookUrlError } from "../supabase/functions/_shared/bookingSignalFormat.ts";
+import { buildBookingSignalPayload, isBlockedResolvedIp, isPublicHttpsWebhook, webhookUrlError } from "../supabase/functions/_shared/bookingSignalFormat.ts";
 import { parseBookingDelivery, quoDeliveryError, resolveBookingDelivery } from "../supabase/functions/_shared/bookingDelivery.ts";
+import { approveBlock, canReviewRole, declineBlock, deliveryPrecheck, resolveActorRole } from "../supabase/functions/_shared/bookingReviewGuards.ts";
 import { bookingAlertSaveError, buildOnlineBookingSave } from "../src/lib/bookingEditor.ts";
 import { canReviewBookings, claimLabel, stripBookingOpsJob, stripBookingOpsLead } from "../src/lib/bookingOps.ts";
 
@@ -66,6 +67,19 @@ test("empty or unset alert_member_ids falls back to the notify email and every l
   });
   assert.equal(inactiveOnly.selected, false);
   assert.deepEqual(resolveFallbackAlertTargets({ ownerId: "owner-user", business: { notify_email: "office@shop.example" }, accountMembers: members }).emails, ["office@shop.example"]);
+  const noEmailTeam = [
+    { id: "office-row", name: "Jenny", email: "", active: true, account_owner: false },
+  ];
+  const emailFallback = resolveAlertTargets({
+    ownerId: "owner-user",
+    alertMemberIds: ["office-row"],
+    team: noEmailTeam,
+    accountMembers: members,
+    business: { notify_email: "office@shop.example", email: "hello@shop.example" },
+  });
+  assert.equal(emailFallback.selected, true);
+  assert.deepEqual(emailFallback.emails, ["office@shop.example"]);
+  assert.deepEqual(emailFallback.userIds, ["user-office"]);
 });
 
 test("webhook URLs must be public HTTPS and reject loopback, private, and link-local hosts", () => {
@@ -81,14 +95,22 @@ test("webhook URLs must be public HTTPS and reject loopback, private, and link-l
     "https://172.31.255.1/hook",
     "https://169.254.1.1/hook",
     "https://[::1]/hook",
+    "https://[::1]/",
     "https://[fc00::1]/hook",
     "https://[fd12:3456:789a::1]/hook",
     "https://[fe80::1]/hook",
     "https://printer.local/hook",
+    "https://hooks.example.com:8443/quorra",
+    "https://[::ffff:127.0.0.1]/hook",
   ]) {
     assert.equal(isPublicHttpsWebhook(bad), false, bad);
     assert.ok(webhookUrlError(bad), bad);
   }
+  assert.equal(isPublicHttpsWebhook("https://hooks.example.com:443/quorra"), true);
+  assert.equal(isBlockedResolvedIp("127.0.0.1"), true);
+  assert.equal(isBlockedResolvedIp("::1"), true);
+  assert.equal(isBlockedResolvedIp("::ffff:10.0.0.8"), true);
+  assert.equal(isBlockedResolvedIp("8.8.8.8"), false);
 });
 
 test("booking signal payloads keep the required keys for created, moved, and canceled", () => {
@@ -161,6 +183,36 @@ test("booking editor saves alert members, signal email, and webhook URL", () => 
   assert.equal(bookingAlertSaveError({ signal_email: "alerts@shop.example", webhook_url: "https://hooks.example.com/quorra" }), null);
 });
 
+test("actorRole fails closed, and approve/decline refuse the wrong state", () => {
+  assert.equal(resolveActorRole("owner-1", "owner-1", null, null), "Owner");
+  assert.equal(resolveActorRole("user-2", "owner-1", null, null), null);
+  assert.equal(resolveActorRole("user-2", "owner-1", { team_member_id: null }, "Office"), null);
+  assert.equal(resolveActorRole("user-2", "owner-1", { team_member_id: "tm-1" }, null), null);
+  assert.equal(resolveActorRole("user-2", "owner-1", { team_member_id: "tm-1" }, "Office"), "Office");
+  assert.equal(canReviewRole(null), false);
+  assert.equal(canReviewRole("Technician"), false);
+  assert.equal(canReviewRole("Office"), true);
+  assert.equal(approveBlock({ booking_review_status: "pending", status: "scheduled" }), null);
+  assert.ok(approveBlock({ booking_review_status: "approved", status: "scheduled" }));
+  assert.ok(approveBlock({ booking_review_status: "pending", status: "completed" }));
+  assert.equal(declineBlock({ booking_review_status: "pending", status: "scheduled" }), null);
+  assert.equal(declineBlock({ booking_review_status: "approved", status: "scheduled" }), null);
+  assert.ok(declineBlock({ booking_review_status: "declined", status: "canceled" }));
+  assert.ok(declineBlock({ booking_review_status: "pending", status: "completed" }));
+  assert.ok(declineBlock({ booking_review_status: "pending", status: "in_progress" }));
+});
+
+test("delivery is rejected before a move or decline when email or Quo cannot send", () => {
+  assert.equal(deliveryPrecheck({ delivery: "none" }), null);
+  assert.equal(deliveryPrecheck({ delivery: "email", email: "priya@example.com" }), null);
+  assert.match(deliveryPrecheck({ delivery: "email", email: "" }) ?? "", /no email/i);
+  assert.match(deliveryPrecheck({ delivery: "email", email: "not-an-email" }) ?? "", /no email/i);
+  assert.equal(deliveryPrecheck({ delivery: "quo", phone: "9165550100", quoAllowed: true, quoConnected: true }), null);
+  assert.match(deliveryPrecheck({ delivery: "quo", phone: "9165550100", quoAllowed: false, quoConnected: true }) ?? "", /Enterprise/);
+  assert.match(deliveryPrecheck({ delivery: "quo", phone: "9165550100", quoAllowed: true, quoConnected: false }) ?? "", /not connected/i);
+  assert.match(deliveryPrecheck({ delivery: "quo", phone: "", quoAllowed: true, quoConnected: true }) ?? "", /no phone/i);
+});
+
 test("review roles, claim labels, and stale upserts stay guarded", () => {
   assert.equal(canReviewBookings("Owner"), true);
   assert.equal(canReviewBookings("Manager"), true);
@@ -190,14 +242,31 @@ test("booking ops wiring stays on the approved functions and settings", () => {
   const action = readFileSync(new URL("../supabase/functions/booking-action/index.ts", import.meta.url), "utf8");
   assert.match(action, /route: "quo"/);
   assert.doesNotMatch(action, /route: "auto"/);
+  assert.match(action, /\.eq\("owner_id", ownerId\)\.eq\("user_id", userId\)/);
+  assert.match(action, /approveBlock/);
+  assert.match(action, /declineBlock/);
+  assert.match(action, /assertDeliveryReady/);
   const move = readFileSync(new URL("../supabase/functions/job-reschedule/index.ts", import.meta.url), "utf8");
   assert.match(move, /route: "quo"/);
   assert.match(move, /booking.moved/);
+  assert.ok(move.indexOf("deliveryPrecheck({") < move.indexOf("await assignableTech"));
   const reminders = readFileSync(new URL("../supabase/functions/send-reminders/index.ts", import.meta.url), "utf8");
   assert.match(reminders, /skipCustomer/);
+  assert.match(reminders, /review === "declined"/);
+  assert.doesNotMatch(reminders, /review === "pending"/);
+  const signal = readFileSync(new URL("../supabase/functions/_shared/bookingSignal.ts", import.meta.url), "utf8");
+  assert.match(signal, /Deno\.resolveDns/);
+  assert.match(signal, /redirect: "manual"/);
+  assert.doesNotMatch(signal, /webhook rejected", webhookUrl/);
+  const create = readFileSync(new URL("../supabase/functions/book-create/index.ts", import.meta.url), "utf8");
+  assert.match(create, /waitUntil/);
   const sql = readFileSync(new URL("../supabase/migrations/0092_booking_ops.sql", import.meta.url), "utf8");
   assert.match(sql, /booking_review_status = 'pending'| 'pending'/);
   assert.match(sql, /claim_booking_or_lead/);
+  assert.match(sql, /app\.allow_booking_ops/);
+  assert.match(sql, /jobs_protect_booking_ops/);
+  assert.match(sql, /That lead is not linked to this booking/);
+  assert.ok(sql.indexOf("from public.jobs j where j.id = job_id and j.owner_id = owner for update") < sql.indexOf("from public.leads l where l.id = lead_id and l.owner_id = owner for update"));
   const ui = readFileSync(new URL("../src/components/BookingReviewPanel.tsx", import.meta.url), "utf8");
   assert.match(ui, /Copy text/);
   assert.match(ui, /Don't send/);

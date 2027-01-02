@@ -5,21 +5,41 @@ import { emailHtml } from "../_shared/emailTemplate.ts";
 import { getStyle } from "../_shared/templates.ts";
 import { syncJobToGoogle } from "../_shared/gcal.ts";
 import { bookingSignalFromJob } from "../_shared/bookingSignal.ts";
-import { defaultDeclineMessage, parseBookingDelivery, quoDeliveryError } from "../_shared/bookingDelivery.ts";
+import { defaultDeclineMessage, parseBookingDelivery } from "../_shared/bookingDelivery.ts";
+import { approveBlock, canReviewRole, declineBlock, deliveryPrecheck, resolveActorRole } from "../_shared/bookingReviewGuards.ts";
 import { featureOn } from "../_shared/plan.ts";
 import { quoForSending } from "../_shared/quo.ts";
 
 const clip = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-async function actorRole(userId: string, ownerId: string): Promise<string> {
+async function actorRole(userId: string, ownerId: string): Promise<string | null> {
   if (userId === ownerId) return "Owner";
   const db = admin();
-  const { data: mem, error } = await db.from("account_members").select("team_member_id").eq("user_id", userId).maybeSingle();
+  const { data: mem, error } = await db.from("account_members").select("team_member_id").eq("owner_id", ownerId).eq("user_id", userId).maybeSingle();
   if (error) { console.error(error); throw new HttpError(500, "Server error"); }
-  if (!mem?.team_member_id) return "Owner";
-  const { data: tm, error: roleErr } = await db.from("team_members").select("role").eq("id", mem.team_member_id).maybeSingle();
+  if (!mem?.team_member_id) return resolveActorRole(userId, ownerId, mem, null);
+  const { data: tm, error: roleErr } = await db.from("team_members").select("role").eq("id", mem.team_member_id).eq("owner_id", ownerId).maybeSingle();
   if (roleErr) { console.error(roleErr); throw new HttpError(500, "Server error"); }
-  return String(tm?.role ?? "");
+  return resolveActorRole(userId, ownerId, mem, tm?.role ?? null);
+}
+
+async function assertDeliveryReady(ownerId: string, delivery: "none" | "email" | "quo", customer: { phone?: string | null; email?: string | null } | null) {
+  if (delivery === "none") return;
+  let quoAllowed = false;
+  let quoConnected = false;
+  if (delivery === "quo") {
+    quoAllowed = await featureOn(ownerId, "integrations");
+    const quo = quoAllowed ? await quoForSending(ownerId) : { ok: false as const };
+    quoConnected = quo.ok;
+  }
+  const problem = deliveryPrecheck({
+    delivery,
+    email: customer?.email,
+    phone: customer?.phone,
+    quoAllowed,
+    quoConnected,
+  });
+  if (problem) throw new HttpError(400, problem);
 }
 
 async function deliverCustomer(o: {
@@ -34,10 +54,8 @@ async function deliverCustomer(o: {
   if (o.delivery === "none") return { emailed: false, texted: false };
   if (!o.message.trim()) throw new HttpError(400, "Write a message, or choose Don't send.");
   if (o.delivery === "email") {
-    const to = String(o.customer?.email ?? "").trim();
-    if (!to) throw new HttpError(400, "This customer has no email address.");
     const sent = await sendEmail({
-      to,
+      to: String(o.customer?.email ?? "").trim(),
       replyTo: o.biz?.email || undefined,
       fromName: o.biz?.name || undefined,
       subject: o.subject,
@@ -52,13 +70,7 @@ async function deliverCustomer(o: {
     if (!sent.sent) throw new HttpError(400, sent.reason || "Could not send that email.");
     return { emailed: true, texted: false };
   }
-  const allowed = await featureOn(o.ownerId, "integrations");
-  const quo = allowed ? await quoForSending(o.ownerId) : { ok: false as const };
-  const problem = quoDeliveryError({ connected: quo.ok, allowed });
-  if (problem) throw new HttpError(400, problem);
-  const phone = String(o.customer?.phone ?? "").trim();
-  if (!phone) throw new HttpError(400, "This customer has no phone number.");
-  const text = await sendSms({ to: phone, body: o.message, ownerId: o.ownerId, route: "quo" });
+  const text = await sendSms({ to: String(o.customer?.phone ?? "").trim(), body: o.message, ownerId: o.ownerId, route: "quo" });
   if (!text.sent) throw new HttpError(400, text.reason || "Quo could not send that text.");
   return { emailed: false, texted: true };
 }
@@ -76,7 +88,7 @@ handler(async (req) => {
   const owner = await accountOwner(user.id);
   await assertBilling(owner);
   const role = await actorRole(user.id, owner);
-  if (role === "Technician" || (role !== "Owner" && role !== "Manager" && role !== "Office")) {
+  if (!canReviewRole(role)) {
     throw new HttpError(403, "Only an owner, manager, or office login can review bookings.");
   }
 
@@ -85,20 +97,28 @@ handler(async (req) => {
 
   const now = new Date().toISOString();
   if (action === "approve") {
-    const { error } = await db.from("jobs").update({
+    const blocked = approveBlock(job);
+    if (blocked) throw new HttpError(409, blocked);
+    const { data: updated, error } = await db.from("jobs").update({
       booking_review_status: "approved",
       booking_reviewed_by: user.id,
       booking_reviewed_at: now,
-    }).eq("id", job.id).eq("owner_id", owner);
+    }).eq("id", job.id).eq("owner_id", owner).eq("booking_review_status", "pending").eq("status", "scheduled").select("id").maybeSingle();
     if (error) throw error;
+    if (!updated) throw new HttpError(409, "This booking is not waiting for review.");
     return json({ ok: true, booking_review_status: "approved" });
   }
+
+  const blocked = declineBlock(job);
+  if (blocked) throw new HttpError(409, blocked);
 
   const delivery = parseBookingDelivery(b?.delivery) ?? "none";
   const [{ data: biz }, { data: cust }] = await Promise.all([
     db.from("business").select("name,phone,email,email_templates").eq("owner_id", owner).maybeSingle(),
     job.customer_id ? db.from("customers").select("name,phone,email").eq("id", job.customer_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
+  await assertDeliveryReady(owner, delivery, cust);
+
   const first = String(cust?.name ?? "").trim().split(/\s+/)[0] || "there";
   const message = clip(b?.message, 1600) || defaultDeclineMessage({
     first,
@@ -107,13 +127,14 @@ handler(async (req) => {
     phone: biz?.phone || undefined,
   });
 
-  const { error } = await db.from("jobs").update({
+  const { data: updated, error } = await db.from("jobs").update({
     booking_review_status: "declined",
     booking_reviewed_by: user.id,
     booking_reviewed_at: now,
     status: "canceled",
-  }).eq("id", job.id).eq("owner_id", owner);
+  }).eq("id", job.id).eq("owner_id", owner).eq("status", "scheduled").in("booking_review_status", ["pending", "approved"]).select("id").maybeSingle();
   if (error) throw error;
+  if (!updated) throw new HttpError(409, "This booking cannot be declined.");
 
   await db.from("leads").update({ stage: "declined" }).eq("job_id", job.id).eq("owner_id", owner);
   try { await syncJobToGoogle(owner, job.id, "delete"); } catch (e) { console.error("gcal decline", e); }

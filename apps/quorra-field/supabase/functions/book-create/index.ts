@@ -275,7 +275,10 @@ handler(async (req) => {
   });
   if (job?.id) {
     await syncJobToGoogle(biz.owner_id, job.id);
-    await bookingSignalFromJob(db, biz.owner_id, "booking.created", job.id);
+    const signal = bookingSignalFromJob(db, biz.owner_id, "booking.created", job.id);
+    const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+    if (runtime?.waitUntil) runtime.waitUntil(signal);
+    else await signal;
   }
   // Booking already succeeded. A Quo miss is logged and queued, not returned to the customer.
   if (typeof job?.customer_id === "string" && job.customer_id) {

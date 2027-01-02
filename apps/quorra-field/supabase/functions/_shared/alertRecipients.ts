@@ -106,7 +106,11 @@ export function resolveAlertTargets(o: {
 }): ResolvedAlertTargets {
   const selected = selectedAlertMembers(o.alertMemberIds, o.team);
   if (selected.length) {
-    return { selected: true, ...resolveSelectedAlertTargets({ ownerId: o.ownerId, members: selected, accountMembers: o.accountMembers }) };
+    const resolved = resolveSelectedAlertTargets({ ownerId: o.ownerId, members: selected, accountMembers: o.accountMembers });
+    if (!resolved.emails.length) {
+      resolved.emails = resolveFallbackAlertTargets({ ownerId: o.ownerId, business: o.business, accountMembers: o.accountMembers }).emails;
+    }
+    return { selected: true, ...resolved };
   }
   return { selected: false, ...resolveFallbackAlertTargets({ ownerId: o.ownerId, business: o.business, accountMembers: o.accountMembers }) };
 }

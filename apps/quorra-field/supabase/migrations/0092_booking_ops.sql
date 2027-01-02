@@ -202,6 +202,48 @@ end $$;
 revoke all on function public.book_public_job(uuid, text, text, text, text, uuid, timestamptz, timestamptz, text, integer, integer, timestamptz, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.book_public_job(uuid, text, text, text, text, uuid, timestamptz, timestamptz, text, integer, integer, timestamptz, jsonb, jsonb) to service_role;
 
+-- ---------- protect review and claim columns from direct client writes ----------
+create or replace function public.protect_booking_ops_columns()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if auth.role() = 'service_role' then
+    return new;
+  end if;
+  if current_setting('app.allow_booking_ops', true) = '1' then
+    return new;
+  end if;
+  if tg_table_name = 'jobs' then
+    if new.booking_review_status is distinct from old.booking_review_status
+       or new.booking_reviewed_by is distinct from old.booking_reviewed_by
+       or new.booking_reviewed_at is distinct from old.booking_reviewed_at
+       or new.claimed_by is distinct from old.claimed_by
+       or new.claimed_by_name is distinct from old.claimed_by_name
+       or new.claimed_at is distinct from old.claimed_at then
+      raise exception 'Booking review and claim fields can only be changed by the booking actions.';
+    end if;
+  elsif tg_table_name = 'leads' then
+    if new.claimed_by is distinct from old.claimed_by
+       or new.claimed_by_name is distinct from old.claimed_by_name
+       or new.claimed_at is distinct from old.claimed_at then
+      raise exception 'Booking review and claim fields can only be changed by the booking actions.';
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists jobs_protect_booking_ops on public.jobs;
+create trigger jobs_protect_booking_ops
+  before update on public.jobs
+  for each row execute function public.protect_booking_ops_columns();
+
+drop trigger if exists leads_protect_booking_ops on public.leads;
+create trigger leads_protect_booking_ops
+  before update on public.leads
+  for each row execute function public.protect_booking_ops_columns();
+
 -- ---------- first-come claim ----------
 create or replace function public.claim_booking_or_lead(
   p_job_id uuid default null,
@@ -217,8 +259,9 @@ declare
   claimer_name text;
   job_row public.jobs%rowtype;
   lead_row public.leads%rowtype;
-  tech_name text;
   tech_role text;
+  job_id uuid;
+  lead_id uuid;
   now_ts timestamptz := now();
   already boolean := false;
   out_by uuid;
@@ -236,6 +279,8 @@ begin
   if p_job_id is null and p_lead_id is null then
     raise exception 'Pick a booking or a lead.';
   end if;
+
+  perform set_config('app.allow_booking_ops', '1', true);
 
   select tm.name, tm.role into claimer_name, tech_role
   from public.team_members tm
@@ -263,26 +308,54 @@ begin
   end if;
   claimer_name := coalesce(nullif(btrim(claimer_name), ''), 'Team');
 
-  if p_job_id is not null then
-    select * into job_row from public.jobs j where j.id = p_job_id and j.owner_id = owner for update;
+  -- Resolve the linked pair before taking locks, then always lock jobs before leads.
+  job_id := p_job_id;
+  lead_id := p_lead_id;
+  if lead_id is not null then
+    select l.job_id into job_id
+    from public.leads l
+    where l.id = lead_id and l.owner_id = owner;
     if not found then
-      raise exception 'Job not found';
+      raise exception 'Lead not found';
     end if;
-    if tech_role = 'Technician' and btrim(coalesce(job_row.assigned_to, '')) <> btrim(coalesce(claimer_name, '')) then
+    if p_job_id is not null and job_id is distinct from p_job_id then
+      raise exception 'That lead is not linked to this booking.';
+    end if;
+    if p_job_id is null then
+      job_id := (select l.job_id from public.leads l where l.id = lead_id and l.owner_id = owner);
+    end if;
+  elsif job_id is not null then
+    select l.id into lead_id
+    from public.leads l
+    where l.job_id = job_id and l.owner_id = owner
+    order by l.created_at
+    limit 1;
+  end if;
+
+  if job_id is not null then
+    select * into job_row from public.jobs j where j.id = job_id and j.owner_id = owner for update;
+    if not found then
       raise exception 'Job not found';
     end if;
   end if;
 
-  if p_lead_id is not null then
-    select * into lead_row from public.leads l where l.id = p_lead_id and l.owner_id = owner for update;
+  if lead_id is not null then
+    select * into lead_row from public.leads l where l.id = lead_id and l.owner_id = owner for update;
     if not found then
       raise exception 'Lead not found';
     end if;
-    if p_job_id is null and lead_row.job_id is not null then
-      select * into job_row from public.jobs j where j.id = lead_row.job_id and j.owner_id = owner for update;
+    if job_row.id is not null and lead_row.job_id is distinct from job_row.id then
+      raise exception 'That lead is not linked to this booking.';
     end if;
-  elsif p_job_id is not null then
-    select * into lead_row from public.leads l where l.job_id = p_job_id and l.owner_id = owner for update;
+  end if;
+
+  if tech_role = 'Technician' then
+    if job_row.id is null then
+      raise exception 'Job not found';
+    end if;
+    if btrim(coalesce(job_row.assigned_to, '')) <> btrim(coalesce(claimer_name, '')) then
+      raise exception 'Job not found';
+    end if;
   end if;
 
   if job_row.id is not null and job_row.claimed_by is not null then
@@ -316,7 +389,6 @@ begin
          and owner_id = owner
          and claimed_by is null;
     end if;
-    -- Re-read so a concurrent claim that won the race is what we return.
     if job_row.id is not null then
       select claimed_by, claimed_by_name, claimed_at into out_by, out_name, out_at
       from public.jobs where id = job_row.id;
@@ -325,7 +397,6 @@ begin
       from public.leads where id = lead_row.id;
     end if;
   else
-    -- Keep job and lead in sync if only one side was claimed.
     if job_row.id is not null and job_row.claimed_by is null then
       update public.jobs
          set claimed_by = out_by, claimed_by_name = out_name, claimed_at = out_at
@@ -348,5 +419,6 @@ end $$;
 
 revoke all on function public.claim_booking_or_lead(uuid, uuid) from public, anon;
 grant execute on function public.claim_booking_or_lead(uuid, uuid) to authenticated;
+revoke all on function public.protect_booking_ops_columns() from public, anon, authenticated;
 
 notify pgrst, 'reload schema';
