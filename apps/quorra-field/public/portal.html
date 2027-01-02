@@ -80,6 +80,13 @@
   .terms button { width:100%; }
   label.agree { display:flex; gap:10px; align-items:flex-start; margin:12px 0; font-weight:600; }
   label.agree input { margin-top:3px; width:18px; height:18px; flex:none; }
+  .plan-pick { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .plan-card { margin:0; width:100%; min-width:0; text-align:left; background:#fff; color:var(--ink); border:1px solid var(--line); display:grid; gap:4px; padding:14px; }
+  .plan-card.on { background:var(--brand); color:var(--on-brand); border-color:var(--brand); }
+  .plan-card-kicker { font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; opacity:.8; }
+  .plan-card-price { font-size:22px; font-weight:750; letter-spacing:-.03em; line-height:1.15; overflow-wrap:anywhere; }
+  .plan-card-sub { font-size:12px; line-height:1.35; opacity:.85; overflow-wrap:anywhere; }
+  @media (max-width: 420px) { .plan-pick { grid-template-columns:1fr; } }
   .items { margin:10px 0 2px; padding:10px 12px; background:#f8fafc; border-radius:12px; font-size:14px; }
   .items > div { display:flex; justify-content:space-between; gap:12px; padding:6px 0; }
   .member-note { color:var(--good); font-size:13px; margin-top:2px; }

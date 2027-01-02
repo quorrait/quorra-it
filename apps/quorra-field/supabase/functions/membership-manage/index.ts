@@ -53,7 +53,7 @@ handler(async (req) => {
   if (!cust) throw new HttpError(404, "Customer not found");
   const token = String(cust.portal_token ?? "");
   const back = token ? portalPayReturn(null, appUrl(), token) : `${appUrl()}/portal.html`;
-  const { url } = await startMembershipCheckout(stripe, db, {
+  const started = await startMembershipCheckout(stripe, db, {
     ownerId: owner,
     customerId,
     planId,
@@ -63,5 +63,5 @@ handler(async (req) => {
     returnUrl: back,
     sendEmail: body.send_email === true,
   });
-  return json({ url });
+  return json({ url: started.url, intro_price_cents: started.intro_price_cents, intro_months: started.intro_months });
 });

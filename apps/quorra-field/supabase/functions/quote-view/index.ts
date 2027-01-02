@@ -50,7 +50,7 @@ handler(async (req) => {
   let canJoinPlan = false;
   if (offeredPlanIds.length && (await featureOn(est.owner_id, "memberships"))) {
     const [{ data: planRows, error: planErr }, { data: openMember, error: memberErr }] = await Promise.all([
-      db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents,minimum_months,early_cancel_mode,early_cancel_flat_cents,active").eq("owner_id", est.owner_id).in("id", offeredPlanIds),
+      db.from("membership_plans").select("id,name,description,perks,monthly_price_cents,yearly_price_cents,monthly_intro_price_cents,monthly_intro_months,yearly_intro_price_cents,minimum_months,early_cancel_mode,early_cancel_flat_cents,active").eq("owner_id", est.owner_id).in("id", offeredPlanIds),
       db.from("memberships").select("status,plan_id").eq("customer_id", est.customer_id).in("status", ["active", "past_due"]).maybeSingle(),
     ]);
     if (planErr || memberErr) console.error("quote offered plans", planErr || memberErr);

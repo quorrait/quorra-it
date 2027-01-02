@@ -158,6 +158,7 @@ handler(async (req) => {
   const showItems = (biz?.doc_settings as { portal_items?: boolean } | null)?.portal_items !== false;
   const brand = publicBrand(biz ?? {});
   const allowed = await featureOn(cust.owner_id, "memberships");
+  // Plans include monthly_intro_price_cents, monthly_intro_months, and yearly_intro_price_cents when the contractor set them.
   const memberships = await portalMembershipPayload(db, cust.owner_id, cust.id, Boolean(biz?.stripe_connected), allowed);
   let reportRows: LoadedReport[] = [];
   let checkups: PortalCheckup[] = [];
