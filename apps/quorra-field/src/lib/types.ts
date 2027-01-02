@@ -68,7 +68,12 @@ export interface OnlineBooking {
   next_working_day_only?: boolean; // never offer same-day slots
   arrival_window_minutes?: number; // e.g. 120 for 8:00 AM – 10:00 AM windows. 0 or omitted keeps exact times.
   daily_limit?: number | null; // max online bookings per calendar day in the business timezone
+  alert_member_ids?: string[]; // team_member IDs notified on new bookings and website leads
+  signal_email?: string; // email that receives booking.created / moved / canceled signals
+  webhook_url?: string; // optional public HTTPS URL posted booking signals
 }
+
+export type BookingReviewStatus = "pending" | "approved" | "declined";
 
 export interface Customer {
   id: string;
@@ -108,6 +113,12 @@ export interface Job {
   arrival_window_end?: string | null; // end of the customer's chosen arrival window
   intake_answers?: IntakeAnswer[];
   attachments?: BookingAttachment[];
+  booking_review_status?: BookingReviewStatus | null;
+  booking_reviewed_by?: string | null;
+  booking_reviewed_at?: string | null;
+  claimed_by?: string | null;
+  claimed_by_name?: string | null;
+  claimed_at?: string | null;
 }
 
 export interface IntakeAnswer { id: string; question: string; answer: string }
@@ -209,6 +220,9 @@ export interface Lead {
   created_at: string;
   intake_answers?: IntakeAnswer[];
   attachments?: BookingAttachment[];
+  claimed_by?: string | null;
+  claimed_by_name?: string | null;
+  claimed_at?: string | null;
 }
 
 export type PriceCategory = "Labor" | "Material" | "Service" | "Equipment";

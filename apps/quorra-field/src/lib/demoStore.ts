@@ -7,8 +7,9 @@ import { addDays, startOfDay } from "./dates";
 import { invoiceTotals, amountPaid } from "./money";
 import { checklistBlockMessage, closeoutBlockMessage, closeoutQuestions, jobBuildsReport } from "./checklist";
 import { normalizeCustomerNames, splitCustomerName } from "./customerName";
+import { BOOKING_OPS_JOB_KEYS, BOOKING_OPS_LEAD_KEYS } from "./bookingOps";
 
-const KEY = "quorra-field-demo-v8";
+const KEY = "quorra-field-demo-v10";
 
 interface DB {
   business: Business;
@@ -215,6 +216,57 @@ function seed(): DB {
     address: "", source, service, value_cents, stage, notes: stage === "declined" ? "Declined: Price too high" : "", customer_id: null, estimate_id: null, job_id: null, created_at: rel(ago, 11),
   }));
 
+  const bookCust = customers[4];
+  const bookStart = at(addDays(today, 1), 10);
+  const bookEnd = new Date(bookStart.getTime() + 2 * 3600_000);
+  const bookJob: Job = {
+    id: uid(),
+    customer_id: bookCust.id,
+    title: "Diagnostic / service call",
+    description: "Kitchen sink is slow to drain.",
+    private_notes: "",
+    address: bookCust.address,
+    status: "scheduled",
+    start_at: bookStart.toISOString(),
+    end_at: bookEnd.toISOString(),
+    assigned_to: crew[0] ?? "Jake Ramirez",
+    booking_review_status: "pending",
+    arrival_window_end: new Date(bookStart.getTime() + 2 * 3600_000).toISOString(),
+  };
+  jobs.push(bookJob);
+  leads.unshift({
+    id: uid(),
+    name: bookCust.name,
+    phone: bookCust.phone,
+    email: bookCust.email,
+    address: bookCust.address,
+    source: "Online booking",
+    service: bookJob.title,
+    value_cents: 0,
+    stage: "work_order",
+    notes: bookJob.description,
+    customer_id: bookCust.id,
+    estimate_id: null,
+    job_id: bookJob.id,
+    created_at: new Date().toISOString(),
+  });
+  leads.unshift({
+    id: uid(),
+    name: "Alex Chen",
+    phone: "(916) 555-0199",
+    email: "alex.chen@example.com",
+    address: "12 Oak Street, Rocklin, CA",
+    source: "Website form",
+    service: "Water heater not heating",
+    value_cents: 0,
+    stage: "new",
+    notes: "Pilot light is out.",
+    customer_id: null,
+    estimate_id: null,
+    job_id: null,
+    created_at: new Date().toISOString(),
+  });
+
   const planSeed: [number, string, string, number, number, number, ServicePlan["status"]][] = [
     [0, "Comfort Club (HVAC)", "Spring/fall HVAC tune-up", 14900, 6, 9, "active"],
     [1, "Water heater care", "Annual water heater flush", 12900, 12, -3, "active"],
@@ -293,6 +345,25 @@ function seed(): DB {
       qbo_company: null,
       stripe_connected: false,
       logo: null,
+      lead_key: "demo-booking",
+      quo_connected: true,
+      quo_phone_number: "+19165550100",
+      hours: {
+        days: [0, 1, 2, 3, 4, 5, 6].map((d) => ({ open: d >= 1 && d <= 5, start: "08:00", end: "17:00" })),
+        job_minutes: 120,
+        buffer_minutes: 30,
+        notice_hours: 2,
+        max_days: 30,
+        tz: "America/Los_Angeles",
+      },
+      online_booking: {
+        enabled: true,
+        job_type_ids: [],
+        member_ids: [],
+        alert_member_ids: [],
+        signal_email: "office@summithome.example.com",
+        webhook_url: "",
+      },
     },
     customers,
     jobs,
@@ -332,12 +403,19 @@ export const resetDemoData = () => {
 
 const wait = <T,>(v: T) => new Promise<T>((res) => setTimeout(() => res(v), 60));
 
-function upsert<T extends { id: string }>(list: T[], item: New<T>): T {
+function keepKeys<T extends object>(prev: T, next: T, keys: readonly string[]): T {
+  const out: Record<string, unknown> = { ...(next as Record<string, unknown>) };
+  const old = prev as Record<string, unknown>;
+  for (const key of keys) out[key] = old[key];
+  return out as T;
+}
+
+function upsert<T extends { id: string }>(list: T[], item: New<T>, keep?: readonly string[]): T {
   const full = { ...item, id: item.id ?? uid() } as T;
   const i = list.findIndex((x) => x.id === full.id);
-  if (i >= 0) list[i] = { ...list[i], ...full };
+  if (i >= 0) list[i] = keep ? keepKeys(list[i], { ...list[i], ...full }, keep) : { ...list[i], ...full };
   else list.push(full);
-  return full;
+  return list[i] ?? full;
 }
 
 function demoCloseoutBlock(db: DB, job: Job): string | null {
@@ -360,8 +438,11 @@ function demoCloseoutBlock(db: DB, job: Job): string | null {
   return closeoutBlockMessage(db.business, job, ask);
 }
 
+let liveDemo: DB | null = null;
+
 export function createDemoStore(): Store {
   let db = load();
+  liveDemo = db;
   const save = () => persist(db);
 
   return {
@@ -389,7 +470,7 @@ export function createDemoStore(): Store {
       return wait([...db.jobs]);
     },
     async saveJob(j) {
-      const out = upsert(db.jobs, j);
+      const out = upsert(db.jobs, j, j.id ? BOOKING_OPS_JOB_KEYS : undefined);
       save();
       return wait(out);
     },
@@ -460,7 +541,8 @@ export function createDemoStore(): Store {
     },
     async saveRow(name, row) {
       const arr = (db.rows[name] ??= [] as never) as unknown as { id: string }[];
-      const out = upsert(arr, row as never);
+      const keep = name === "leads" && (row as { id?: string }).id ? BOOKING_OPS_LEAD_KEYS : undefined;
+      const out = upsert(arr, row as never, keep);
       save();
       return wait(out as never);
     },
@@ -504,4 +586,80 @@ export function createDemoStore(): Store {
       await wait(null);
     },
   };
+}
+
+function demoDb(): DB {
+  if (!liveDemo) liveDemo = load();
+  return liveDemo;
+}
+
+export async function demoClaimBookingOrLead(opts: { jobId?: string | null; leadId?: string | null; userId: string; name: string }) {
+  const db = demoDb();
+  const job = opts.jobId ? db.jobs.find((j) => j.id === opts.jobId) : undefined;
+  const leads = (db.rows.leads ?? []) as Lead[];
+  const lead = opts.leadId
+    ? leads.find((l) => l.id === opts.leadId)
+    : job
+      ? leads.find((l) => l.job_id === job.id)
+      : undefined;
+  const linkedJob = job ?? (lead?.job_id ? db.jobs.find((j) => j.id === lead.job_id) : undefined);
+  const existingBy = linkedJob?.claimed_by || lead?.claimed_by;
+  const existingName = linkedJob?.claimed_by_name || lead?.claimed_by_name;
+  const existingAt = linkedJob?.claimed_at || lead?.claimed_at;
+  const now = new Date().toISOString();
+  const claimed_by = existingBy || opts.userId;
+  const claimed_by_name = existingName || opts.name;
+  const claimed_at = existingAt || now;
+  if (linkedJob && !linkedJob.claimed_by) {
+    linkedJob.claimed_by = claimed_by;
+    linkedJob.claimed_by_name = claimed_by_name;
+    linkedJob.claimed_at = claimed_at;
+  }
+  if (lead && !lead.claimed_by) {
+    lead.claimed_by = claimed_by;
+    lead.claimed_by_name = claimed_by_name;
+    lead.claimed_at = claimed_at;
+  }
+  persist(db);
+  return wait({ claimed: Boolean(claimed_by), claimed_by, claimed_by_name, claimed_at });
+}
+
+export async function demoBookingAction(opts: {
+  jobId: string;
+  action: "approve" | "decline";
+  userId: string;
+  start?: string;
+  end?: string;
+  arrival_window_end?: string | null;
+}) {
+  const db = demoDb();
+  const job = db.jobs.find((j) => j.id === opts.jobId);
+  if (!job) throw new Error("Job not found");
+  const now = new Date().toISOString();
+  if (opts.action === "approve") {
+    job.booking_review_status = "approved";
+    job.booking_reviewed_by = opts.userId;
+    job.booking_reviewed_at = now;
+  } else {
+    job.booking_review_status = "declined";
+    job.booking_reviewed_by = opts.userId;
+    job.booking_reviewed_at = now;
+    job.status = "canceled";
+    for (const lead of (db.rows.leads ?? []) as Lead[]) {
+      if (lead.job_id === job.id) lead.stage = "declined";
+    }
+  }
+  persist(db);
+  return wait({ ok: true, booking_review_status: job.booking_review_status, status: job.status });
+}
+
+export async function demoMoveBooking(opts: { jobId: string; start: string; end: string; arrival_window_end?: string | null }) {
+  const db = demoDb();
+  const job = db.jobs.find((j) => j.id === opts.jobId);
+  if (!job) throw new Error("Job not found");
+  job.start_at = opts.start;
+  job.end_at = opts.end;
+  if (opts.arrival_window_end !== undefined) job.arrival_window_end = opts.arrival_window_end;
+  persist(db);
+  return wait({ ok: true });
 }

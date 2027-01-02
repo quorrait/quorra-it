@@ -24,10 +24,11 @@ import MemberMark from "../components/MemberMark";
 import ReportList from "../components/ReportList";
 import { smsHref, TextRouteSheet } from "../components/CustomerText";
 import { quoTextingOn } from "../lib/integrationCard";
+import BookingReviewPanel from "../components/BookingReviewPanel";
 
 export default function JobDetail() {
   const { id } = useParams();
-  const { loading, me, business, store, jobs, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, checklistTemplates, checklistTemplateItems, jobChecklists, jobReports, memberships } = useData();
+  const { loading, me, business, store, jobs, leads, invoices, estimates, payments, customerById, purchaseOrders, timeEntries, team, refresh, can, allows, jobTypes, checklistReady, checklistTemplates, checklistTemplateItems, jobChecklists, jobReports, memberships } = useData();
   const nav = useNavigate();
   const toast = useToast();
   const ask = useConfirm();
@@ -148,6 +149,8 @@ export default function JobDetail() {
         </div>
         <JobBadge status={job.status} />
       </div>
+
+      <BookingReviewPanel job={job} lead={leads.find((l) => l.job_id === job.id)} />
 
       {(job.status === "scheduled" || job.status === "in_progress") && (
         <div className="card stack">

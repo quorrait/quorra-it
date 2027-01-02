@@ -21,6 +21,8 @@ verify_jwt = true
 verify_jwt = true
 [functions.billing-webhook]
 verify_jwt = false
+[functions.booking-action]
+verify_jwt = true
 [functions.book-create]
 verify_jwt = false
 [functions.book-view]

@@ -16,8 +16,10 @@ import {
   timezoneChoices,
   timezoneSaveError,
   zipLimitError,
+  bookingAlertSaveError,
   type ServiceDraft,
 } from "../lib/bookingEditor";
+import { signalEmailError, webhookUrlError } from "../lib/bookingOps";
 import { bookPreviewUrl, bookUrl } from "../lib/publicLinks";
 import { errMsg } from "../lib/errors";
 import type { BusinessHours, DayHours, JobType, New, OnlineBooking, ScreeningQuestion } from "../lib/types";
@@ -76,6 +78,9 @@ export default function OnlineBookingCard() {
   const [nextDayOnly, setNextDayOnly] = useState(Boolean(saved.next_working_day_only));
   const [arrivalWindow, setArrivalWindow] = useState(saved.arrival_window_minutes && saved.arrival_window_minutes > 0 ? saved.arrival_window_minutes : 0);
   const [dailyLimit, setDailyLimit] = useState(saved.daily_limit == null || saved.daily_limit <= 0 ? "" : String(saved.daily_limit));
+  const [alertMemberIds, setAlertMemberIds] = useState<string[]>(saved.alert_member_ids ?? []);
+  const [signalEmail, setSignalEmail] = useState(saved.signal_email ?? "");
+  const [webhookUrl, setWebhookUrl] = useState(saved.webhook_url ?? "");
   const [drafts, setDrafts] = useState<Record<string, ServiceDraft>>(() => draftsFromTypes(jobTypes));
   const [newService, setNewService] = useState("");
   const [adding, setAdding] = useState(false);
@@ -116,7 +121,8 @@ export default function OnlineBookingCard() {
     enabled, job_type_ids: typeIds, member_ids: memberIds, hours: hoursForSave, limitZips, zipText,
     out_of_area_message: outOfArea, screening_questions: questions, next_working_day_only: nextDayOnly,
     arrival_window_minutes: arrivalWindow, daily_limit: dailyLimit, hoursEdited, clearHoursOverride,
-  }), [saved, enabled, typeIds, memberIds, hoursForSave, limitZips, zipText, outOfArea, questions, nextDayOnly, arrivalWindow, dailyLimit, hoursEdited, clearHoursOverride]);
+    alert_member_ids: alertMemberIds, signal_email: signalEmail, webhook_url: webhookUrl,
+  }), [saved, enabled, typeIds, memberIds, hoursForSave, limitZips, zipText, outOfArea, questions, nextDayOnly, arrivalWindow, dailyLimit, hoursEdited, clearHoursOverride, alertMemberIds, signalEmail, webhookUrl]);
 
   const servicesDirty = activeTypes.some((t) => {
     const d = drafts[t.id] ?? serviceDraftFromType(t);
@@ -140,6 +146,9 @@ export default function OnlineBookingCard() {
       next_working_day_only: Boolean(saved.next_working_day_only),
       arrival_window_minutes: saved.arrival_window_minutes && saved.arrival_window_minutes > 0 ? saved.arrival_window_minutes : 0,
       daily_limit: saved.daily_limit == null || saved.daily_limit <= 0 ? "" : String(saved.daily_limit),
+      alert_member_ids: saved.alert_member_ids ?? [],
+      signal_email: saved.signal_email ?? "",
+      webhook_url: saved.webhook_url ?? "",
     });
     return JSON.stringify(payload) !== JSON.stringify(baseline) || servicesDirty || hoursEdited || clearHoursOverride;
   }, [payload, saved, business.hours, servicesDirty, hoursEdited, clearHoursOverride]);
@@ -165,6 +174,11 @@ export default function OnlineBookingCard() {
       toast(tzProblem);
       return;
     }
+    const alertProblem = bookingAlertSaveError({ signal_email: signalEmail, webhook_url: webhookUrl });
+    if (alertProblem) {
+      toast(alertProblem);
+      return;
+    }
     const visit = clampVisitMinutes(jobMinutesText);
     setJobMinutesText(String(visit));
     try {
@@ -184,6 +198,7 @@ export default function OnlineBookingCard() {
         enabled, job_type_ids: typeIds, member_ids: memberIds, hours: { ...hours, job_minutes: visit }, limitZips, zipText,
         out_of_area_message: outOfArea, screening_questions: questions, next_working_day_only: nextDayOnly,
         arrival_window_minutes: arrivalWindow, daily_limit: dailyLimit, hoursEdited, clearHoursOverride,
+        alert_member_ids: alertMemberIds, signal_email: signalEmail, webhook_url: webhookUrl,
       }) });
       await refresh();
       setHoursEdited(false);
@@ -395,6 +410,31 @@ export default function OnlineBookingCard() {
             </Field>
           </div>
           <div className="small muted">Leave the daily limit blank for no cap. Buffer is the gap kept between jobs on the booking calendar.</div>
+        </div>
+
+        <div className="opt-group">
+          <h4>Team alerts</h4>
+          <div className="small muted">Checked people get the email and push alert when a customer books online or sends a website lead. Leave all unchecked to keep the current notify email and every login on the account.</div>
+          {bookableTeam.map((m) => (
+            <label key={m.id} className="check-row">
+              <input type="checkbox" checked={alertMemberIds.includes(m.id)} onChange={() => toggle(alertMemberIds, m.id, setAlertMemberIds)} />
+              {m.name} · {m.role}
+            </label>
+          ))}
+          {bookableTeam.length === 0 && <div className="small muted">Add people on the Team page to choose who gets booking alerts.</div>}
+        </div>
+
+        <div className="opt-group">
+          <h4>Booking signal</h4>
+          <div className="small muted">Optional. Quorra can email a booking signal and POST the same JSON to a public HTTPS webhook when a visit is booked, moved, or declined.</div>
+          <Field label="Signal email">
+            <input className="input" type="email" value={signalEmail} onChange={(e) => setSignalEmail(e.target.value)} placeholder="office@yourcompany.com" />
+          </Field>
+          {signalEmailError(signalEmail) && <div className="small" style={{ color: "#b42318" }}>{signalEmailError(signalEmail)}</div>}
+          <Field label="Webhook URL">
+            <input className="input" inputMode="url" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://example.com/quorra-bookings" />
+          </Field>
+          {webhookUrlError(webhookUrl) && <div className="small" style={{ color: "#b42318" }}>{webhookUrlError(webhookUrl)}</div>}
         </div>
 
         <div className="opt-group">

@@ -17,6 +17,8 @@ import JobForm from "../components/JobForm";
 import type { Lead, LeadStage } from "../lib/types";
 import { stageAfterBuildQuote } from "../lib/leadStage";
 import { needsChoice } from "../lib/tiers";
+import { ClaimControls, NeedsReviewPill } from "../components/BookingReviewPanel";
+import { isPendingBooking } from "../lib/bookingOps";
 
 export const STAGE_LABEL: Record<LeadStage, string> = {
   new: "New", contacted: "Contacted", send_quote: "Send quote", quote_sent: "Quote sent", work_order: "Work order", declined: "Declined", completed: "Completed",
@@ -220,6 +222,11 @@ export default function Leads() {
                     <div className="grow">
                       <div className="card-badges"><span className="bold">{l.name}</span><MemberMark customerId={l.customer_id} />{l.source === "Website form" && <span className="badge blue">Web</span>}{isMember(l) && (l.stage === "quote_sent" || Boolean(est?.schedule_note)) && <span className="badge good">Member request</span>}</div>
                       <div className="small muted">{l.service || "No details"} · {fmtDate(l.created_at)}{l.value_cents ? ` · ${moneyShort(l.value_cents)}` : ""}</div>
+                      {(l.source === "Website form" || l.claimed_by) && (
+                        <div className="row wrap" style={{ gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
+                          <ClaimControls lead={l} compact />
+                        </div>
+                      )}
                       {l.stage === "quote_sent" && est?.status === "approved" && !est.job_id && <div className="small" style={{ color: "#067647", marginTop: 4 }}>Accepted, waiting for them to pick a time</div>}
                     </div>
                     <div className="lead-actions">{act.main}<KebabMenu items={act.items} label={`More actions for ${l.name}`} /></div>
@@ -242,8 +249,13 @@ export default function Leads() {
                   <div className="grow">
                     <div className="title">{l.name} <MemberMark customerId={l.customer_id} />{!job && isMember(l) && <span className="badge good">Member request</span>}</div>
                     <div className="small muted">{l.service}{job?.start_at ? ` · ${fmtDate(job.start_at)} ${fmtTime(job.start_at)}` : " · not scheduled yet"}</div>
+                    {(job && (isPendingBooking(job) || job.claimed_by || l.claimed_by)) || (!job && (l.claimed_by || l.source === "Online booking")) ? (
+                      <div className="row wrap" style={{ gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
+                        <ClaimControls job={job} lead={l} compact />
+                      </div>
+                    ) : null}
                   </div>
-                  <div className="right">{l.value_cents > 0 && <div className="bold num">{moneyShort(l.value_cents)}</div>}{job ? <JobBadge status={job.status} /> : <span className="badge gray">Tap to schedule</span>}<button className="btn sm danger" style={{ marginLeft: 14 }} onClick={(e) => { e.stopPropagation(); void del(l); }}>Delete</button></div>
+                  <div className="right">{l.value_cents > 0 && <div className="bold num">{moneyShort(l.value_cents)}</div>}{job ? (isPendingBooking(job) ? <NeedsReviewPill job={job} /> : <JobBadge status={job.status} />) : <span className="badge gray">Tap to schedule</span>}<button className="btn sm danger" style={{ marginLeft: 14 }} onClick={(e) => { e.stopPropagation(); void del(l); }}>Delete</button></div>
                 </div>
               );
             })}

@@ -89,10 +89,26 @@ function deadToken(status: number, body: string): boolean {
 }
 
 /** Push one in-app notification. With userId, only that person's phones; otherwise the whole business. */
-export async function pushToAccount(db: SupabaseClient, ownerId: string, note: { title: string; body: string; link: string; userId?: string }): Promise<void> {
+export async function pushToAccount(db: SupabaseClient, ownerId: string, note: { title: string; body: string; link: string; userId?: string; bookingAlerts?: boolean }): Promise<void> {
   const ids = new Set<string>();
   if (note.userId) ids.add(note.userId);
-  else {
+  else if (note.bookingAlerts) {
+    const { resolveAlertTargets } = await import("./alertRecipients.ts");
+    const [{ data: biz }, { data: team }, { data: members }] = await Promise.all([
+      db.from("business").select("email,notify_email,online_booking").eq("owner_id", ownerId).maybeSingle(),
+      db.from("team_members").select("id,name,email,active,account_owner").eq("owner_id", ownerId),
+      db.from("account_members").select("user_id,team_member_id").eq("owner_id", ownerId),
+    ]);
+    const booking = (biz?.online_booking ?? {}) as { alert_member_ids?: unknown };
+    const targets = resolveAlertTargets({
+      ownerId,
+      alertMemberIds: booking.alert_member_ids,
+      team: team ?? [],
+      accountMembers: members ?? [],
+      business: { notify_email: biz?.notify_email as string | null, email: biz?.email as string | null },
+    });
+    for (const id of targets.userIds) ids.add(id);
+  } else {
     ids.add(ownerId);
     const { data: members } = await db.from("account_members").select("user_id").eq("owner_id", ownerId);
     for (const m of members ?? []) if (m.user_id) ids.add(m.user_id as string);
